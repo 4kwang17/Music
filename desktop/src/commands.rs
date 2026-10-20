@@ -17,7 +17,7 @@ use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, w
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
-use crate::settings::{self, View, Views};
+use crate::settings::{self, Appearance, View, Views};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -216,12 +216,35 @@ pub async fn check_playlist_name(
 #[derive(Serialize)]
 pub struct SettingsDto {
     pub views: Views,
+    pub appearance: Appearance,
+}
+
+fn settings_dto(state: &AppState) -> SettingsDto {
+    let settings = lock(&state.settings);
+    SettingsDto {
+        views: settings.views.clone(),
+        appearance: settings.appearance,
+    }
 }
 
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, String> {
-    let views = lock(&state.settings).views.clone();
-    Ok(SettingsDto { views })
+    Ok(settings_dto(&state))
+}
+
+/// Use the color mode, accent and look with these ids.
+#[tauri::command]
+pub async fn set_appearance(
+    app: AppHandle,
+    color_mode: String,
+    accent: String,
+    look: String,
+) -> Result<SettingsDto, String> {
+    let appearance = settings::parse_appearance(&color_mode, &accent, &look)?;
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.appearance = appearance);
+    backend::apply_color_mode(&app, appearance.color_mode);
+    Ok(settings_dto(&state))
 }
 
 /// Show `tab` ("albums", "artists", "genres" or "playlists") as cards or a list.
@@ -233,8 +256,8 @@ pub async fn set_view(
 ) -> Result<SettingsDto, String> {
     let mut views = lock(&state.settings).views.clone();
     settings::set_view(&mut views, &tab, view)?;
-    update_settings(&state, |settings| settings.views = views.clone());
-    Ok(SettingsDto { views })
+    update_settings(&state, |settings| settings.views = views);
+    Ok(settings_dto(&state))
 }
 
 #[tauri::command]

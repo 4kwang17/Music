@@ -46,6 +46,7 @@ fn main() {
             commands::remove_photo,
             commands::get_settings,
             commands::set_view,
+            commands::set_appearance,
             commands::get_playlists,
             commands::create_playlist,
             commands::add_to_playlist,

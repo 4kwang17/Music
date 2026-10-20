@@ -10,11 +10,11 @@ use music_core::{AudioOutput, Engine, Library, TagEdit, Track, TrackId, find_cov
 use serde::Serialize;
 use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
-use crate::settings;
+use crate::settings::{self, ColorMode};
 
 const TICK: Duration = Duration::from_millis(200);
 /// At most 10 `library-scan` events per second.
@@ -257,6 +257,16 @@ pub fn loaded_library(state: &AppState) -> Arc<Library> {
 }
 
 /// Load settings, open the audio device, then start the ticker and the first scan.
+/// The window's light or dark (or the system's, followed live). The web view
+/// reports it to the page as `prefers-color-scheme`.
+pub fn apply_color_mode(app: &AppHandle, mode: ColorMode) {
+    app.set_theme(match mode {
+        ColorMode::System => None,
+        ColorMode::Light => Some(Theme::Light),
+        ColorMode::Dark => Some(Theme::Dark),
+    });
+}
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let cache_dir = app.path().app_cache_dir()?;
     let paths = Paths {
@@ -265,6 +275,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cache_dir,
     };
     let settings = settings::load(&paths.settings_file);
+    apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
         std::env::args().nth(1).map(PathBuf::from),
         settings.library_dir.clone(),

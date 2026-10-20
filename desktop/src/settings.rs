@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use music_core::Repeat;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -15,6 +16,7 @@ pub struct Settings {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub views: Views,
+    pub appearance: Appearance,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             shuffle: false,
             repeat: Repeat::Off,
             views: Views::default(),
+            appearance: Appearance::default(),
         }
     }
 }
@@ -38,13 +41,31 @@ pub enum View {
 }
 
 /// The view of each grouped tab.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Views {
     pub albums: View,
     pub artists: View,
     pub genres: View,
     pub playlists: View,
+}
+
+/// A tab missing, or with a view this version doesn't know, gets its default.
+impl<'de> Deserialize<'de> for Views {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        let defaults = Views::default();
+        let tab = |name: &str, default: View| {
+            let view = value.get(name).cloned().map(serde_json::from_value);
+            view.and_then(Result::ok).unwrap_or(default)
+        };
+        Ok(Views {
+            albums: tab("albums", defaults.albums),
+            artists: tab("artists", defaults.artists),
+            genres: tab("genres", defaults.genres),
+            playlists: tab("playlists", defaults.playlists),
+        })
+    }
 }
 
 impl Default for Views {
@@ -56,6 +77,87 @@ impl Default for Views {
             playlists: View::Cards,
         }
     }
+}
+
+/// Light, dark, or whatever the system uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// The accent color: the look's own, or one of the swatches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Own,
+    Rose,
+    Red,
+    Orange,
+    Amber,
+    Lime,
+    Green,
+    Teal,
+    Sky,
+    Blue,
+    Violet,
+}
+
+/// One of the designed looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    #[default]
+    Dusk,
+    Glass,
+    Studio,
+    Vinyl,
+    Neon,
+    Future,
+    Dj,
+    Material,
+    Anime,
+    Bluearchive,
+}
+
+/// How the app looks. A value another version wrote that this one doesn't
+/// know falls back to that field's default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Appearance {
+    #[serde(deserialize_with = "or_default")]
+    pub color_mode: ColorMode,
+    #[serde(deserialize_with = "or_default")]
+    pub accent: Accent,
+    #[serde(deserialize_with = "or_default")]
+    pub look: Look,
+}
+
+/// A field's value, or its default when the value doesn't fit.
+fn or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// The appearance these ids name, or "Unknown appearance".
+pub fn parse_appearance(color_mode: &str, accent: &str, look: &str) -> Result<Appearance, String> {
+    fn id<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+        serde_json::from_value(serde_json::Value::String(text.into()))
+            .map_err(|_| "Unknown appearance".to_string())
+    }
+    Ok(Appearance {
+        color_mode: id(color_mode)?,
+        accent: id(accent)?,
+        look: id(look)?,
+    })
 }
 
 /// Show `tab` ("albums", "artists", "genres" or "playlists") as `view`.
@@ -104,6 +206,37 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn appearance_round_trips_and_defaults_to_dusk() {
+        assert_eq!(Settings::default().appearance, Appearance::default());
+        let json = r#"{"appearance":{"colorMode":"dark","accent":"teal","look":"bluearchive"}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.appearance.look, Look::Bluearchive);
+        let text = serde_json::to_string(&settings).unwrap();
+        let again: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(again, settings);
+    }
+
+    #[test]
+    fn an_unknown_value_falls_back_for_that_field_only() {
+        let json = r#"{"volume":0.3,"appearance":{"colorMode":"dark","accent":7,"look":"sunset"},
+                       "views":{"albums":"grid","genres":"cards"}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.volume, 0.3);
+        assert_eq!(settings.appearance.color_mode, ColorMode::Dark);
+        let appearance = &settings.appearance;
+        assert_eq!((appearance.accent, appearance.look), (Accent::Own, Look::Dusk));
+        assert_eq!((settings.views.albums, settings.views.genres), (View::Cards, View::Cards));
+    }
+
+    #[test]
+    fn parse_appearance_refuses_unknown_ids() {
+        let parsed = parse_appearance("light", "violet", "dj").unwrap();
+        let ids = (parsed.color_mode, parsed.accent, parsed.look);
+        assert_eq!(ids, (ColorMode::Light, Accent::Violet, Look::Dj));
+        assert_eq!(parse_appearance("dim", "own", "dusk"), Err("Unknown appearance".into()));
+    }
 
     #[test]
     fn views_default_to_cards_except_genres() {
@@ -162,6 +295,10 @@ mod tests {
             views: Views {
                 artists: View::List,
                 ..Views::default()
+            },
+            appearance: Appearance {
+                look: Look::Vinyl,
+                ..Appearance::default()
             },
         };
         save(&file, &settings).unwrap();
