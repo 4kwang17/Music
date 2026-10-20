@@ -15,6 +15,8 @@ use crate::TrackId;
 pub const PLAYLIST_FOLDER: &str = "My Playlists";
 const EXTENSION: &str = "m3u8";
 const MAX_NAME_CHARS: usize = 100;
+/// A file name holds 255 bytes on macOS, and the playlist's adds ".m3u8.tmp".
+const MAX_NAME_BYTES: usize = 200;
 /// Names Windows keeps for devices, whatever follows a dot.
 const DEVICE_NAMES: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
@@ -82,6 +84,12 @@ pub fn list_playlists(root: &Path) -> (Vec<Playlist>, Vec<String>) {
     playlists.sort_by_cached_key(|p| name_key(&p.name));
     unreadable.sort_by_cached_key(|name| name_key(name));
     (playlists, unreadable)
+}
+
+/// `text` on one line: line breaks, tabs and other control characters become spaces.
+fn one_line(text: &str) -> String {
+    let parts: Vec<&str> = text.split(char::is_control).filter(|part| !part.is_empty()).collect();
+    parts.join(" ")
 }
 
 fn name_of(path: &Path) -> String {
@@ -186,7 +194,7 @@ pub fn write_playlist(
                     Some(artist) => format!("{artist} - {}", meta.title),
                     None => meta.title.clone(),
                 };
-                let _ = writeln!(text, "#EXTINF:{seconds},{label}");
+                let _ = writeln!(text, "#EXTINF:{seconds},{}", one_line(&label));
                 let _ = writeln!(text, "{}", relative(root, &track.path));
             }
             None if !entry.raw.is_empty() => {
@@ -195,7 +203,7 @@ pub fn write_playlist(
                 }
             }
             None => {
-                let label = entry.title.clone().unwrap_or_else(|| name_of(&entry.path));
+                let label = one_line(&entry.title.clone().unwrap_or_else(|| name_of(&entry.path)));
                 let _ = writeln!(text, "#EXTINF:-1,{label}");
                 let _ = writeln!(text, "{}", relative(root, &entry.path));
             }
@@ -232,8 +240,12 @@ pub fn check_name(name: &str, taken: &[&str]) -> Result<String, String> {
         Err("Give the playlist a name".into())
     } else if name.chars().count() > MAX_NAME_CHARS {
         Err("Use 100 characters or fewer".into())
+    } else if name.len() > MAX_NAME_BYTES {
+        Err("That name is too long".into())
     } else if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
         Err(r#"A name can't contain \ / : * ? " < > |"#.into())
+    } else if name.contains(char::is_control) {
+        Err("A name can't contain tabs or line breaks".into())
     } else if name.starts_with('.') || name.ends_with(['.', ' ']) {
         Err("A name can't start with a dot or end with a dot or a space".into())
     } else if DEVICE_NAMES.contains(&base.as_str()) {
@@ -422,6 +434,41 @@ mod tests {
             some("Rainy days"),
             Err("There's already a playlist called rainy DAYS".into())
         );
+    }
+
+    #[test]
+    fn check_name_refuses_line_breaks_and_names_too_long_for_a_file() {
+        let breaks = Err("A name can't contain tabs or line breaks".to_string());
+        assert_eq!(check_name("Road\ntrip", &[]), breaks);
+        assert_eq!(check_name("Road\ttrip", &[]), breaks);
+        // 67 Hangul syllables take 201 bytes; macOS allows 255 for a whole file name.
+        assert_eq!(check_name(&"가".repeat(67), &[]), Err("That name is too long".into()));
+        assert_eq!(check_name(&"가".repeat(66), &[]), Ok("가".repeat(66)));
+    }
+
+    #[test]
+    fn labels_with_line_breaks_stay_on_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let song = root.join("a.wav");
+        write_wav(&song, 2.0, 440.0);
+        let tags = TestTags {
+            title: Some("Line one\nline two\r"),
+            ..Default::default()
+        };
+        tag(&song, &tags);
+        let library = scan(root, None, |_, _| {});
+        let playlist = Playlist {
+            name: "Mix".into(),
+            entries: vec![Entry::for_track(track(&library, &song))],
+        };
+
+        write_playlist(root, &playlist, &library, &Matcher::new(&library)).unwrap();
+
+        let read = read_playlist(&playlist_path(root, "Mix")).unwrap();
+        let entries: Vec<_> =
+            read.entries.iter().map(|e| (e.path.clone(), e.title.clone())).collect();
+        assert_eq!(entries, [(song, Some("Line one line two".to_string()))]);
     }
 
     #[test]

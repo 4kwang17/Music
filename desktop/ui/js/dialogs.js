@@ -102,13 +102,23 @@ export function createNameDialog(root, { check }) {
     clearTimeout(timer);
     timer = setTimeout(validate, 150);
   });
-  $("name-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
+  async function submit() {
     clearTimeout(timer);
     await validate();
     if (accepted == null) return;
     finish(accepted);
     dialog.close();
+  }
+  $("name-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    submit();
+  });
+  // Enter saves even while the name is still being checked (Save is off until
+  // then, which would swallow it); submit waits for the check.
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    submit();
   });
   $("name-cancel").addEventListener("click", dialog.close);
 

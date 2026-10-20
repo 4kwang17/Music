@@ -753,6 +753,20 @@ button {
   display: none;
 }
 
+/* A mosaic tile whose cover couldn't be read. */
+.mosaic-gap {
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.mosaic-gap .icon {
+  width: 40%;
+  height: auto;
+  aspect-ratio: 1;
+}
+
 .cover-placeholder {
   color: var(--muted);
   stroke-width: 1.3;

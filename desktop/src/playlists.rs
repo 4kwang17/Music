@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError, RwLockWriteGuard};
 use std::time::SystemTime;
 
-use music_core::artwork::{PhotoKind, photo_key, remove_photo, rename_photo};
+use music_core::artwork::{PhotoKind, list_photos, photo_key, remove_photo, rename_photo};
 use music_core::playlists::{self as files, Entry, Matcher, Playlist};
 use music_core::{Library, TrackId};
 use serde::Serialize;
@@ -150,19 +150,40 @@ fn check_generation(state: &AppState, generation: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Read every playlist again and match it to the loaded library.
+/// Read every playlist again and match it to the loaded library. Photos of
+/// playlists whose files were deleted outside the app go too.
 pub fn reload(state: &AppState) {
     let library = loaded_library(state);
-    let (found, unreadable) = if library.root.as_os_str().is_empty() {
+    let root = &library.root;
+    // Held throughout, so a playlist made meanwhile can't lose its new photo.
+    let mut playlists = write(state);
+    let (found, unreadable) = if root.as_os_str().is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        files::list_playlists(&library.root)
+        files::list_playlists(root)
     };
+    if !root.as_os_str().is_empty() && folder_listed(root) {
+        let names = found.iter().map(|p| p.name.as_str());
+        let kept: HashSet<String> =
+            names.chain(unreadable.iter().map(String::as_str)).map(photo_key).collect();
+        for key in list_photos(root).playlists {
+            if !kept.contains(&key) {
+                let _ = remove_photo(root, PhotoKind::Playlist, &key);
+            }
+        }
+    }
     let matcher = Matcher::new(&library);
-    let root = &library.root;
-    let mut playlists = write(state);
     playlists.list = found.into_iter().map(|p| playlists.matched(p, root, &matcher)).collect();
     playlists.unreadable = unreadable;
+}
+
+/// Whether the playlist folder could be listed, or there's none: only then is
+/// a photo without a playlist known to be left over.
+fn folder_listed(root: &Path) -> bool {
+    match fs::read_dir(files::playlist_dir(root)) {
+        Ok(_) => true,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 pub fn playlists_dto(state: &AppState) -> PlaylistsDto {
@@ -565,9 +586,10 @@ mod tests {
         assert_eq!(playlists_dto(&state).unreadable, ["Bad"]);
     }
 
-    /// 70 Hangul syllables: a fine playlist name, but too long for a photo's file name.
+    /// A fine playlist name, but too long for a photo's file name: each % is
+    /// written there as %25.
     fn too_long_for_a_photo() -> String {
-        "가".repeat(70)
+        "%".repeat(70)
     }
 
     #[test]
@@ -611,6 +633,39 @@ mod tests {
         assert!(delete(&state, "Mix").is_err());
         assert!(playlist_path(dir.path(), "Mix").exists());
         assert_eq!(names(&playlists_dto(&state)), ["Mix"]);
+    }
+
+    #[test]
+    fn a_playlist_deleted_elsewhere_loses_its_photo_at_the_next_scan() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        for name in ["Mix", "Keep"] {
+            create(&state, name, &[0], 1).unwrap();
+            give_photo(&state, dir.path(), name);
+        }
+        // "Bad" can't be read, but its file is there: its photo stays.
+        fs::create_dir_all(playlist_dir(dir.path()).join("Bad.m3u8")).unwrap();
+        give_photo(&state, dir.path(), "Bad");
+        fs::remove_file(playlist_path(dir.path(), "Mix")).unwrap();
+
+        reload(&state);
+
+        assert_eq!(photos_dto(&state).playlists, ["bad", "keep"]);
+    }
+
+    #[test]
+    fn photos_stay_when_the_playlist_folder_cant_be_read() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        give_photo(&state, dir.path(), "Mix");
+        // Something that isn't a folder where the playlists should be.
+        fs::remove_dir_all(playlist_dir(dir.path())).unwrap();
+        fs::write(playlist_dir(dir.path()), b"").unwrap();
+
+        reload(&state);
+
+        assert_eq!(photos_dto(&state).playlists, ["mix"]);
     }
 
     /// What another player does: write the playlist file itself.

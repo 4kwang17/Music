@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use lofty::picture::PictureType;
+use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
 
 /// Folder image names, most preferred first, matched case-insensitively.
@@ -20,25 +20,33 @@ pub struct Cover {
     pub mime: String,
 }
 
-/// The embedded front cover (else any embedded picture), else a
-/// `cover`/`folder`/`front`/`album` image in the track's folder.
+/// The embedded front cover (else an embedded picture of type "other", as many
+/// taggers store covers), else a `cover`/`folder`/`front`/`album` image in the
+/// track's folder, else any embedded picture (a back cover, say).
 pub fn find_cover(track: &Path) -> Option<Cover> {
-    embedded_cover(track).or_else(|| folder_cover(track))
+    let pictures = embedded_pictures(track);
+    let of_type = |kind: PictureType| pictures.iter().find(|p| p.pic_type() == kind);
+    of_type(PictureType::CoverFront)
+        .or_else(|| of_type(PictureType::Other))
+        .map(cover_of)
+        .or_else(|| folder_cover(track))
+        .or_else(|| pictures.first().map(cover_of))
 }
 
-fn embedded_cover(track: &Path) -> Option<Cover> {
-    let file = lofty::read_from_path(track).ok()?;
-    let pictures: Vec<_> = file.tags().iter().flat_map(|t| t.pictures()).collect();
-    let picture = pictures
-        .iter()
-        .find(|p| p.pic_type() == PictureType::CoverFront)
-        .or(pictures.first())?;
+fn embedded_pictures(track: &Path) -> Vec<Picture> {
+    let Ok(file) = lofty::read_from_path(track) else {
+        return Vec::new();
+    };
+    file.tags().iter().flat_map(|t| t.pictures()).cloned().collect()
+}
+
+fn cover_of(picture: &Picture) -> Cover {
     let data = picture.data().to_vec();
     let mime = match picture.mime_type() {
         Some(mime) => mime.as_str().to_string(),
         None => sniff_mime(&data).to_string(),
     };
-    Some(Cover { data, mime })
+    Cover { data, mime }
 }
 
 fn folder_cover(track: &Path) -> Option<Cover> {
@@ -119,6 +127,27 @@ mod tests {
                 (PictureType::CoverFront, png.clone()),
             ],
         );
+        assert_eq!(find_cover(&wav).unwrap().data, png);
+    }
+
+    #[test]
+    fn folder_image_beats_pictures_that_arent_covers() {
+        // After Remove photo, a back cover mustn't stand in for the album's picture.
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        with_pictures(&wav, vec![(PictureType::CoverBack, solid_png(4, [1, 2, 3]))]);
+        fs::write(dir.path().join("folder.jpg"), JPEG).unwrap();
+
+        assert_eq!(find_cover(&wav).unwrap().data, JPEG);
+    }
+
+    #[test]
+    fn any_picture_when_there_is_nothing_better() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        let png = solid_png(4, [1, 2, 3]);
+        with_pictures(&wav, vec![(PictureType::CoverBack, png.clone())]);
+
         assert_eq!(find_cover(&wav).unwrap().data, png);
     }
 

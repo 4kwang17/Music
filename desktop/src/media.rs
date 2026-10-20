@@ -33,6 +33,26 @@ pub struct MediaState {
     shown_track: Mutex<Option<Option<TrackId>>>,
 }
 
+impl MediaState {
+    /// Whether `current` isn't the song the OS was last told about; remembers it.
+    fn track_changed(&self, current: Option<TrackId>) -> bool {
+        lock(&self.shown_track).replace(current) != Some(current)
+    }
+
+    /// Make the next update tell the OS about the playing song again.
+    fn refresh(&self) {
+        *lock(&self.shown_track) = None;
+    }
+}
+
+/// The playing song's cover may have changed: tell the OS about it again.
+pub fn cover_changed(app: &AppHandle) {
+    if let Some(media) = app.try_state::<MediaState>() {
+        media.refresh();
+    }
+    backend::emit_state(app);
+}
+
 struct NowPlaying {
     title: String,
     artist: Option<String>,
@@ -125,7 +145,7 @@ pub fn update(app: &AppHandle, state: &PlayerState) {
     let Some(media) = app.try_state::<MediaState>() else {
         return;
     };
-    let track_changed = lock(&media.shown_track).replace(state.current) != Some(state.current);
+    let track_changed = media.track_changed(state.current);
     let now_playing = match state.current {
         Some(id) if track_changed => now_playing(app, id),
         _ => None,
@@ -210,6 +230,16 @@ pub fn encode_file_url(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_tells_the_os_about_the_playing_song_again() {
+        // After a new album photo, the media controls need the new cover.
+        let media = MediaState::default();
+        assert!(media.track_changed(Some(3)));
+        assert!(!media.track_changed(Some(3)));
+        media.refresh();
+        assert!(media.track_changed(Some(3)));
+    }
 
     #[test]
     fn encodes_unicode_and_spaces() {

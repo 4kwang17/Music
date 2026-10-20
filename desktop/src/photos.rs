@@ -1,7 +1,7 @@
 //! Photos: an album's cover in its songs' files, and the artist, genre and
 //! playlist photos in the music folder; served to the window as `artwork://`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -58,11 +58,15 @@ pub fn start_version() -> u64 {
         .map_or(0, |since| since.as_millis() as u64)
 }
 
+/// The music folder of the library shown, if any. Photos follow it, not a
+/// newly chosen folder that's still being scanned.
+fn music_root(state: &AppState) -> Option<PathBuf> {
+    let library = loaded_library(state);
+    (!library.root.as_os_str().is_empty()).then(|| library.root.clone())
+}
+
 pub fn photos_dto(state: &AppState) -> PhotosDto {
-    let photos = lock(&state.root)
-        .as_deref()
-        .map(list_photos)
-        .unwrap_or_default();
+    let photos = music_root(state).as_deref().map(list_photos).unwrap_or_default();
     PhotosDto {
         version: state.photo_version.load(Ordering::SeqCst),
         artists: photos.artists,
@@ -108,6 +112,10 @@ fn album_photo(
     let jpeg = image.map(prepare_photo).transpose().map_err(|e| format!("{e:#}"))?;
     let library = loaded_library(state);
     let _writing = lock(&state.file_writes);
+    // A scan that started while this waited for the lock reads these files.
+    if state.scanning.load(Ordering::SeqCst) {
+        return Err("Wait for the scan to finish before changing photos".into());
+    }
     let mut report = EditReport::default();
     for &id in ids {
         let Some(track) = library.get(id) else {
@@ -136,7 +144,7 @@ fn named_photo(
     name: &str,
     image: Option<&Path>,
 ) -> Result<EditReport, String> {
-    let root = lock(&state.root).clone().ok_or("Choose a music folder first")?;
+    let root = music_root(state).ok_or("Choose a music folder first")?;
     let key = photo_key(name);
     let changed = match image {
         Some(image) => {
@@ -157,7 +165,7 @@ fn named_photo(
 }
 
 pub fn artwork_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
-    let root = lock(&app.state::<AppState>().root).clone();
+    let root = music_root(&app.state::<AppState>());
     artwork_response(root.as_deref(), request_path)
 }
 
@@ -220,6 +228,26 @@ mod tests {
 
     fn version(state: &AppState) -> u64 {
         state.photo_version.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn photos_go_with_the_library_shown_while_another_folder_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        write_wav(&music.join("a.wav"), 0.2, 440.0);
+        let state = test_state(scan(&music, None, |_, _| {}), 1);
+        // A newly chosen folder is being scanned; the library shown is still the old one.
+        let chosen = dir.path().join("chosen");
+        *lock(&state.root) = Some(chosen.clone());
+
+        let artist = PhotoTarget::Artist {
+            name: "Ada Lin".into(),
+        };
+        change_photo(&state, &artist, Some(&image(dir.path()))).unwrap();
+
+        assert!(photo_path(&music, PhotoKind::Artist, "ada lin").unwrap().exists());
+        assert!(!chosen.join(".artwork").exists());
+        assert_eq!(photos_dto(&state).artists, ["ada lin"]);
     }
 
     #[test]

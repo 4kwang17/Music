@@ -184,6 +184,10 @@ fn edit_library(
         return Err("The library was rescanned. Select the songs again".into());
     }
     let writing = lock(&state.file_writes);
+    // A scan that started while this waited for the lock reads these files.
+    if state.scanning.load(Ordering::SeqCst) {
+        return Err("Wait for the scan to finish before editing".into());
+    }
     let (edited, report) = apply_edits(&loaded_library(state), ids, edit, &state.engine);
     drop(writing);
 
@@ -322,7 +326,8 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
     thread::spawn(move || {
         let state = app.state::<AppState>();
         let mut last_event = Instant::now();
-        let library = music_core::scan(&root, Some(&state.paths.cache_file), |done, total| {
+        let cache = Some(state.paths.cache_file.as_path());
+        let library = scan_after_writes(&state, &root, cache, |done, total| {
             if done == total || last_event.elapsed() >= SCAN_EVENT_INTERVAL {
                 last_event = Instant::now();
                 let _ = app.emit("library-scan", ScanProgress { done, total });
@@ -348,8 +353,23 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
 
         let _ = app.emit("library-changed", ());
         let _ = app.emit("playlists-changed", ());
+        // Photos are kept in the library's folder, and the scan may have tidied them.
+        let _ = app.emit("photos-changed", ());
         emit_state(&app);
     });
+}
+
+/// Scan `root` once no music file is being written, since the scan reads
+/// them. `scanning` is already set, and writes check it once they hold the
+/// lock, so none starts meanwhile.
+fn scan_after_writes(
+    state: &AppState,
+    root: &Path,
+    cache: Option<&Path>,
+    progress: impl FnMut(usize, usize),
+) -> Library {
+    drop(lock(&state.file_writes));
+    music_core::scan(root, cache, progress)
 }
 
 /// Every [`TICK`]: advance finished tracks, report the position and save
@@ -650,6 +670,40 @@ mod tests {
             assert!(!done.load(Ordering::SeqCst));
             drop(writing);
             assert!(edit.join().unwrap().is_ok());
+        });
+    }
+
+    #[test]
+    fn an_edit_waiting_for_a_write_refuses_if_a_scan_starts_meanwhile() {
+        // The scan reads the files, so it mustn't run while they're written.
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        let writing = lock(&state.file_writes);
+
+        thread::scope(|s| {
+            let edit = s.spawn(|| edit_library(&state, &[0], &rock(), 3));
+            thread::sleep(Duration::from_millis(100)); // the edit waits for the write
+            state.scanning.store(true, Ordering::SeqCst);
+            drop(writing);
+            let refused = "Wait for the scan to finish before editing";
+            assert_eq!(edit.join().unwrap().unwrap_err(), refused);
+        });
+    }
+
+    #[test]
+    fn a_scan_waits_for_music_file_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        let writing = lock(&state.file_writes);
+
+        thread::scope(|s| {
+            let scanned = s.spawn(|| scan_after_writes(&state, dir.path(), None, |_, _| {}));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!scanned.is_finished());
+            drop(writing);
+            assert_eq!(scanned.join().unwrap().tracks.len(), 1);
         });
     }
 

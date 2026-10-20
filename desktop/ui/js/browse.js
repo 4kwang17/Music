@@ -34,11 +34,23 @@ export function picture(className, kind, pic, generation) {
     box.prepend(image(artworkUrl(PHOTO_KIND[kind], pic.photo)));
   } else if (pic.covers.length === 4) {
     box.classList.add("mosaic");
-    box.prepend(...pic.covers.map((id) => image(coverUrl(id, generation))));
+    box.prepend(...pic.covers.map((id) => mosaicTile(coverUrl(id, generation))));
   } else if (pic.covers.length) {
     box.prepend(image(coverUrl(pic.covers[0], generation)));
   }
   return box;
+}
+
+/** A mosaic's cover; one that fails becomes a plain tile, so the grid keeps four squares. */
+function mosaicTile(src) {
+  const img = image(src);
+  img.onerror = () => {
+    const tile = document.createElement("span");
+    tile.className = "mosaic-gap";
+    tile.innerHTML = '<svg class="icon"><use href="#i-note" /></svg>';
+    img.replaceWith(tile);
+  };
+  return img;
 }
 
 function text(tag, className, content) {

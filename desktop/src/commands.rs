@@ -14,6 +14,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
 use crate::settings::{self, View, Views};
@@ -85,15 +86,23 @@ pub async fn set_photo(
 ) -> Result<EditReport, String> {
     let image = Path::new(&image_path);
     let report = photos::change_photo(&app.state::<AppState>(), &target, Some(image))?;
-    let _ = app.emit("photos-changed", ());
+    photo_changed(&app, &target);
     Ok(report)
 }
 
 #[tauri::command]
 pub async fn remove_photo(app: AppHandle, target: PhotoTarget) -> Result<EditReport, String> {
     let report = photos::change_photo(&app.state::<AppState>(), &target, None)?;
-    let _ = app.emit("photos-changed", ());
+    photo_changed(&app, &target);
     Ok(report)
+}
+
+fn photo_changed(app: &AppHandle, target: &PhotoTarget) {
+    let _ = app.emit("photos-changed", ());
+    // An album's photo is its songs' cover, which the OS media controls show.
+    if matches!(target, PhotoTarget::Album { .. }) {
+        media::cover_changed(app);
+    }
 }
 
 #[tauri::command]

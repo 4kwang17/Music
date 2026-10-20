@@ -63,6 +63,8 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   spacer.append(dropLine);
 
   function rebuild() {
+    // A press on a row that's about to move or go can't drop anywhere sensible.
+    if (drag) endDrag({ type: "cancel" });
     const focusKey = view[focus]?.key;
     const anchorKey = view[anchor]?.key;
     view = query ? tracks.filter((t) => t.search.includes(query)) : tracks.slice();
@@ -189,6 +191,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     const index = rowIndex(e);
     if (index < 0 || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || !canMove()) return;
     drag = { startX: e.clientX, startY: e.clientY, y: e.clientY, index, active: false, gap: 0, frame: 0 };
+    drag.pointerId = e.pointerId;
     addEventListener("pointermove", onDragMove);
     addEventListener("pointerup", endDrag);
     addEventListener("pointercancel", endDrag);
@@ -200,6 +203,8 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     if (!drag.active) {
       if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_START) return;
       drag.active = true;
+      // Releasing the button outside the window still ends the drag here.
+      rowsEl.setPointerCapture(drag.pointerId);
       if (!selection.has(view[drag.index].key)) selectOnly(drag.index);
       scroller.classList.add("dragging");
       render();
@@ -238,9 +243,10 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     removeEventListener("pointercancel", endDrag);
     removeEventListener("blur", endDrag);
     removeEventListener("keydown", onDragKey, true);
-    const { active, gap } = drag;
+    const { active, gap, pointerId } = drag;
     cancelAnimationFrame(drag.frame);
     drag = null;
+    if (rowsEl.hasPointerCapture(pointerId)) rowsEl.releasePointerCapture(pointerId);
     if (!active) return; // a click
     dropLine.hidden = true;
     scroller.classList.remove("dragging");

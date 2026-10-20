@@ -7,7 +7,8 @@
 // songs of each edit fail), rescanShifts (a rescan adds a song at the top, so
 // every id moves on by one, as when new music arrives), artistPhoto=<name>
 // (that artist has a photo), pickCancel (the image picker is cancelled),
-// pickDelay=<ms> (how long the image picker stays open), photoDelay=<ms> and
+// pickDelay=<ms> (how long the image picker stays open), playlistDelay=<ms>
+// (how long removing or moving playlist songs takes), photoDelay=<ms> and
 // photoFails=<n> (album photos: how long they take, and how many of the songs
 // fail). window.__mockDrop(payload) simulates dropping
 // files on the window.
@@ -91,6 +92,8 @@
     unreadable: params.getAll("unreadable"),
   });
   const playlistsChanged = () => queueMicrotask(() => emit("playlists-changed", null));
+  const playlistDelay = () =>
+    new Promise((resolve) => setTimeout(resolve, Number(params.get("playlistDelay") ?? 0)));
   const playlistNamed = (name) => {
     const playlist = playlists.find((p) => p.name === name);
     if (!playlist) throw `No playlist called ${name}`;
@@ -171,7 +174,8 @@
       playlistsChanged();
       return { added: added.length, skipped: trackIds.length - fresh.length, playlists: playlistsDto() };
     },
-    remove_from_playlist: ({ name, positions, revision }) => {
+    remove_from_playlist: async ({ name, positions, revision }) => {
+      await playlistDelay();
       const playlist = playlistNamed(name);
       if (playlist.revision !== revision) throw "The playlist changed. Try again";
       playlist.entries = playlist.entries.filter((_, i) => !positions.includes(i));
@@ -179,7 +183,8 @@
       playlistsChanged();
       return playlistsDto();
     },
-    move_in_playlist: ({ name, positions, to, revision }) => {
+    move_in_playlist: async ({ name, positions, to, revision }) => {
+      await playlistDelay();
       const playlist = playlistNamed(name);
       // ?moveStale: someone else changed the playlist first (here, reversed it).
       if (params.has("moveStale")) {

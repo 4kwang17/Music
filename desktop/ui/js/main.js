@@ -44,8 +44,9 @@ const state = {
   player: null,
   scan: null, // { done, total } while scanning
   contextLabel: "Next from Library",
-  saving: false, // an edit is being written
-  moving: false, // a playlist's songs are being moved
+  saving: false, // music files are being written
+  writes: 0, // writes on their way: an edit and an album photo can overlap
+  changing: false, // a playlist's songs are being moved or removed
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   // Keys of the photos that exist, per kind.
@@ -182,11 +183,15 @@ const names = createNameDialog(document, {
 });
 const confirms = createConfirmDialog(document);
 
-/** While music files are being written, don't start a scan that could race the writes. */
+/**
+ * A write of music files starts (`on`) or ends. While any is on its way,
+ * don't start a scan that could race it.
+ */
 function setWriting(on) {
-  state.saving = on;
-  $("rescan-button").disabled = on || !state.library?.root;
-  $("folder-button").disabled = on;
+  state.writes += on ? 1 : -1;
+  state.saving = state.writes > 0;
+  $("rescan-button").disabled = state.saving || !state.library?.root;
+  $("folder-button").disabled = state.saving;
 }
 
 const settings = createSettings(document, {
@@ -291,7 +296,8 @@ async function loadPhotos() {
     playlists: new Set(photos.playlists.map((key) => key.normalize("NFC"))),
   };
   renderBrowse();
-  if (state.page) showPage();
+  // Only the picture changes, so the page keeps its selection and scroll.
+  if (state.page) showPicture();
   renderPlayer();
 }
 
@@ -437,7 +443,12 @@ function showPage() {
       : formatCount(songs.length, "song", "songs");
   const duration = songs.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
   $("detail-meta").textContent = `${counts}, ${formatDuration(duration)}`;
+  showPicture();
+}
 
+/** The open page's picture: its photo, covers or the note symbol. */
+function showPicture() {
+  const { kind, group } = state.page;
   const cover = picture("page-cover", kind, pictureOf(kind, group, state.photos), generation());
   cover.id = "detail-picture";
   $("detail-picture").replaceWith(cover);
@@ -547,22 +558,27 @@ async function deletePlaylist(group) {
   setPlaylists(playlists);
 }
 
-/** Take the selected entries out of the open playlist. */
+/** Take the selected entries out of the open playlist; one change at a time. */
 async function removeFromPlaylist() {
   const { group } = state.page;
   const positions = pageList.selectedKeys();
-  if (!positions.length) return;
-  const playlists = await run("remove_from_playlist", { name: group.name, positions, revision: group.revision });
-  // When it changed meanwhile, show what's saved.
-  if (playlists) setPlaylists(playlists);
-  else loadPlaylists();
+  if (state.changing || !positions.length) return;
+  state.changing = true;
+  try {
+    const playlists = await run("remove_from_playlist", { name: group.name, positions, revision: group.revision });
+    // When it changed meanwhile, show what's saved.
+    if (playlists) setPlaylists(playlists);
+    else loadPlaylists();
+  } finally {
+    state.changing = false;
+  }
 }
 
 /** Move the open playlist's rows at `positions` to `to`, an index in the list without them. */
 async function moveRows(positions, to) {
-  if (state.moving || to == null || keepsOrder(positions, to)) return;
+  if (state.changing || to == null || keepsOrder(positions, to)) return;
   const { group } = state.page;
-  state.moving = true;
+  state.changing = true;
   try {
     const playlists = await run("move_in_playlist", {
       name: group.name,
@@ -580,7 +596,7 @@ async function moveRows(positions, to) {
       pageList.setSelection(positions.map((_, i) => to + i), { reveal: true });
     }
   } finally {
-    state.moving = false;
+    state.changing = false;
   }
 }
 
