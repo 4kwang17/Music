@@ -129,26 +129,33 @@ fn candidates(source: &SourceFormat) -> Vec<(u16, u16, SampleType, bool)> {
 }
 
 /// The first format the device `supports` for `source`, at the source's own
-/// rate and channel count; it never asks for another rate.
+/// rate; it never asks for another rate. Mono may go to both channels of a
+/// stereo stream, sample for sample, when the device takes only stereo.
 pub fn choose_format(
     source: &SourceFormat,
     mut supports: impl FnMut(&DeviceFormat) -> bool,
 ) -> Result<Choice, Refusal> {
-    let format = |container_bits, valid_bits, sample| DeviceFormat {
+    let channels: &[u16] = if source.channels == 1 { &[1, 2] } else { &[source.channels] };
+    let format = |channels, container_bits, valid_bits, sample| DeviceFormat {
         rate: source.rate,
-        channels: source.channels,
+        channels,
         container_bits,
         valid_bits,
         sample,
     };
-    for (container, valid, sample, bit_perfect) in candidates(source) {
-        let format = format(container, valid, sample);
-        if supports(&format) {
-            return Ok(Choice { format, bit_perfect });
+    for &channels in channels {
+        for (container, valid, sample, bit_perfect) in candidates(source) {
+            let format = format(channels, container, valid, sample);
+            if supports(&format) {
+                return Ok(Choice { format, bit_perfect });
+            }
         }
     }
     // The rate works at some depth, just not one that keeps these samples.
-    let at_rate = [format(16, 16, SampleType::Int), format(32, 24, SampleType::Int)];
+    let at_rate: Vec<DeviceFormat> = channels
+        .iter()
+        .flat_map(|&c| [format(c, 16, 16, SampleType::Int), format(c, 32, 24, SampleType::Int)])
+        .collect();
     match source.bits {
         Some(bits) if at_rate.iter().any(&mut supports) => Err(Refusal::Depth(bits)),
         _ => Err(Refusal::Rate(source.rate)),
@@ -279,6 +286,15 @@ mod tests {
         assert_eq!(asked(&int32)[0], int(&int32, 32, 24));
         let format = int(&int32, 32, 24);
         assert_eq!(chosen(&int32, format), Ok(Choice { format, bit_perfect: false }));
+    }
+
+    #[test]
+    fn mono_goes_to_both_channels_when_the_device_wants_stereo() {
+        let mono = SourceFormat { channels: 1, ..LOSSLESS_16 };
+        let stereo = DeviceFormat { channels: 2, ..int(&mono, 16, 16) };
+        assert_eq!(chosen(&mono, stereo), Ok(Choice { format: stereo, bit_perfect: true }));
+        let own = int(&mono, 16, 16);
+        assert_eq!(chosen(&mono, own), Ok(Choice { format: own, bit_perfect: true }), "own first");
     }
 
     #[test]

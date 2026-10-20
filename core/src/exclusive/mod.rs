@@ -1,6 +1,11 @@
 //! Exclusive output: one thread feeds the sound device directly, in each
 //! song's own format, with nothing mixed in.
 
+#[cfg(windows)]
+mod wasapi;
+#[cfg(windows)]
+pub use wasapi::wasapi_opener;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -145,6 +150,7 @@ impl ExclusiveOutput {
                     next: None,
                     shared: None,
                     stream_source: shared_source,
+                    upmix: false,
                     samples: Vec::new(),
                     bytes: Vec::new(),
                 };
@@ -264,6 +270,8 @@ struct Render {
     next: Option<BoxedSource>,
     shared: Option<Arc<Shared>>,
     stream_source: Arc<Mutex<Option<SourceFormat>>>,
+    /// A mono song on a stereo stream: each sample goes to both channels.
+    upmix: bool,
     samples: Vec<f32>,
     bytes: Vec<u8>,
 }
@@ -377,6 +385,7 @@ impl Render {
             self.stream = Some(choice.format);
         }
         *self.stream_source.lock().unwrap_or_else(PoisonError::into_inner) = Some(format);
+        self.upmix = choice.format.channels > format.channels;
         self.source = Some(source);
         self.shared = Some(shared);
         Ok(choice)
@@ -402,19 +411,22 @@ impl Render {
         if let Some(shared) = self.shared.as_ref()
             && !shared.paused.load(Ordering::SeqCst)
         {
-            let mut taken = 0;
+            // Where the current song's samples begin in this buffer.
+            let mut song_start = 0;
             while self.samples.len() < wanted {
                 match self.source.as_mut().and_then(|s| s.next()) {
                     Some(sample) => {
                         self.samples.push(sample);
-                        taken += 1;
+                        if self.upmix {
+                            self.samples.push(sample);
+                        }
                     }
                     None => match self.next.take() {
                         Some(next) => {
                             self.source = Some(next);
                             shared.frames.store(0, Ordering::SeqCst);
                             shared.advanced.store(true, Ordering::SeqCst);
-                            taken = 0;
+                            song_start = self.samples.len();
                         }
                         None => {
                             ended = self.source.take().is_some();
@@ -423,7 +435,8 @@ impl Render {
                     },
                 }
             }
-            shared.frames.fetch_add((taken / channels) as u64, Ordering::SeqCst);
+            let played = (self.samples.len() - song_start) / channels;
+            shared.frames.fetch_add(played as u64, Ordering::SeqCst);
         }
         self.samples.resize(wanted, 0.0);
         self.bytes.clear();
@@ -614,6 +627,28 @@ mod tests {
         assert!(output.load(s, f).is_err());
         // The shared output plays the refused song, so the speakers must be free.
         assert!(!log.is_open());
+    }
+
+    fn stereo_only(f: &DeviceFormat) -> bool {
+        f.channels == 2
+    }
+
+    #[test]
+    fn mono_plays_on_both_channels_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mono.wav");
+        let samples: Vec<i32> = (1..=3000).collect();
+        crate::testutil::write_pcm_wav(&path, 44_100, 1, 16, &samples);
+        let (open, log) = fake_device(stereo_only);
+        let output = ExclusiveOutput::new(open);
+        let deck = play(&output, &path);
+        wait_for("the end", || deck.finished());
+        let both = |&v: &i32| [v as i16, v as i16];
+        let want: Vec<u8> = samples.iter().flat_map(both).flat_map(|v| v.to_le_bytes()).collect();
+        let bytes = log.bytes();
+        let first = bytes.iter().position(|&b| b != 0).unwrap() & !3;
+        assert_eq!(bytes[first..first + want.len()], want[..]);
+        assert_eq!(deck.position(), Duration::from_secs_f64(3000.0 / 44_100.0));
     }
 
     #[test]
