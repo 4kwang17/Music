@@ -6,6 +6,7 @@ pub mod cover;
 pub mod deck;
 pub mod format;
 pub mod engine;
+pub mod exclusive;
 pub mod library;
 pub mod output;
 pub mod playlists;

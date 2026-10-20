@@ -3,8 +3,8 @@
 use std::fs;
 use std::num::NonZero;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +16,8 @@ use lofty::prelude::*;
 use lofty::tag::{Tag, TagType};
 
 use crate::AudioOutput;
+use crate::exclusive::{Device, DeviceOpener, OpenError};
+use crate::format::DeviceFormat;
 
 /// An output with no device behind it, drained about 80× faster than realtime.
 pub fn virtual_output() -> AudioOutput {
@@ -236,4 +238,120 @@ fn adler32(data: &[u8]) -> u32 {
         b = (b + a) % 65_521;
     }
     (b << 16) | a
+}
+
+/// What a [`fake_device`] received, and switches to make it misbehave.
+#[derive(Clone, Default)]
+pub struct FakeLog(Arc<FakeState>);
+
+#[derive(Default)]
+struct FakeState {
+    bytes: Mutex<Vec<u8>>,
+    opened: Mutex<Vec<DeviceFormat>>,
+    open_count: AtomicUsize,
+    open: AtomicBool,
+    held: AtomicBool,
+    fail_open: Mutex<Option<OpenError>>,
+    fail_after: Mutex<Option<usize>>,
+}
+
+impl FakeLog {
+    /// Every byte written to the device, in order.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes.lock().unwrap().clone()
+    }
+
+    /// The formats streams were opened in, in order.
+    pub fn opened(&self) -> Vec<DeviceFormat> {
+        self.0.opened.lock().unwrap().clone()
+    }
+
+    /// How many times the device itself was opened.
+    pub fn open_count(&self) -> usize {
+        self.0.open_count.load(Ordering::SeqCst)
+    }
+
+    /// Whether a stream is open on it now.
+    pub fn is_open(&self) -> bool {
+        self.0.open.load(Ordering::SeqCst)
+    }
+
+    /// While held, the device asks for nothing (`wait` blocks).
+    pub fn hold(&self, held: bool) {
+        self.0.held.store(held, Ordering::SeqCst);
+    }
+
+    /// Make opening the device, or a stream on it, fail.
+    pub fn fail_open(&self, error: Option<OpenError>) {
+        *self.0.fail_open.lock().unwrap() = error;
+    }
+
+    /// Make writing fail once the device has received `bytes` bytes.
+    pub fn fail_after(&self, bytes: usize) {
+        *self.0.fail_after.lock().unwrap() = Some(bytes);
+    }
+}
+
+/// A sound device that takes 4096 frames every millisecond, about 90× faster
+/// than real time at 44.1 kHz, and remembers what it got.
+pub struct FakeDevice {
+    log: FakeLog,
+    supports: fn(&DeviceFormat) -> bool,
+}
+
+impl Device for FakeDevice {
+    fn supports(&mut self, format: &DeviceFormat) -> bool {
+        (self.supports)(format)
+    }
+
+    fn open(&mut self, format: &DeviceFormat) -> Result<(), OpenError> {
+        if let Some(error) = self.log.0.fail_open.lock().unwrap().clone() {
+            return Err(error);
+        }
+        self.log.0.opened.lock().unwrap().push(*format);
+        self.log.0.open.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn wait(&mut self) -> Result<usize, String> {
+        while self.log.0.held.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(1));
+        Ok(4096)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let mut log = self.log.0.bytes.lock().unwrap();
+        let limit = self.log.0.fail_after.lock().unwrap().unwrap_or(usize::MAX);
+        if log.len().saturating_add(bytes.len()) > limit {
+            return Err("the device went away".into());
+        }
+        log.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        self.log.0.open.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for FakeDevice {
+    fn drop(&mut self) {
+        self.log.0.open.store(false, Ordering::SeqCst);
+    }
+}
+
+/// An opener for a [`FakeDevice`] that takes the formats `supports` accepts.
+pub fn fake_device(supports: fn(&DeviceFormat) -> bool) -> (DeviceOpener, FakeLog) {
+    let log = FakeLog::default();
+    let shared = log.clone();
+    let open: DeviceOpener = Box::new(move || {
+        shared.0.open_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = shared.0.fail_open.lock().unwrap().clone() {
+            return Err(error);
+        }
+        Ok(Box::new(FakeDevice { log: shared.clone(), supports }) as Box<dyn Device>)
+    });
+    (open, log)
 }

@@ -105,7 +105,7 @@ mod tests {
     fn shared_deck_plays_to_the_end() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.wav");
-        write_wav(&path, 0.2, 440.0);
+        write_wav(&path, 2.0, 440.0); // about 25 ms at the virtual output's speed
         let output = virtual_output();
         let source = Decoder::try_from(File::open(&path).unwrap()).unwrap();
         let deck = SharedDeck::new(output.mixer(), source, 0.5);
