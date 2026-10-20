@@ -3,7 +3,9 @@
 //   await page.addInitScript({ path: "<abs>/desktop/ui-dev/mock-tauri.js" });
 //   await page.goto("http://localhost:5173/?tracks=10000");
 // Query parameters: tracks=<n> (default 200), audioError=<message>,
-// editDelay=<ms> (how long edit_tracks takes).
+// editDelay=<ms> (how long edit_tracks takes), editFails=<n> (the first n
+// songs of each edit fail), rescanShifts (a rescan adds a song at the top, so
+// every id moves on by one, as when new music arrives).
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
 // payload) simulates a backend event.
@@ -53,6 +55,7 @@
   };
   let context = [];
   let pos = -1;
+  let generation = 1; // of the library; edits must name the one they were made in
 
   const listeners = new Map();
   const emit = (event, payload) => {
@@ -71,13 +74,22 @@
       root: "C:\\Users\\friend\\Music",
       rootName: "Music",
       scanning: false,
-      generation: 1,
+      generation,
       audioError: params.get("audioError"),
       tracks,
     }),
     get_state: () => structuredClone(player),
     choose_folder: () => false,
-    rescan: () => null,
+    rescan: () => {
+      generation += 1;
+      if (params.has("rescanShifts")) {
+        tracks.unshift({ ...tracks[0], title: `New Arrival ${generation}`, file: `00 New Arrival ${generation}.mp3` });
+        tracks.forEach((track, i) => {
+          track.id = i;
+        });
+      }
+      queueMicrotask(() => emit("library-changed", null));
+    },
     play_context: ({ trackIds, startIndex }) => {
       context = trackIds;
       pos = startIndex;
@@ -122,14 +134,21 @@
     jump_to_queue: ({ index }) => {
       play(player.queue.splice(0, index + 1).at(-1));
     },
-    edit_tracks: async ({ trackIds, edit }) => {
+    edit_tracks: async ({ trackIds, edit, generation: from }) => {
       const delay = Number(params.get("editDelay") ?? 0);
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      for (const id of trackIds) {
+      // Like the backend: errors arrive as plain strings.
+      if (from !== generation) throw "The library was rescanned. Select the songs again";
+      const fails = Number(params.get("editFails") ?? 0);
+      const failed = trackIds.slice(0, fails).map((id) => ({
+        file: `${tracks[id].folder}\\${tracks[id].file}`,
+        error: "Couldn't save tags: Access is denied. (os error 5)",
+      }));
+      for (const id of trackIds.slice(fails)) {
         for (const [field, value] of Object.entries(edit)) tracks[id][field] = value.trim() || null;
       }
       queueMicrotask(() => emit("library-changed", null));
-      return { updated: trackIds.length, failed: [] };
+      return { updated: trackIds.length - failed.length, failed };
     },
     jump_to_context: ({ orderIndex }) => {
       pos = orderIndex;

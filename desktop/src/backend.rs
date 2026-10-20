@@ -135,7 +135,7 @@ pub fn apply_edits(
                 report.updated += 1;
             }
             Err(e) => report.failed.push(EditFailure {
-                file: file_name(&track.path),
+                file: path_in(&library.root, &track.path),
                 error: format!("{e:#}"),
             }),
         }
@@ -143,14 +143,36 @@ pub fn apply_edits(
     (edited, report)
 }
 
-/// Save tag edits and show them without interrupting playback.
-pub fn edit_tracks(app: &AppHandle, ids: &[TrackId], edit: &TagEdit) -> Result<EditReport, String> {
-    let state = app.state::<AppState>();
+/// Save tag edits and show them without interrupting playback. `generation`
+/// is the library generation the track ids come from.
+pub fn edit_tracks(
+    app: &AppHandle,
+    ids: &[TrackId],
+    edit: &TagEdit,
+    generation: u64,
+) -> Result<EditReport, String> {
+    let report = edit_library(&app.state::<AppState>(), ids, edit, generation)?;
+    let _ = app.emit("library-changed", ());
+    emit_state(app);
+    Ok(report)
+}
+
+/// [`edit_tracks`] without the events: write the files, then swap in the
+/// library with their new metadata.
+fn edit_library(
+    state: &AppState,
+    ids: &[TrackId],
+    edit: &TagEdit,
+    generation: u64,
+) -> Result<EditReport, String> {
     if state.scanning.load(Ordering::SeqCst) {
         return Err("Wait for the scan to finish before editing".into());
     }
-    let generation = state.library_generation.load(Ordering::SeqCst);
-    let (edited, report) = apply_edits(&loaded_library(&state), ids, edit, &state.engine);
+    // Every scan numbers the songs anew, so older ids may be other songs now.
+    if state.library_generation.load(Ordering::SeqCst) != generation {
+        return Err("The library was rescanned. Select the songs again".into());
+    }
+    let (edited, report) = apply_edits(&loaded_library(state), ids, edit, &state.engine);
 
     // A scan that finished meanwhile has newer track ids; keep its library.
     if state.library_generation.load(Ordering::SeqCst) == generation {
@@ -160,9 +182,12 @@ pub fn edit_tracks(app: &AppHandle, ids: &[TrackId], edit: &TagEdit) -> Result<E
             engine.swap_library(edited);
         }
     }
-    let _ = app.emit("library-changed", ());
-    emit_state(app);
     Ok(report)
+}
+
+/// Where `path` is inside the music folder `root`, e.g. `Yorushika\Elma\Rain.flac`.
+fn path_in(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root).unwrap_or(path).display().to_string()
 }
 
 fn file_name(path: &Path) -> String {
@@ -502,7 +527,7 @@ mod tests {
     #[test]
     fn apply_edits_reports_failures_and_keeps_going() {
         let dir = tempfile::tempdir().unwrap();
-        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        let (a, b) = (dir.path().join("Sub").join("a.wav"), dir.path().join("b.wav"));
         write_wav(&a, 0.2, 440.0);
         write_wav(&b, 0.2, 440.0);
         let library = scan(dir.path(), None, |_, _| {});
@@ -518,13 +543,67 @@ mod tests {
 
         assert_eq!(report.updated, 1);
         let failed: Vec<_> = report.failed.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(failed, ["a.wav", "track 99"]);
+        // Where in the music folder, since names repeat across albums.
+        let a_shown = Path::new("Sub").join("a.wav").display().to_string();
+        assert_eq!(failed, [a_shown.as_str(), "track 99"]);
         assert_eq!(edited.tracks[0].meta.genre, None);
         assert_eq!(edited.tracks[1].meta.genre.as_deref(), Some("Rock"));
 
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         fs::set_permissions(&a, permissions).unwrap();
+    }
+
+    fn app_state(library: Library, generation: u64) -> AppState {
+        AppState {
+            engine: Mutex::new(None),
+            library: RwLock::new(Arc::new(library)),
+            library_generation: AtomicU64::new(generation),
+            root: Mutex::new(None),
+            scanning: AtomicBool::new(false),
+            scan_generation: AtomicU64::new(generation),
+            settings: Mutex::new(Settings::default()),
+            settings_dirty: AtomicBool::new(false),
+            audio_error: None,
+            paths: Paths {
+                settings_file: PathBuf::new(),
+                cache_file: PathBuf::new(),
+                cache_dir: PathBuf::new(),
+            },
+        }
+    }
+
+    fn rock() -> TagEdit {
+        TagEdit {
+            genre: Some("Rock".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn edit_library_saves_and_shows_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        let state = app_state(scan(dir.path(), None, |_, _| {}), 3);
+
+        let report = edit_library(&state, &[0], &rock(), 3).unwrap();
+
+        assert_eq!(report, EditReport { updated: 1, failed: vec![] });
+        assert_eq!(loaded_library(&state).tracks[0].meta.genre.as_deref(), Some("Rock"));
+    }
+
+    #[test]
+    fn edits_from_before_a_rescan_are_refused() {
+        // Every scan numbers the songs anew, so old ids could be other songs.
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        write_wav(&wav, 0.2, 440.0);
+        let state = app_state(scan(dir.path(), None, |_, _| {}), 3);
+
+        let result = edit_library(&state, &[0], &rock(), 2);
+
+        assert!(result.is_err());
+        assert_eq!(read_meta(&wav).genre, None);
     }
 
     #[test]

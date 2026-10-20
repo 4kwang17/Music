@@ -101,13 +101,21 @@ function songMenu(list, track, index, x, y, label) {
     {
       label: ids.length === 1 ? "Edit…" : `Edit ${ids.length.toLocaleString()} songs…`,
       disabled: Boolean(state.library?.scanning),
-      action: () => editor.open(ids.map((id) => state.tracksById.get(id)).filter(Boolean)),
+      action: () => editSongs(ids),
     },
   ]);
 }
 
+/** Open the edit dialog for `ids`. Its edit names the scan the ids come from. */
+function editSongs(ids) {
+  const songs = ids.map((id) => state.tracksById.get(id)).filter(Boolean);
+  const scan = generation();
+  editor.open(songs, (edit) =>
+    invoke("edit_tracks", { trackIds: songs.map((t) => t.id), edit, generation: scan }),
+  );
+}
+
 const editor = createEditor(document, {
-  run,
   toast,
   suggestions: () => ({
     artist: state.groups.artists.map((g) => g.name).filter((name) => name !== UNKNOWN_ARTIST),

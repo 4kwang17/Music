@@ -38,7 +38,9 @@ several artists ("Tak, Hatsune Miku") is listed under each of them.
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
 into the music files, so other players see them too. When editing several songs, only the fields you
-fill in change. There's no undo, so to revert a change, edit the songs again.
+fill in change. Everything else in the files (covers, track numbers, other apps' fields) stays as it
+is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
+saved. There's no undo, so to revert a change, edit the songs again.
 
 ## Building
 

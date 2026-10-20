@@ -39,13 +39,15 @@ pub async fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
 }
 
 /// Write title/artist/album/genre changes into the songs' files.
+/// `generation` is that of the library the track ids were taken from.
 #[tauri::command]
 pub async fn edit_tracks(
     app: AppHandle,
     track_ids: Vec<TrackId>,
     edit: TagEdit,
+    generation: u64,
 ) -> Result<EditReport, String> {
-    backend::edit_tracks(&app, &track_ids, &edit)
+    backend::edit_tracks(&app, &track_ids, &edit, generation)
 }
 
 #[tauri::command]

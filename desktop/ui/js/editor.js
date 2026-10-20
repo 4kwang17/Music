@@ -4,29 +4,56 @@
 const FIELDS = ["title", "artist", "album", "genre"];
 const SUGGESTED = ["artist", "album", "genre"];
 
-/** "Saved 3 songs" or "Saved 2 songs, 1 failed: a.mp3: Couldn't save tags: …". */
-export function resultMessage({ updated, failed }) {
-  const saved = `Saved ${updated.toLocaleString()} ${updated === 1 ? "song" : "songs"}`;
-  if (!failed.length) return saved;
-  const [first] = failed;
-  return `${saved}, ${failed.length.toLocaleString()} failed: ${first.file}: ${first.error}`;
+const songCount = (n) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`;
+
+/** "Saved 3 songs" or "Saved 1 song". */
+export function savedMessage(updated) {
+  return `Saved ${songCount(updated)}`;
 }
 
-export function createEditor(root, { run, toast, suggestions, onSaving }) {
+/** What the dialog lists when songs couldn't be saved: a summary, then each file and why. */
+export function problemLines({ updated, failed }) {
+  const summary = updated
+    ? `${savedMessage(updated)}. Couldn't save ${failed.length.toLocaleString()}:`
+    : failed.length === 1
+      ? "Couldn't save the song:"
+      : `Couldn't save any of the ${songCount(failed.length)}:`;
+  return [summary, ...failed.map(({ file, error }) => `${file}: ${error}`)];
+}
+
+export function createEditor(root, { toast, suggestions, onSaving }) {
   const $ = (id) => root.getElementById(id);
+  const page = $("app");
   const backdrop = $("edit-dialog");
   const form = $("edit-form");
   const save = $("edit-save");
   const cancel = $("edit-cancel");
+  const problem = $("edit-problem");
   const inputs = Object.fromEntries(FIELDS.map((field) => [field, $(`edit-${field}`)]));
 
   let songs = [];
   let original = {}; // per field: the shared value, or null when the songs differ
+  let send = null; // sends an edit of `songs` to the backend; given to open()
   let saving = false;
 
   function close() {
     if (saving) return;
     backdrop.hidden = true;
+    page.inert = false;
+  }
+
+  /** Show a summary and its details in the dialog. What saved stays saved, so Cancel becomes Close. */
+  function showProblem([summary, ...details]) {
+    $("edit-problem-summary").textContent = summary;
+    $("edit-problem-list").replaceChildren(
+      ...details.map((line) => {
+        const item = document.createElement("li");
+        item.textContent = line;
+        return item;
+      }),
+    );
+    problem.hidden = false;
+    cancel.textContent = "Close";
   }
 
   function setSaving(on) {
@@ -61,12 +88,23 @@ export function createEditor(root, { run, toast, suggestions, onSaving }) {
       return;
     }
     setSaving(true);
-    const report = await run("edit_tracks", { trackIds: songs.map((t) => t.id), edit });
+    let report = null;
+    let error = null;
+    try {
+      report = await send(edit);
+    } catch (e) {
+      error = String(e);
+    }
     setSaving(false);
-    // A failed command already showed its error; keep the dialog so nothing is lost.
-    if (report === undefined) return;
-    close();
-    toast(resultMessage(report));
+    // On a problem the dialog stays open, so nothing typed is lost.
+    if (error) {
+      showProblem([error]);
+    } else if (report.failed.length) {
+      showProblem(problemLines(report));
+    } else {
+      close();
+      toast(savedMessage(report.updated));
+    }
   });
   cancel.addEventListener("click", close);
   backdrop.addEventListener("pointerdown", (e) => {
@@ -83,10 +121,16 @@ export function createEditor(root, { run, toast, suggestions, onSaving }) {
 
   return {
     isOpen: () => !backdrop.hidden,
-    /** Open for `tracks` (one or more songs from the library). */
-    open(tracks) {
+    /**
+     * Open for `tracks` (one or more songs from the library). `saveEdit(edit)`
+     * writes an edit of them and resolves to the backend's report.
+     */
+    open(tracks, saveEdit) {
       if (!tracks.length) return;
       songs = tracks;
+      send = saveEdit;
+      problem.hidden = true;
+      cancel.textContent = "Cancel";
       $("edit-heading").textContent =
         tracks.length === 1 ? "Edit song" : `Edit ${tracks.length.toLocaleString()} songs`;
       const options = suggestions();
@@ -111,6 +155,8 @@ export function createEditor(root, { run, toast, suggestions, onSaving }) {
         );
       }
       backdrop.hidden = false;
+      // Nothing behind the dialog can be reached (by Tab, say) while it's open.
+      page.inert = true;
       FIELDS.map((field) => inputs[field]).find((input) => !input.disabled).focus();
     },
   };
