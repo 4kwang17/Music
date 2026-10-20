@@ -1,0 +1,121 @@
+// Grouping rules for the Albums, Artists and Genres tabs. Pure functions over
+// the backend's track list; tested with node --test (desktop/ui-dev/tests).
+
+export const UNKNOWN_ALBUM = "Unknown album";
+export const UNKNOWN_ARTIST = "Unknown artist";
+export const NO_GENRE = "No genre";
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+/** Names that differ only in case or Unicode form (NFD from macOS) group together. */
+const keyOf = (text) => text.normalize("NFC").toLowerCase();
+
+const nonBlank = (text) => (text == null || !text.trim() ? null : text.trim());
+
+// Separators between credited artists, matched at the current position.
+const SEPARATOR = /^(?:, | & | feat\. | ft\. | featuring )/i;
+
+/** "Tak, Hatsune Miku" → ["Tak", "Hatsune Miku"]. Separators inside brackets don't count. */
+export function splitArtists(credit) {
+  if (credit == null) return [];
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < credit.length; i++) {
+    const ch = credit[i];
+    if ("([{".includes(ch)) {
+      depth++;
+    } else if (")]}".includes(ch)) {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0) {
+      const separator = SEPARATOR.exec(credit.slice(i));
+      if (separator) {
+        parts.push(credit.slice(start, i));
+        start = i + separator[0].length;
+        i = start - 1;
+      }
+    }
+  }
+  parts.push(credit.slice(start));
+
+  const seen = new Set();
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => {
+      const key = keyOf(part);
+      if (!part || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+const albumArtistOf = (t) => nonBlank(t.albumArtist) ?? nonBlank(t.artist);
+const albumKeyOf = (t) => `${keyOf(nonBlank(t.album) ?? "")}\u0000${keyOf(albumArtistOf(t) ?? "")}`;
+
+const byDiscTrackTitle = (a, b) =>
+  (a.discNo ?? 1) - (b.discNo ?? 1) || (a.trackNo ?? 0) - (b.trackNo ?? 0) || collator.compare(a.title, b.title);
+
+/** Sort by name with `last` (an "Unknown …" label) after everything else. */
+const byName = (last) => (a, b) => (a === last) - (b === last) || collator.compare(a, b);
+const byArtist = byName(UNKNOWN_ARTIST);
+const byAlbumTitle = byName(UNKNOWN_ALBUM);
+
+/** Albums keyed by album + album artist (else artist), songs in disc/track order. */
+export function groupAlbums(tracks) {
+  const groups = new Map();
+  for (const t of tracks) {
+    const key = albumKeyOf(t);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        title: nonBlank(t.album) ?? UNKNOWN_ALBUM,
+        artist: albumArtistOf(t) ?? UNKNOWN_ARTIST,
+        tracks: [],
+      });
+    }
+    groups.get(key).tracks.push(t);
+  }
+  return [...groups.values()]
+    .map(({ key, title, artist, tracks: songs }) => {
+      songs.sort(byDiscTrackTitle);
+      return {
+        key,
+        title,
+        artist,
+        trackIds: songs.map((t) => t.id),
+        coverId: songs[0].id,
+        durationMs: songs.reduce((sum, t) => sum + (t.durationMs ?? 0), 0),
+      };
+    })
+    .sort((a, b) => byArtist(a.artist, b.artist) || byAlbumTitle(a.title, b.title));
+}
+
+/** Every credited artist, each with their songs (library order) and album count. */
+export function groupArtists(tracks) {
+  const groups = new Map();
+  for (const t of tracks) {
+    const names = splitArtists(nonBlank(t.artist) ?? nonBlank(t.albumArtist));
+    for (const name of names.length ? names : [UNKNOWN_ARTIST]) {
+      const key = keyOf(name);
+      if (!groups.has(key)) groups.set(key, { name, trackIds: [], albums: new Set() });
+      const group = groups.get(key);
+      group.trackIds.push(t.id);
+      if (nonBlank(t.album)) group.albums.add(albumKeyOf(t));
+    }
+  }
+  return [...groups.values()]
+    .map(({ name, trackIds, albums }) => ({ name, trackIds, albumCount: albums.size, coverId: trackIds[0] }))
+    .sort((a, b) => byArtist(a.name, b.name));
+}
+
+/** Genres with their songs; songs without one go under "No genre", listed last. */
+export function groupGenres(tracks) {
+  const groups = new Map();
+  for (const t of tracks) {
+    const name = nonBlank(t.genre) ?? NO_GENRE;
+    const key = keyOf(name);
+    if (!groups.has(key)) groups.set(key, { name, trackIds: [] });
+    groups.get(key).trackIds.push(t.id);
+  }
+  return [...groups.values()].sort((a, b) => byName(NO_GENRE)(a.name, b.name));
+}
