@@ -1,6 +1,7 @@
 //! Library scanning and playback logic shared by the terminal and desktop players.
 
 mod cache;
+pub mod artwork;
 pub mod cover;
 pub mod engine;
 pub mod library;

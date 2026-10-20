@@ -145,6 +145,16 @@ pub fn tag(path: &Path, tags: &TestTags) {
     tag.save_to_path(path, WriteOptions::default()).unwrap();
 }
 
+/// A valid `width`×`height` single-colour JPEG.
+pub fn jpeg(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb(rgb));
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
+        .encode_image(&image)
+        .unwrap();
+    bytes
+}
+
 /// A valid `size`×`size` single-colour PNG, encoded with stored (uncompressed) deflate blocks.
 pub fn solid_png(size: u32, rgb: [u8; 3]) -> Vec<u8> {
     // Each scanline: filter type 0 (none), then the pixels.
