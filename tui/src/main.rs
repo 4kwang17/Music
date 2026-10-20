@@ -1,5 +1,4 @@
 mod app;
-mod library;
 mod ui;
 
 use std::path::PathBuf;
@@ -22,15 +21,15 @@ fn main() -> Result<()> {
     }
 
     println!("Scanning {} ...", root.display());
-    let tracks = library::scan(&root);
-    if tracks.is_empty() {
+    let library = music_core::scan(&root, None, |_, _| {});
+    if library.tracks.is_empty() {
         bail!(
             "no audio files (mp3/flac/wav/ogg/m4a) found in {}\nusage: music-player [MUSIC_DIR]",
             root.display()
         );
     }
 
-    let mut app = App::new(tracks)?;
+    let mut app = App::new(library)?;
     let terminal = ratatui::init();
     let result = run(terminal, &mut app);
     ratatui::restore();

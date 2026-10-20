@@ -27,19 +27,25 @@ fn draw_library(frame: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
     let items: Vec<ListItem> = app
         .visible
         .iter()
-        .map(|&i| {
-            let t = &app.tracks[i];
-            let playing = app.current == Some(i);
+        .map(|&id| {
+            let t = &app.tracks()[id as usize];
+            let playing = app.engine.current() == Some(id);
             let marker = if playing { "▶ " } else { "  " };
             let mut spans = vec![
                 Span::styled(marker, Style::new().fg(ACCENT)),
-                Span::raw(t.title.clone()),
+                Span::raw(t.meta.title.clone()),
             ];
-            if !t.folder.is_empty() {
-                spans.push(Span::styled(
-                    format!("  {}", t.folder),
-                    Style::new().dark_gray(),
-                ));
+            let details: Vec<&str> = [t.meta.artist.as_deref(), t.meta.album.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            let details = if details.is_empty() {
+                t.folder.clone()
+            } else {
+                details.join(" · ")
+            };
+            if !details.is_empty() {
+                spans.push(Span::styled(format!("  {details}"), Style::new().dark_gray()));
             }
             let line = Line::from(spans);
             if playing {
@@ -57,7 +63,7 @@ fn draw_library(frame: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
             if app.searching { "█" } else { "" }
         )
     } else {
-        format!(" Library ({} tracks) ", app.tracks.len())
+        format!(" Library ({} tracks) ", app.tracks().len())
     };
 
     let list = List::new(items)
@@ -87,14 +93,15 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let [info_area, gauge_area] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(inner);
 
-    let state = match app.current {
+    let engine = &app.engine;
+    let state = match engine.current() {
         None => "■",
-        Some(_) if app.is_paused() => "⏸",
+        Some(_) if engine.is_paused() => "⏸",
         Some(_) => "▶",
     };
-    let title = app
-        .current
-        .map(|i| app.tracks[i].title.as_str())
+    let title = engine
+        .current()
+        .map(|id| app.tracks()[id as usize].meta.title.as_str())
         .unwrap_or("—");
     let info = Line::from(vec![
         Span::styled(format!("{state} "), Style::new().fg(ACCENT)),
@@ -102,9 +109,9 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         Span::styled(
             format!(
                 "   vol {:.0}%  shuffle {}  repeat {}",
-                app.volume * 100.0,
-                if app.shuffle { "on" } else { "off" },
-                app.repeat.label()
+                engine.volume() * 100.0,
+                if engine.shuffle() { "on" } else { "off" },
+                engine.repeat().label()
             ),
             Style::new().dark_gray(),
         ),
@@ -112,14 +119,15 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     frame.render_widget(Paragraph::new(info), info_area);
 
     let pos = app.position();
-    let ratio = match app.duration {
+    let duration = engine.duration();
+    let ratio = match duration {
         Some(d) if !d.is_zero() => (pos.as_secs_f64() / d.as_secs_f64()).clamp(0.0, 1.0),
         _ => 0.0,
     };
     let label = format!(
         "{} / {}",
         fmt_time(pos),
-        app.duration.map(fmt_time).unwrap_or_else(|| "--:--".into())
+        duration.map(fmt_time).unwrap_or_else(|| "--:--".into())
     );
     let gauge = Gauge::default()
         .gauge_style(Style::new().fg(ACCENT).bg(Color::Black))
