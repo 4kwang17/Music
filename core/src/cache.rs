@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::TrackMeta;
 
-const VERSION: u32 = 1;
+/// Bumped whenever `TrackMeta` gains a field, so older caches are re-read.
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
@@ -157,6 +158,20 @@ mod tests {
         assert_eq!(scan(&root, Some(&cache), |_, _| {}).tracks.len(), 1);
         let rewritten = fs::read_to_string(&cache).unwrap();
         assert!(serde_json::from_str::<Value>(&rewritten).is_ok());
+    }
+
+    #[test]
+    fn version_1_cache_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, cache) = (dir.path().join("music"), dir.path().join("cache.json"));
+        tagged(&root.join("a.wav"), 0.2);
+        scan(&root, Some(&cache), |_, _| {});
+        tamper(&cache, "FROM CACHE");
+        edit_json(&cache, |json| json["version"] = 1.into());
+        assert_eq!(
+            scan(&root, Some(&cache), |_, _| {}).tracks[0].meta.title,
+            "Tagged"
+        );
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub struct TrackMeta {
     pub track_no: Option<u32>,
     pub disc_no: Option<u32>,
     pub duration_ms: Option<u64>,
+    pub genre: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +136,7 @@ pub fn read_meta(path: &Path) -> TrackMeta {
         }
         meta.artist = non_blank(tag.artist().as_deref());
         meta.album = non_blank(tag.album().as_deref());
+        meta.genre = non_blank(tag.genre().as_deref());
         meta.album_artist = non_blank(tag.get_string(ItemKey::AlbumArtist));
         meta.track_no = tag.track();
         meta.disc_no = tag.disk();
@@ -263,6 +265,44 @@ mod tests {
         let lib = scan(dir.path(), None, |done, total| last = (done, total));
         assert!(lib.tracks.iter().enumerate().all(|(i, t)| t.id as usize == i));
         assert_eq!(last, (3, 3));
+    }
+
+    #[test]
+    fn reads_genre_and_treats_blank_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tagged(
+            &root.join("a.wav"),
+            TestTags {
+                title: Some("A"),
+                genre: Some("Piano"),
+                ..Default::default()
+            },
+        );
+        tagged(
+            &root.join("b.wav"),
+            TestTags {
+                title: Some("B"),
+                genre: Some("  "),
+                ..Default::default()
+            },
+        );
+        write_wav(&root.join("c.wav"), 0.2, 440.0);
+
+        let lib = scan(root, None, |_, _| {});
+        let genre = |title: &str| {
+            lib.tracks
+                .iter()
+                .find(|t| t.meta.title == title)
+                .unwrap()
+                .meta
+                .genre
+                .clone()
+        };
+        assert_eq!(
+            (genre("A"), genre("B"), genre("c")),
+            (Some("Piano".to_string()), None, None)
+        );
     }
 
     #[test]

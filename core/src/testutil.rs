@@ -77,6 +77,7 @@ pub struct TestTags {
     pub album_artist: Option<&'static str>,
     pub track: Option<u32>,
     pub disc: Option<u32>,
+    pub genre: Option<&'static str>,
     pub pictures: Vec<(PictureType, Vec<u8>)>,
 }
 
@@ -100,6 +101,9 @@ pub fn tag(path: &Path, tags: &TestTags) {
     }
     if let Some(n) = tags.disc {
         tag.set_disk(n);
+    }
+    if let Some(v) = tags.genre {
+        tag.set_genre(v.to_string());
     }
     for (i, (kind, data)) in tags.pictures.iter().enumerate() {
         let mime = if data.starts_with(b"\x89PNG") {
