@@ -244,6 +244,7 @@ pub async fn set_appearance(
     let state = app.state::<AppState>();
     update_settings(&state, |settings| settings.appearance = appearance);
     backend::apply_color_mode(&app, appearance.color_mode);
+    backend::save_settings_now(&state).map_err(|e| format!("Couldn't save the appearance: {e}"))?;
     Ok(settings_dto(&state))
 }
 

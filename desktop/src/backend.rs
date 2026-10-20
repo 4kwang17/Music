@@ -419,10 +419,21 @@ pub fn start_ticker(app: AppHandle) {
 }
 
 pub fn save_settings_if_dirty(state: &AppState) {
-    if state.settings_dirty.swap(false, Ordering::SeqCst) {
-        let settings = lock(&state.settings).clone();
-        let _ = settings::save(&state.paths.settings_file, &settings);
+    if state.settings_dirty.load(Ordering::SeqCst) {
+        let _ = save_settings_now(state);
     }
+}
+
+/// Write the settings now. When that fails they stay marked unsaved, so a
+/// later save tries again.
+pub fn save_settings_now(state: &AppState) -> std::io::Result<()> {
+    state.settings_dirty.store(false, Ordering::SeqCst);
+    let settings = lock(&state.settings).clone();
+    let saved = settings::save(&state.paths.settings_file, &settings);
+    if saved.is_err() {
+        state.settings_dirty.store(true, Ordering::SeqCst);
+    }
+    saved
 }
 
 /// Send the player state (and any playback error) to the UI and the OS media controls.
@@ -531,6 +542,24 @@ mod tests {
     use music_core::{read_meta, scan};
 
     use super::*;
+
+    #[test]
+    fn saving_settings_now_reports_a_failure_and_keeps_them_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-folder");
+        fs::write(&blocker, "").unwrap();
+        let mut state = test_state(Library::default(), 1);
+        state.paths.settings_file = blocker.join("settings.json");
+        state.settings_dirty.store(true, Ordering::SeqCst);
+
+        assert!(save_settings_now(&state).is_err());
+        assert!(state.settings_dirty.load(Ordering::SeqCst));
+
+        state.paths.settings_file = dir.path().join("settings.json");
+        save_settings_now(&state).unwrap();
+        assert!(!state.settings_dirty.load(Ordering::SeqCst));
+        assert!(state.paths.settings_file.exists());
+    }
 
     #[test]
     fn track_dto_is_camel_case_with_file_name() {

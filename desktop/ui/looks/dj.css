@@ -6,7 +6,8 @@
     "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
   --font-record: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
     "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
-  --font-numbers: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
+  --font-numbers: "Bahnschrift", "DIN Alternate", "Segoe UI", "Malgun Gothic", "Yu Gothic UI",
+    "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
 
   --bg: #e9ebee;
   --surface: #f6f7f9;

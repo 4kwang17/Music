@@ -207,12 +207,13 @@ const settings = createSettings(document, {
 
 /** A choice in Settings: show it at once, then save it. */
 async function chooseAppearance(appearance) {
-  if (!(await setAppearance(appearance))) {
+  if (!(await setAppearance(appearance, { cache: false }))) {
     settings.showAppearance(state.appearance); // the look that's still on
     return;
   }
   try {
     await invoke("set_appearance", state.appearance);
+    cacheAppearance(windowStorage(), state.appearance); // the next start opens in what was saved
   } catch {
     toast("Couldn't save the appearance");
   }
@@ -303,14 +304,14 @@ async function loadSettings() {
 }
 
 /** Show `appearance` (the settings win over the copy boot.js applied) and remember it here. */
-async function setAppearance(appearance) {
+async function setAppearance(appearance, { cache = true } = {}) {
   const next = normalizeAppearance(appearance);
   if (!(await applyAppearance(document, next))) {
     toast("Couldn't load that look");
     return false;
   }
   state.appearance = next;
-  cacheAppearance(windowStorage(), next);
+  if (cache) cacheAppearance(windowStorage(), next);
   return true;
 }
 

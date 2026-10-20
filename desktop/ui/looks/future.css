@@ -6,7 +6,8 @@
     "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
   --font-record: "Bahnschrift SemiBold", "Bahnschrift", "Avenir Next Demi Bold", "Avenir Next",
     "Segoe UI", "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
-  --font-numbers: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+  --font-numbers: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, "Malgun Gothic", "Yu Gothic UI",
+    "Apple SD Gothic Neo", "Hiragino Sans", monospace;
 
   --bg: #f2f7fa;
   --surface: #ffffff;
@@ -68,6 +69,16 @@ body {
 .np-cover {
   clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
     0 100%, 0 var(--cut));
+}
+
+/* The cut corners clip anything drawn outside the box, focus rings included: draw them inside */
+.button-primary:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
+}
+
+.button-secondary:focus-visible {
+  outline-offset: -3px;
 }
 
 /* Bracket marks on the pictures: thin accent corners, top-right and bottom-left */

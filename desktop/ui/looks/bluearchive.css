@@ -94,6 +94,16 @@ body {
   padding-inline: 18px;
 }
 
+/* The slant clips anything drawn outside the box, focus rings included: draw them inside */
+.button-primary:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
+}
+
+.button-secondary:focus-visible {
+  outline-offset: -3px;
+}
+
 /* Slanted tabs: the slant is a skewed layer behind the text, so the halo
    under the active tab isn't clipped. */
 .tabs [role="tab"] {
