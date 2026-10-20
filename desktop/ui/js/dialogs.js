@@ -59,3 +59,105 @@ export function createReportDialog(root) {
     },
   };
 }
+
+/**
+ * Asks for a playlist's name. `check(name, renaming)` resolves to the name to
+ * use, or rejects with why it can't be used; the reason shows as you type.
+ */
+export function createNameDialog(root, { check }) {
+  const $ = (id) => root.getElementById(id);
+  const input = $("name-input");
+  const problem = $("name-problem");
+  const save = $("name-save");
+  let resolve = null;
+  let renaming = null;
+  let timer = 0;
+  let accepted = null; // the checked name, when it can be used
+
+  const finish = (value) => {
+    const done = resolve;
+    resolve = null;
+    done?.(value);
+  };
+  const dialog = modal(root, $("name-dialog"), () => finish(null));
+
+  async function validate() {
+    const typed = input.value;
+    try {
+      const name = await check(typed, renaming);
+      if (input.value !== typed) return; // typed on meanwhile
+      accepted = name;
+      problem.textContent = "";
+    } catch (error) {
+      if (input.value !== typed) return;
+      accepted = null;
+      problem.textContent = String(error);
+    }
+    save.disabled = accepted == null;
+  }
+
+  input.addEventListener("input", () => {
+    accepted = null;
+    save.disabled = true;
+    clearTimeout(timer);
+    timer = setTimeout(validate, 150);
+  });
+  $("name-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearTimeout(timer);
+    await validate();
+    if (accepted == null) return;
+    finish(accepted);
+    dialog.close();
+  });
+  $("name-cancel").addEventListener("click", dialog.close);
+
+  return {
+    isOpen: dialog.isOpen,
+    /** Ask for a name. Resolves to it, or to null when cancelled. */
+    open({ title, action, value = "", renaming: current = null }) {
+      $("name-title").textContent = title;
+      save.textContent = action;
+      input.value = value;
+      renaming = current;
+      accepted = null;
+      problem.textContent = "";
+      save.disabled = true;
+      dialog.show(input);
+      input.select();
+      if (value) validate();
+      return new Promise((done) => {
+        resolve = done;
+      });
+    },
+  };
+}
+
+/** Asks before something that can't be undone. */
+export function createConfirmDialog(root) {
+  const $ = (id) => root.getElementById(id);
+  let resolve = null;
+  const finish = (value) => {
+    const done = resolve;
+    resolve = null;
+    done?.(value);
+  };
+  const dialog = modal(root, $("confirm-dialog"), () => finish(false));
+  $("confirm-ok").addEventListener("click", () => {
+    finish(true);
+    dialog.close();
+  });
+  $("confirm-cancel").addEventListener("click", dialog.close);
+  return {
+    isOpen: dialog.isOpen,
+    /** Resolves to true when `action` (the button's label) is chosen. */
+    open({ text, action }) {
+      $("confirm-text").textContent = text;
+      $("confirm-ok").textContent = action;
+      dialog.show($("confirm-cancel"));
+      return new Promise((done) => {
+        resolve = done;
+      });
+    },
+  };
+}

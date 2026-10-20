@@ -1,6 +1,8 @@
 // The track table: filtered, sorted and virtualized. Only the rows in view
 // (plus a few either side) exist in the DOM, so large libraries stay smooth.
 // Several songs can be selected: Ctrl/⌘-click toggles, Shift-click selects a range.
+// Rows are told apart by `key` (the song id unless given), so a playlist can
+// list a song twice; a row whose `id` is null is a song that wasn't found.
 
 import { formatTime } from "./format.js";
 
@@ -41,7 +43,7 @@ export function createTrackList(root, { onPlay, onMenu }) {
   let query = "";
   let sortKey = null;
   let sortDir = 1;
-  let selection = new Set(); // track ids
+  let selection = new Set(); // row keys
   let focus = -1; // index into view: the keyboard position, played by Enter
   let anchor = -1; // index into view where Shift ranges start
   let currentId = null;
@@ -50,21 +52,30 @@ export function createTrackList(root, { onPlay, onMenu }) {
   const pool = [];
 
   function rebuild() {
-    const focusId = view[focus]?.id;
-    const anchorId = view[anchor]?.id;
+    const focusKey = view[focus]?.key;
+    const anchorKey = view[anchor]?.key;
     view = query ? tracks.filter((t) => t.search.includes(query)) : tracks.slice();
     if (sortKey) view.sort(compareBy(sortKey, sortDir));
     // Hidden songs drop out of the selection, so actions only touch what you see.
-    const visible = new Set(view.map((t) => t.id));
-    selection = new Set([...selection].filter((id) => visible.has(id)));
-    focus = indexOf(focusId);
-    anchor = indexOf(anchorId);
+    const visible = new Set(view.map((t) => t.key));
+    selection = new Set([...selection].filter((key) => visible.has(key)));
+    focus = indexOf(focusKey);
+    anchor = indexOf(anchorKey);
     spacer.style.height = `${view.length * ROW_HEIGHT}px`;
     render();
   }
 
-  function indexOf(id) {
-    return id == null ? -1 : view.findIndex((t) => t.id === id);
+  function indexOf(key) {
+    return key == null ? -1 : view.findIndex((t) => t.key === key);
+  }
+
+  /** Where view[index] is among the rows that can play (what onPlay gets). */
+  function playIndex(index) {
+    return view.slice(0, index).filter((t) => t.id != null).length;
+  }
+
+  function play(index) {
+    if (index >= 0 && view[index].id != null) onPlay(api.visibleIds(), playIndex(index));
   }
 
   function render() {
@@ -108,11 +119,12 @@ export function createTrackList(root, { onPlay, onMenu }) {
     title.textContent = t.title;
     title.title = t.title;
     artist.textContent = t.artist ?? "";
-    album.textContent = t.album ?? "";
+    album.textContent = t.id == null ? "Not found" : (t.album ?? "");
     genre.textContent = t.genre ?? "";
     time.textContent = formatTime(t.durationMs);
-    const isCurrent = t.id === currentId;
-    const isSelected = selection.has(t.id);
+    const isCurrent = t.id != null && t.id === currentId;
+    const isSelected = selection.has(t.key);
+    row.classList.toggle("missing", t.id == null);
     row.classList.toggle("selected", isSelected);
     row.classList.toggle("focused", index === focus);
     row.classList.toggle("current", isCurrent);
@@ -129,11 +141,11 @@ export function createTrackList(root, { onPlay, onMenu }) {
   function selectRange(from, to, add) {
     if (!add) selection = new Set();
     const [lo, hi] = from <= to ? [from, to] : [to, from];
-    for (let i = lo; i <= hi; i++) selection.add(view[i].id);
+    for (let i = lo; i <= hi; i++) selection.add(view[i].key);
   }
 
   function selectOnly(index) {
-    selection = new Set([view[index].id]);
+    selection = new Set([view[index].key]);
     focus = anchor = index;
   }
 
@@ -164,28 +176,25 @@ export function createTrackList(root, { onPlay, onMenu }) {
       selectRange(anchor >= 0 ? anchor : index, index, toggle);
       focus = index;
     } else if (toggle) {
-      const id = view[index].id;
-      if (selection.has(id)) selection.delete(id);
-      else selection.add(id);
+      const key = view[index].key;
+      if (selection.has(key)) selection.delete(key);
+      else selection.add(key);
       focus = anchor = index;
     } else {
       selectOnly(index);
     }
     render();
   });
-  rowsEl.addEventListener("dblclick", (e) => {
-    const index = rowIndex(e);
-    if (index >= 0) onPlay(api.visibleIds(), index);
-  });
+  rowsEl.addEventListener("dblclick", (e) => play(rowIndex(e)));
   rowsEl.addEventListener("contextmenu", (e) => {
     const index = rowIndex(e);
     if (index < 0) return;
     e.preventDefault();
     // Right-clicking outside the selection selects just that song first.
-    if (!selection.has(view[index].id)) selectOnly(index);
+    if (!selection.has(view[index].key)) selectOnly(index);
     else focus = index;
     render();
-    onMenu(view[index], index, e.clientX, e.clientY);
+    onMenu(view[index], playIndex(index), e.clientX, e.clientY);
   });
   head.addEventListener("click", (e) => {
     const button = e.target.closest("[data-sort]");
@@ -200,6 +209,7 @@ export function createTrackList(root, { onPlay, onMenu }) {
       // NFC, because macOS file names (and so untagged titles) are decomposed.
       tracks = list.map((t) => ({
         ...t,
+        key: t.key ?? t.id,
         search: [t.title, t.artist, t.album, t.genre, t.file]
           .filter(Boolean)
           .join("\n")
@@ -236,27 +246,32 @@ export function createTrackList(root, { onPlay, onMenu }) {
       playing = isPlaying;
       render();
     },
+    /** The songs that can play, in the order shown. */
     visibleIds() {
-      return view.map((t) => t.id);
+      return view.filter((t) => t.id != null).map((t) => t.id);
     },
     /** The focused song (the one Enter plays). */
     selectedTrack() {
       return view[focus] ?? null;
     },
-    /** Selected songs in the order shown. */
+    /** Selected songs (that can play) in the order shown. */
     selectedIds() {
-      return view.filter((t) => selection.has(t.id)).map((t) => t.id);
+      return view.filter((t) => selection.has(t.key) && t.id != null).map((t) => t.id);
+    },
+    /** Keys of the selected rows, in the order shown. */
+    selectedKeys() {
+      return view.filter((t) => selection.has(t.key)).map((t) => t.key);
     },
     selectAll() {
-      selection = new Set(view.map((t) => t.id));
+      selection = new Set(view.map((t) => t.key));
       anchor = 0;
       render();
     },
-    /** Select `ids` that are in view (after a reload, for instance). */
-    setSelection(ids) {
-      const wanted = new Set(ids);
-      selection = new Set(view.filter((t) => wanted.has(t.id)).map((t) => t.id));
-      focus = anchor = view.findIndex((t) => selection.has(t.id));
+    /** Select the rows with `keys` that are in view (after a reload, for instance). */
+    setSelection(keys) {
+      const wanted = new Set(keys);
+      selection = new Set(view.filter((t) => wanted.has(t.key)).map((t) => t.key));
+      focus = anchor = view.findIndex((t) => selection.has(t.key));
       render();
     },
     /** Move the focus and select only that song. */
@@ -280,11 +295,11 @@ export function createTrackList(root, { onPlay, onMenu }) {
       return Math.max(1, Math.floor(scroller.clientHeight / ROW_HEIGHT) - 1);
     },
     playSelected() {
-      if (focus >= 0) onPlay(api.visibleIds(), focus);
+      play(focus);
     },
     /** Select and scroll to a song if it is in view. */
     reveal(id) {
-      const index = indexOf(id);
+      const index = view.findIndex((t) => t.id === id);
       if (index < 0) return;
       selectOnly(index);
       scroller.scrollTop = Math.max(0, index * ROW_HEIGHT - scroller.clientHeight / 2);

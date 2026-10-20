@@ -69,6 +69,52 @@
     playlists: new Set(),
   };
 
+  // Playlists: "Morning run" (5 songs from 5 albums) and "Rainy days" (3 songs
+  // and one that isn't found).
+  let lastRevision = 0;
+  const revise = () => ++lastRevision;
+  const entryOf = (id) => ({ trackId: id, label: tracks[id].title, durationMs: null });
+  const playlists = [
+    { name: "Morning run", revision: revise(), entries: [0, 9, 17, 26, 33].map(entryOf) },
+    {
+      name: "Rainy days",
+      revision: revise(),
+      entries: [entryOf(3), { trackId: null, label: "Gone", durationMs: 200_000 }, entryOf(4), entryOf(5)],
+    },
+  ];
+  const playlistsDto = () => ({
+    playlists: structuredClone(
+      [...playlists].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
+    ),
+    // ?unreadable=<name> lists a playlist file that couldn't be read.
+    unreadable: params.getAll("unreadable"),
+  });
+  const playlistsChanged = () => queueMicrotask(() => emit("playlists-changed", null));
+  const playlistNamed = (name) => {
+    const playlist = playlists.find((p) => p.name === name);
+    if (!playlist) throw `No playlist called ${name}`;
+    return playlist;
+  };
+  const sameGeneration = (from) => {
+    if (from !== generation) throw "The library was rescanned. Select the songs again";
+  };
+  // The backend's rules for names (core/src/playlists.rs check_name).
+  const checkName = (typed, renaming = null) => {
+    const name = typed.trim();
+    if (!name) throw "Give the playlist a name";
+    if ([...name].length > 100) throw "Use 100 characters or fewer";
+    if (/[\\/:*?"<>|]/.test(name)) throw `A name can't contain \\ / : * ? " < > |`;
+    if (name.startsWith(".") || /[. ]$/.test(name)) {
+      throw "A name can't start with a dot or end with a dot or a space";
+    }
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name.split(".")[0])) {
+      throw "Windows doesn't allow that name";
+    }
+    const taken = playlists.find((p) => p.name !== renaming && photoKey(p.name) === photoKey(name));
+    if (taken) throw `There's already a playlist called ${taken.name}`;
+    return name;
+  };
+
   const listeners = new Map();
   const emit = (event, payload) => {
     for (const handler of listeners.get(event) ?? []) handler({ event, payload });
@@ -99,6 +145,51 @@
     pick_image: () => (params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg"),
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
+    get_playlists: () => playlistsDto(),
+    check_playlist_name: ({ name, renaming }) => checkName(name, renaming),
+    create_playlist: ({ name, trackIds, generation: from }) => {
+      sameGeneration(from);
+      playlists.push({ name: checkName(name), revision: revise(), entries: [...new Set(trackIds)].map(entryOf) });
+      playlistsChanged();
+      return playlistsDto();
+    },
+    add_to_playlist: ({ name, trackIds, generation: from }) => {
+      sameGeneration(from);
+      const playlist = playlistNamed(name);
+      const present = new Set(playlist.entries.map((e) => e.trackId));
+      const fresh = trackIds.filter((id) => !present.has(id));
+      // Like the backend: a song sent twice goes in once.
+      const added = [...new Set(fresh)];
+      if (added.length) {
+        playlist.entries.push(...added.map(entryOf));
+        playlist.revision = revise();
+      }
+      playlistsChanged();
+      return { added: added.length, skipped: trackIds.length - fresh.length, playlists: playlistsDto() };
+    },
+    remove_from_playlist: ({ name, positions, revision }) => {
+      const playlist = playlistNamed(name);
+      if (playlist.revision !== revision) throw "The playlist changed. Try again";
+      playlist.entries = playlist.entries.filter((_, i) => !positions.includes(i));
+      playlist.revision = revise();
+      playlistsChanged();
+      return playlistsDto();
+    },
+    rename_playlist: ({ name, newName }) => {
+      const playlist = playlistNamed(name);
+      const renamed = checkName(newName, name);
+      if (photos.playlists.delete(photoKey(name))) photos.playlists.add(photoKey(renamed));
+      playlist.name = renamed;
+      playlist.revision = revise();
+      playlistsChanged();
+      return playlistsDto();
+    },
+    delete_playlist: ({ name }) => {
+      playlists.splice(playlists.indexOf(playlistNamed(name)), 1);
+      photos.playlists.delete(photoKey(name));
+      playlistsChanged();
+      return playlistsDto();
+    },
     get_photos: () => ({
       version: photoVersion,
       artists: [...photos.artists],

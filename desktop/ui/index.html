@@ -45,6 +45,7 @@
           <button type="button" role="tab" data-tab="albums" aria-selected="false">Albums</button>
           <button type="button" role="tab" data-tab="artists" aria-selected="false">Artists</button>
           <button type="button" role="tab" data-tab="genres" aria-selected="false">Genres</button>
+          <button type="button" role="tab" data-tab="playlists" aria-selected="false">Playlists</button>
         </nav>
         <label class="search">
           <svg class="icon"><use href="#i-search" /></svg>
@@ -72,6 +73,9 @@
         </section>
 
         <section class="view" id="browse-view" hidden>
+          <div class="browse-bar" id="playlists-bar" hidden>
+            <button class="button-secondary" id="new-playlist" type="button">New playlist</button>
+          </div>
           <div class="browse" id="browse"></div>
         </section>
 
@@ -237,6 +241,28 @@
         </div>
         <div class="dialog-actions">
           <button class="button-primary" id="report-close" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="dialog-backdrop" id="name-dialog" hidden>
+      <form class="dialog" id="name-form" role="dialog" aria-modal="true" aria-labelledby="name-title">
+        <h2 class="dialog-title" id="name-title">New playlist</h2>
+        <label class="field"><span>Name</span><input id="name-input" autocomplete="off" spellcheck="false" aria-describedby="name-problem" /></label>
+        <p class="field-problem" id="name-problem" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button class="button-secondary" id="name-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="name-save" type="submit">Create</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="dialog-backdrop" id="confirm-dialog" hidden>
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-describedby="confirm-text">
+        <p class="confirm-text" id="confirm-text"></p>
+        <div class="dialog-actions">
+          <button class="button-secondary" id="confirm-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="confirm-ok" type="button">Delete</button>
         </div>
       </div>
     </div>

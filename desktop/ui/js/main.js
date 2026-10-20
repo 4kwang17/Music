@@ -2,33 +2,42 @@
 
 import { invoke, listen, setPhotoVersion } from "./api.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
-import { createReportDialog } from "./dialogs.js";
+import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
 import { formatCount, formatDuration } from "./format.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
+import { addedMessage, playlistGroups } from "./playlists.js";
 import { createSettings } from "./settings.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
 
 const $ = (id) => document.getElementById(id);
 
-const TABS = ["songs", "albums", "artists", "genres"];
+const TABS = ["songs", "albums", "artists", "genres", "playlists"];
 const TAB_KEY = "music-player.tab";
-const NOUNS = { albums: ["album", "albums"], artists: ["artist", "artists"], genres: ["genre", "genres"] };
+const NOUNS = {
+  albums: ["album", "albums"],
+  artists: ["artist", "artists"],
+  genres: ["genre", "genres"],
+  playlists: ["playlist", "playlists"],
+};
 const PLACEHOLDERS = {
   songs: "Search songs, artists, albums",
   albums: "Search albums",
   artists: "Search artists",
   genres: "Search genres",
+  playlists: "Search playlists",
 };
 
 const state = {
   library: null,
   tracksById: new Map(),
-  groups: { albums: [], artists: [], genres: [] },
+  groups: { albums: [], artists: [], genres: [], playlists: [] },
+  playlists: { playlists: [], unreadable: [] }, // as the backend last gave them
+  unreadableShown: new Set(), // playlist files already reported as unreadable
   tab: savedTab(),
   page: null, // { kind, group } while an album, artist or genre is open
   shown: [], // the groups listed right now (after search)
@@ -96,24 +105,46 @@ function playFrom(ids, startIndex, label = searchLabel()) {
   run("play_context", { trackIds: ids, startIndex });
 }
 
-/** The right-click menu for a track table; queue actions use its selection. */
+/**
+ * The right-click menu for a track table; queue actions use its selection.
+ * `index` is the song's place among the ones that can play.
+ */
 function songMenu(list, track, index, x, y, label) {
   const ids = list.selectedIds();
+  // Only songs that weren't found are selected: nothing can play or change.
+  const none = ids.length === 0;
   const songs = ids.length === 1 ? track.title : `${ids.length.toLocaleString()} songs`;
   // A failed command resolves to undefined (and has already shown its error).
   const queue = (command, message) => async () => {
     if ((await run(command, { trackIds: ids })) !== undefined) toast(message);
   };
-  showMenu(x, y, [
-    { label: "Play", action: () => playFrom(list.visibleIds(), index, label) },
-    { label: "Play next", action: queue("play_next", `Playing next: ${songs}`) },
-    { label: "Add to queue", action: queue("add_to_queue", `Added to queue: ${songs}`) },
+  const items = [
+    { label: "Play", disabled: track.id == null, action: () => playFrom(list.visibleIds(), index, label) },
+    { label: "Play next", disabled: none, action: queue("play_next", `Playing next: ${songs}`) },
+    { label: "Add to queue", disabled: none, action: queue("add_to_queue", `Added to queue: ${songs}`) },
+    { label: "Add to playlist", disabled: none, items: playlistItems(ids) },
     {
       label: ids.length === 1 ? "Edit…" : `Edit ${ids.length.toLocaleString()} songs…`,
-      disabled: Boolean(state.library?.scanning),
+      disabled: none || Boolean(state.library?.scanning),
       action: () => editSongs(ids),
     },
-  ]);
+  ];
+  if (list === pageList && state.page?.kind === "playlists") {
+    items.push({ separator: true }, { label: "Remove from playlist", action: removeFromPlaylist });
+  }
+  showMenu(x, y, items);
+}
+
+/** The Add to playlist submenu for `ids`: a new playlist, then each playlist A–Z. */
+function playlistItems(ids) {
+  const playlists = state.groups.playlists.map((p) => ({
+    label: p.name,
+    action: () => addToPlaylist(p.name, ids),
+  }));
+  return [
+    { label: "New playlist…", action: () => newPlaylist(ids) },
+    ...(playlists.length ? [{ separator: true }, ...playlists] : []),
+  ];
 }
 
 /** Open the edit dialog for `ids`. Its edit names the scan the ids come from. */
@@ -136,6 +167,10 @@ const editor = createEditor(document, {
 });
 
 const reports = createReportDialog(document);
+const names = createNameDialog(document, {
+  check: (name, renaming) => invoke("check_playlist_name", { name, renaming }),
+});
+const confirms = createConfirmDialog(document);
 
 /** While music files are being written, don't start a scan that could race the writes. */
 function setWriting(on) {
@@ -195,13 +230,14 @@ async function loadLibrary() {
   // Keep the selection across reloads (e.g. after editing those songs), but
   // not across scans: they number the songs anew.
   const sameScan = library.generation === state.library?.generation;
-  const kept = sameScan ? (activeList()?.selectedIds() ?? []) : [];
+  const kept = sameScan ? (activeList()?.selectedKeys() ?? []) : [];
   state.library = library;
   state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
   state.groups = {
     albums: groupAlbums(library.tracks),
     artists: groupArtists(library.tracks),
     genres: groupGenres(library.tracks),
+    playlists: playlistGroups(state.playlists, state.tracksById),
   };
   if (!library.scanning) state.scan = null;
   const folder = $("folder-button");
@@ -246,6 +282,32 @@ async function loadPhotos() {
   renderBrowse();
   if (state.page) showPage();
   renderPlayer();
+}
+
+async function loadPlaylists() {
+  const playlists = await run("get_playlists");
+  if (playlists) setPlaylists(playlists);
+}
+
+/** Show the backend's playlists (as a command or get_playlists returned them). */
+function setPlaylists(playlists) {
+  state.playlists = playlists;
+  state.groups.playlists = playlistGroups(playlists, state.tracksById);
+  for (const name of playlists.unreadable) {
+    if (state.unreadableShown.has(name)) continue;
+    state.unreadableShown.add(name);
+    toast(`Couldn't read the playlist ${name}`);
+  }
+  if (state.page?.kind === "playlists") {
+    // Rows are keyed by position: when the open playlist changed, the same
+    // keys may be other songs, so the selection goes.
+    const { revision } = state.page.group;
+    const kept = pageList.selectedKeys();
+    refreshPage();
+    pageList.setSelection(state.page?.group.revision === revision ? kept : []);
+  }
+  renderBrowse();
+  renderStatus();
 }
 
 async function loadState() {
@@ -293,6 +355,7 @@ function showView() {
   $("songs-view").hidden = page || state.tab !== "songs";
   $("browse-view").hidden = page || state.tab === "songs";
   $("page-view").hidden = !page;
+  $("playlists-bar").hidden = page || state.tab !== "playlists";
   for (const tab of document.querySelectorAll("[role=tab]")) {
     tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab));
   }
@@ -309,7 +372,9 @@ function renderBrowse() {
     : all;
   const empty = query
     ? `Nothing matches “${search.value.trim()}”.`
-    : `No ${NOUNS[state.tab][1]} yet. They appear here once your music folder has songs.`;
+    : state.tab === "playlists"
+      ? "No playlists yet. Right-click songs and choose Add to playlist."
+      : `No ${NOUNS[state.tab][1]} yet. They appear here once your music folder has songs.`;
   browser.show(state.tab, state.shown, {
     generation: generation(),
     view: state.views[state.tab],
@@ -348,7 +413,9 @@ function refreshPage() {
 
 function showPage() {
   const { kind, group } = state.page;
-  const songs = group.trackIds.map((id) => state.tracksById.get(id)).filter(Boolean);
+  // A playlist lists its entries, songs not found included.
+  const songs =
+    kind === "playlists" ? group.rows : group.trackIds.map((id) => state.tracksById.get(id)).filter(Boolean);
   pageList.setTracks(songs);
   $("detail-title").textContent = pageTitle();
   $("detail-subtitle").textContent = kind === "albums" ? group.artist : "";
@@ -395,10 +462,81 @@ function photoItems(kind, group) {
 /** The right-click menu of an album, artist, genre or playlist. */
 function groupMenu(kind, group, x, y) {
   const label = `Next from ${kind === "albums" ? group.title : group.name}`;
+  const empty = !group.trackIds.length;
   showMenu(x, y, [
-    { label: "Play", action: () => playFrom(group.trackIds, 0, label) },
+    { label: "Play", disabled: empty, action: () => playFrom(group.trackIds, 0, label) },
+    { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds) },
+    { separator: true },
     ...photoItems(kind, group),
+    ...(kind === "playlists" ? playlistActions(group) : []),
   ]);
+}
+
+/** Renaming and deleting a playlist. */
+function playlistActions(group) {
+  return [
+    { separator: true },
+    { label: "Rename…", action: () => renamePlaylist(group) },
+    { label: "Delete playlist…", action: () => deletePlaylist(group) },
+  ];
+}
+
+// Playlists
+
+async function addToPlaylist(name, ids) {
+  const report = await run("add_to_playlist", { name, trackIds: ids, generation: generation() });
+  if (!report) return;
+  setPlaylists(report.playlists);
+  toast(addedMessage(name, report));
+}
+
+/** Ask for a name and make a playlist of `ids` (none from the Playlists tab's button). */
+async function newPlaylist(ids = []) {
+  const name = await names.open({ title: "New playlist", action: "Create" });
+  if (name == null) return;
+  const playlists = await run("create_playlist", { name, trackIds: ids, generation: generation() });
+  if (!playlists) return;
+  setPlaylists(playlists);
+  // A song selected twice (on a playlist page) goes in once.
+  const added = playlists.playlists.find((p) => p.name === name)?.entries.length ?? 0;
+  if (added) toast(addedMessage(name, { added, skipped: 0 }));
+}
+
+async function renamePlaylist(group) {
+  const name = await names.open({
+    title: "Rename playlist",
+    action: "Save",
+    value: group.name,
+    renaming: group.name,
+  });
+  if (name == null || name === group.name) return;
+  const playlists = await run("rename_playlist", { name: group.name, newName: name });
+  if (!playlists) return;
+  // An open page follows its playlist to the new name.
+  if (state.page?.kind === "playlists" && state.page.group.name === group.name) {
+    state.page = { kind: "playlists", group: { ...state.page.group, name } };
+  }
+  setPlaylists(playlists);
+}
+
+async function deletePlaylist(group) {
+  const text = `Delete ${group.name}? Its songs stay in your library.`;
+  if (!(await confirms.open({ text, action: "Delete" }))) return;
+  const playlists = await run("delete_playlist", { name: group.name });
+  if (!playlists) return;
+  if (state.page?.kind === "playlists" && state.page.group.name === group.name) closePage();
+  setPlaylists(playlists);
+}
+
+/** Take the selected entries out of the open playlist. */
+async function removeFromPlaylist() {
+  const { group } = state.page;
+  const positions = pageList.selectedKeys();
+  if (!positions.length) return;
+  const playlists = await run("remove_from_playlist", { name: group.name, positions, revision: group.revision });
+  // When it changed meanwhile, show what's saved.
+  if (playlists) setPlaylists(playlists);
+  else loadPlaylists();
 }
 
 async function changePhoto(kind, group) {
@@ -552,8 +690,10 @@ $("settings-button").addEventListener("click", () => settings.open(state.views))
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
-  showMenu(button.left, button.bottom + 4, photoItems(kind, group));
+  const items = [...photoItems(kind, group), ...(kind === "playlists" ? playlistActions(group) : [])];
+  showMenu(button.left, button.bottom + 4, items);
 });
+$("new-playlist").addEventListener("click", () => newPlaylist());
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
 document.querySelector(".tabs").addEventListener("click", (e) => {
@@ -570,7 +710,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (editor.isOpen() || settings.isOpen() || reports.isOpen()) return;
+  if ([editor, settings, reports, names, confirms].some((dialog) => dialog.isOpen())) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
@@ -596,6 +736,12 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing) return;
 
+  // Delete takes the selected songs out of an open playlist.
+  if (e.key === "Delete" && state.page?.kind === "playlists") {
+    e.preventDefault();
+    removeFromPlaylist();
+    return;
+  }
   // Space always plays or pauses, even right after clicking a button
   // (Enter still activates a focused button; the menu handles its own keys).
   if (e.key === " ") {
@@ -660,12 +806,14 @@ async function start() {
     listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
+    listen("playlists-changed", loadPlaylists),
   ]);
   watchDrops();
   showView();
   loadSettings();
   loadPhotos();
   loadLibrary();
+  loadPlaylists();
   loadState();
 }
 
