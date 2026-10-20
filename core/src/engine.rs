@@ -111,6 +111,36 @@ impl Engine {
         self.library = library;
     }
 
+    /// Use updated metadata for the same tracks (same ids, same order)
+    /// without interrupting playback, e.g. after tags were edited.
+    pub fn swap_library(&mut self, library: Arc<Library>) {
+        debug_assert_eq!(library.tracks.len(), self.library.tracks.len());
+        self.library = library;
+    }
+
+    /// Reopen the current track where it was, still paused or playing.
+    /// Needed after its file was rewritten, which can move the audio data.
+    pub fn reload_current(&mut self) {
+        let Some(id) = self.queue.current() else {
+            return;
+        };
+        let position = self.position();
+        let paused = self.player.is_paused();
+        match self.load(id) {
+            Ok(()) => {
+                if paused {
+                    self.player.pause();
+                }
+                self.seek(position);
+            }
+            Err(message) => {
+                self.error = Some(message);
+                let next = self.queue.next();
+                self.start(next);
+            }
+        }
+    }
+
     /// Play `ids[start]`, with `ids` as the list playback continues through.
     pub fn play_context(&mut self, ids: Vec<TrackId>, start: usize) {
         let first = self.queue.set_context(ids, start);
@@ -419,6 +449,49 @@ mod tests {
         e.play_context(vec![0, 1], 1);
         e.previous();
         assert_eq!(e.current(), Some(0));
+    }
+
+    #[test]
+    fn swap_library_keeps_playback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("a.wav", 30.0), ("b.wav", 30.0)]));
+        e.play_context(vec![0, 1], 0);
+        wait(&mut e, |e| e.position() > Duration::from_secs(2));
+        let before = e.position();
+
+        let mut edited = (**e.library()).clone();
+        edited.tracks[0].meta.title = "Renamed".into();
+        e.swap_library(Arc::new(edited));
+
+        let s = e.state();
+        assert_eq!((s.current, s.playing), (Some(0), true));
+        assert!(e.position() >= before);
+        assert_eq!(e.library().tracks[0].meta.title, "Renamed");
+    }
+
+    #[test]
+    fn reload_current_keeps_position_and_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("a.wav", 30.0)]));
+        e.play_context(vec![0], 0);
+        wait(&mut e, |e| e.position() > Duration::from_secs(4));
+        e.toggle_play();
+        let before = e.position();
+
+        e.reload_current();
+
+        assert_eq!(e.current(), Some(0));
+        assert!(e.is_paused());
+        assert!(e.position() + Duration::from_millis(500) >= before);
+        assert!(e.position() <= before + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn reload_current_without_a_track_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("a.wav", 1.0)]));
+        e.reload_current();
+        assert_eq!(e.current(), None);
     }
 
     #[test]
