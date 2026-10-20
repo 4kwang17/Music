@@ -69,15 +69,17 @@ pub fn tag(path: &Path, tags: &TestTags) {
     if let Some(n) = tags.disc {
         tag.set_disk(n);
     }
-    for (kind, data) in &tags.pictures {
+    for (i, (kind, data)) in tags.pictures.iter().enumerate() {
         let mime = if data.starts_with(b"\x89PNG") {
             MimeType::Png
         } else {
             MimeType::Jpeg
         };
+        // ID3v2 keeps one picture per description, so give each its own.
         let picture = Picture::unchecked(data.clone())
             .pic_type(*kind)
             .mime_type(mime)
+            .description(format!("picture {i}"))
             .build();
         tag.push_picture(picture);
     }
