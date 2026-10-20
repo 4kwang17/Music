@@ -118,20 +118,26 @@ impl Engine {
         self.library = library;
     }
 
-    /// Reopen the current track where it was, still paused or playing.
-    /// Needed after its file was rewritten, which can move the audio data.
-    pub fn reload_current(&mut self) {
+    /// Run `write`, which rewrites the current track's file, then reopen the
+    /// track where it was, still paused or playing. Rewriting tags can move
+    /// the audio data, so the track is paused meanwhile: the decoder mustn't
+    /// read a half-written file, nor go on with its old idea of the layout.
+    pub fn rewrite_current<T>(&mut self, write: impl FnOnce() -> T) -> T {
         let Some(id) = self.queue.current() else {
-            return;
+            return write();
         };
         let position = self.position();
         let paused = self.player.is_paused();
+        self.player.pause();
+        let written = write();
         match self.load(id) {
             Ok(()) => {
-                if paused {
-                    self.player.pause();
-                }
+                // Seek before playing, so the start of the song isn't heard.
+                self.player.pause();
                 self.seek(position);
+                if !paused {
+                    self.player.play();
+                }
             }
             Err(message) => {
                 self.error = Some(message);
@@ -139,6 +145,7 @@ impl Engine {
                 self.start(next);
             }
         }
+        written
     }
 
     /// Play `ids[start]`, with `ids` as the list playback continues through.
@@ -470,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn reload_current_keeps_position_and_pause() {
+    fn rewrite_current_keeps_position_and_pause() {
         let dir = tempfile::tempdir().unwrap();
         let mut e = engine(library(dir.path(), &[("a.wav", 30.0)]));
         e.play_context(vec![0], 0);
@@ -478,7 +485,7 @@ mod tests {
         e.toggle_play();
         let before = e.position();
 
-        e.reload_current();
+        e.rewrite_current(|| {});
 
         assert_eq!(e.current(), Some(0));
         assert!(e.is_paused());
@@ -487,10 +494,35 @@ mod tests {
     }
 
     #[test]
-    fn reload_current_without_a_track_does_nothing() {
+    fn rewrite_current_plays_on_from_where_the_song_was() {
+        // While lofty rewrites a whole file (an M4A whose tags grew), there is
+        // no audio to read.
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("a.wav", 60.0), ("b.wav", 60.0)]));
+        e.play_context(vec![0, 1], 0);
+        wait(&mut e, |e| e.position() > Duration::from_secs(2));
+        let before = e.position();
+        let path = e.library().tracks[0].path.clone();
+        let wav = fs::read(&path).unwrap();
+
+        e.rewrite_current(|| {
+            fs::write(&path, &wav[..44]).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            fs::write(&path, &wav).unwrap();
+        });
+
+        assert_eq!(e.current(), Some(0));
+        assert!(!e.is_paused());
+        let after = e.position();
+        assert!(after + Duration::from_millis(500) >= before, "{before:?} → {after:?}");
+        assert!(after < before + Duration::from_secs(10), "{before:?} → {after:?}");
+    }
+
+    #[test]
+    fn rewrite_current_without_a_track_just_writes() {
         let dir = tempfile::tempdir().unwrap();
         let mut e = engine(library(dir.path(), &[("a.wav", 1.0)]));
-        e.reload_current();
+        assert_eq!(e.rewrite_current(|| 7), 7);
         assert_eq!(e.current(), None);
     }
 

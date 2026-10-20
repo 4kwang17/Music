@@ -95,9 +95,30 @@ pub struct EditFailure {
     pub error: String,
 }
 
+/// Run `write`, which rewrites the file at `path`. If that file is playing,
+/// the engine stays locked until the song is reopened (see
+/// [`Engine::rewrite_current`]), so playback can't move on from it meanwhile.
+fn write_track<T>(engine: &Mutex<Option<Engine>>, path: &Path, write: impl FnOnce() -> T) -> T {
+    let playing = |e: &&mut Engine| {
+        let current = e.current().and_then(|id| e.library().get(id));
+        current.is_some_and(|track| track.path == path)
+    };
+    let mut guard = lock(engine);
+    if let Some(engine) = guard.as_mut().filter(playing) {
+        return engine.rewrite_current(write);
+    }
+    drop(guard);
+    write()
+}
+
 /// Write `edit` into the files of `ids`. Returns a copy of `library` with
 /// their re-read metadata (same order, same ids) and what saved or failed.
-pub fn apply_edits(library: &Library, ids: &[TrackId], edit: &TagEdit) -> (Library, EditReport) {
+pub fn apply_edits(
+    library: &Library,
+    ids: &[TrackId],
+    edit: &TagEdit,
+    engine: &Mutex<Option<Engine>>,
+) -> (Library, EditReport) {
     let mut edited = library.clone();
     let mut report = EditReport::default();
     for &id in ids {
@@ -108,7 +129,7 @@ pub fn apply_edits(library: &Library, ids: &[TrackId], edit: &TagEdit) -> (Libra
             });
             continue;
         };
-        match write_tags(&track.path, edit) {
+        match write_track(engine, &track.path, || write_tags(&track.path, edit)) {
             Ok(meta) => {
                 track.meta = meta;
                 report.updated += 1;
@@ -129,7 +150,7 @@ pub fn edit_tracks(app: &AppHandle, ids: &[TrackId], edit: &TagEdit) -> Result<E
         return Err("Wait for the scan to finish before editing".into());
     }
     let generation = state.library_generation.load(Ordering::SeqCst);
-    let (edited, report) = apply_edits(&loaded_library(&state), ids, edit);
+    let (edited, report) = apply_edits(&loaded_library(&state), ids, edit, &state.engine);
 
     // A scan that finished meanwhile has newer track ids; keep its library.
     if state.library_generation.load(Ordering::SeqCst) == generation {
@@ -137,10 +158,6 @@ pub fn edit_tracks(app: &AppHandle, ids: &[TrackId], edit: &TagEdit) -> Result<E
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = edited.clone();
         if let Some(engine) = lock(&state.engine).as_mut() {
             engine.swap_library(edited);
-            // Rewriting tags can move the audio data inside the playing file.
-            if engine.current().is_some_and(|current| ids.contains(&current)) {
-                engine.reload_current();
-            }
         }
     }
     let _ = app.emit("library-changed", ());
@@ -410,7 +427,7 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
 mod tests {
     use std::fs;
 
-    use music_core::testutil::{TestTags, solid_png, tag, write_wav};
+    use music_core::testutil::{TestTags, solid_png, tag, virtual_output, write_wav};
     use music_core::{read_meta, scan};
 
     use super::*;
@@ -467,7 +484,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (edited, report) = apply_edits(&library, &[0, 2], &rock);
+        let (edited, report) = apply_edits(&library, &[0, 2], &rock, &Mutex::new(None));
 
         assert_eq!(report, EditReport { updated: 2, failed: vec![] });
         let genres: Vec<_> = edited.tracks.iter().map(|t| t.meta.genre.clone()).collect();
@@ -497,7 +514,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (edited, report) = apply_edits(&library, &[0, 1, 99], &rock);
+        let (edited, report) = apply_edits(&library, &[0, 1, 99], &rock, &Mutex::new(None));
 
         assert_eq!(report.updated, 1);
         let failed: Vec<_> = report.failed.iter().map(|f| f.file.as_str()).collect();
@@ -508,6 +525,49 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         fs::set_permissions(&a, permissions).unwrap();
+    }
+
+    #[test]
+    fn rewriting_the_playing_file_keeps_it_playing() {
+        // A rewrite can leave the file without audio for a moment (lofty
+        // rewrites a whole M4A whose tags grew). Playback mustn't move on
+        // meanwhile, and goes on from where it was.
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 60.0, 440.0);
+        write_wav(&dir.path().join("b.wav"), 60.0, 440.0);
+        let library = Arc::new(scan(dir.path(), None, |_, _| {}));
+        let path = library.tracks[0].path.clone();
+        let wav = fs::read(&path).unwrap();
+        let engine = Mutex::new(Some(Engine::new(library, virtual_output())));
+        lock(&engine).as_mut().unwrap().play_context(vec![0, 1], 0);
+        thread::sleep(Duration::from_millis(30)); // seconds into the song, at test speed
+        let before = lock(&engine).as_ref().unwrap().position();
+
+        let done = AtomicBool::new(false);
+        thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    if let Some(engine) = lock(&engine).as_mut() {
+                        engine.tick();
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            });
+            write_track(&engine, &path, || {
+                fs::write(&path, &wav[..44]).unwrap();
+                thread::sleep(Duration::from_millis(300));
+                fs::write(&path, &wav).unwrap();
+            });
+            done.store(true, Ordering::SeqCst);
+        });
+
+        let engine = lock(&engine);
+        let engine = engine.as_ref().unwrap();
+        assert_eq!(engine.current(), Some(0));
+        assert!(!engine.is_paused());
+        let after = engine.position();
+        assert!(after + Duration::from_millis(500) >= before, "{before:?} → {after:?}");
+        assert!(after < before + Duration::from_secs(10), "{before:?} → {after:?}");
     }
 
     #[test]
