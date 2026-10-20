@@ -49,30 +49,30 @@ function playFrom(ids, startIndex) {
   run("play_context", { trackIds: ids, startIndex });
 }
 
+/** The right-click menu for a track table; queue actions use its selection. */
+function songMenu(list, track, index, x, y) {
+  const ids = list.selectedIds();
+  const songs = ids.length === 1 ? track.title : `${ids.length.toLocaleString()} songs`;
+  // A failed command resolves to undefined (and has already shown its error).
+  const queue = (command, message) => async () => {
+    if ((await run(command, { trackIds: ids })) !== undefined) toast(message);
+  };
+  showMenu(x, y, [
+    { label: "Play", action: () => playFrom(list.visibleIds(), index) },
+    { label: "Play next", action: queue("play_next", `Playing next: ${songs}`) },
+    { label: "Add to queue", action: queue("add_to_queue", `Added to queue: ${songs}`) },
+  ]);
+}
+
 const tracklist = createTrackList($("library"), {
   onPlay: playFrom,
-  onMenu: (track, index, x, y) =>
-    showMenu(x, y, [
-      {
-        label: "Play",
-        action: () => playFrom(tracklist.visibleIds(), index),
-      },
-      {
-        label: "Play next",
-        action: async () => {
-          await run("play_next", { trackIds: [track.id] });
-          toast(`Playing next: ${track.title}`);
-        },
-      },
-      {
-        label: "Add to queue",
-        action: async () => {
-          await run("add_to_queue", { trackIds: [track.id] });
-          toast(`Added to queue: ${track.title}`);
-        },
-      },
-    ]),
+  onMenu: (track, index, x, y) => songMenu(tracklist, track, index, x, y),
 });
+
+/** The track table that keyboard shortcuts act on. */
+function activeList() {
+  return tracklist;
+}
 
 const player = createPlayer(document, {
   run,
@@ -237,21 +237,28 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
+  const list = activeList();
+  if (mod && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    list.selectAll();
+    return;
+  }
   const moves = {
     ArrowDown: 1,
     ArrowUp: -1,
-    PageDown: tracklist.pageSize(),
-    PageUp: -tracklist.pageSize(),
+    PageDown: list.pageSize(),
+    PageUp: -list.pageSize(),
     Home: -Infinity,
     End: Infinity,
   };
   if (e.key in moves) {
     e.preventDefault();
     const step = moves[e.key];
-    tracklist.moveSelection(Number.isFinite(step) ? step : Math.sign(step) * tracklist.count());
+    if (e.shiftKey && Math.abs(step) === 1) list.extendSelection(step);
+    else list.moveSelection(Number.isFinite(step) ? step : Math.sign(step) * list.count());
   } else if (e.key === "Enter") {
     e.preventDefault();
-    tracklist.playSelected();
+    list.playSelected();
   }
 });
 

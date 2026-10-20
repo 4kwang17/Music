@@ -24,7 +24,7 @@
   --menu-shadow: 0 10px 30px rgba(34, 28, 46, 0.16);
 
   --row-h: 32px;
-  --cols: 32px minmax(0, 2.3fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 64px;
+  --cols: 32px minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 0.9fr) 64px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -324,7 +324,7 @@ button {
   background: var(--select);
 }
 
-.tl-scroll:focus-visible .row.selected {
+.tl-scroll:focus-visible .row.focused {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
@@ -337,6 +337,7 @@ button {
 
 .row .artist,
 .row .album,
+.row .genre,
 .row .time {
   color: var(--muted);
 }

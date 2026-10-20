@@ -3,6 +3,7 @@
 //   await page.addInitScript({ path: "<abs>/desktop/ui-dev/mock-tauri.js" });
 //   await page.goto("http://localhost:5173/?tracks=10000");
 // Query parameters: tracks=<n> (default 200), audioError=<message>.
+// Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
 // payload) simulates a backend event.
 (() => {
@@ -26,12 +27,13 @@
     return {
       id: i,
       title,
-      artist: i % 13 === 5 ? null : artists[Math.floor(i / 8) % artists.length],
+      artist: i % 23 === 11 ? "Tak, Hatsune Miku" : i % 13 === 5 ? null : artists[Math.floor(i / 8) % artists.length],
       album,
       albumArtist: null,
       trackNo: (i % 8) + 1,
       discNo: null,
       durationMs: i % 11 === 4 ? null : 95_000 + ((i * 7919) % 260_000),
+      genre: i % 9 === 0 ? "Piano" : i % 9 === 1 ? "Rock" : null,
       file: `${String((i % 8) + 1).padStart(2, "0")} ${title}.mp3`,
       folder: album,
     };
