@@ -1,0 +1,156 @@
+// A fake Tauri backend for working on desktop/ui in an ordinary browser.
+// Dev only; not shipped. Inject it before the page loads, e.g. with Playwright:
+//   await page.addInitScript({ path: "<abs>/desktop/ui-dev/mock-tauri.js" });
+//   await page.goto("http://localhost:5173/?tracks=10000");
+// Query parameters: tracks=<n> (default 200), audioError=<message>.
+// Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
+// payload) simulates a backend event.
+(() => {
+  const params = new URLSearchParams(location.search);
+  const count = Number(params.get("tracks") ?? 200);
+
+  const artists = ["The Night Shift", "Ada Lin", "하늘", "Marlow & Finch", "Juniper Coast", "Okra Paper"];
+  const albums = ["Night Drive", "Field Notes", "노을", "Paper Boats", "Low Season", "Slow Weather"];
+  const words = ["Midnight", "Neon", "Paper", "Quiet", "Golden", "Harbor", "Velvet", "Static", "Morning", "Glass"];
+  const nouns = ["Run", "Rain", "Birds", "Hours", "Lights", "Tide", "Letters", "Avenue", "Field", "Garden"];
+
+  const tracks = Array.from({ length: count }, (_, i) => {
+    const album = albums[Math.floor(i / 8) % albums.length];
+    const title = i % 7 === 3 ? `사랑 노래 ${i}` : `${words[i % words.length]} ${nouns[(i * 7) % nouns.length]} ${i}`;
+    return {
+      id: i,
+      title,
+      artist: i % 13 === 5 ? null : artists[Math.floor(i / 8) % artists.length],
+      album,
+      albumArtist: null,
+      trackNo: (i % 8) + 1,
+      discNo: null,
+      durationMs: i % 11 === 4 ? null : 95_000 + ((i * 7919) % 260_000),
+      file: `${String((i % 8) + 1).padStart(2, "0")} ${title}.mp3`,
+      folder: album,
+    };
+  });
+
+  const player = {
+    current: null,
+    playing: false,
+    positionMs: 0,
+    durationMs: null,
+    volume: 0.7,
+    shuffle: false,
+    repeat: "off",
+    queue: [],
+    upNext: [],
+  };
+  let context = [];
+  let pos = -1;
+
+  const listeners = new Map();
+  const emit = (event, payload) => {
+    for (const handler of listeners.get(event) ?? []) handler({ event, payload });
+  };
+
+  function play(id) {
+    player.current = id ?? null;
+    player.playing = id != null;
+    player.positionMs = 0;
+    player.durationMs = id == null ? null : tracks[id]?.durationMs ?? null;
+  }
+
+  const handlers = {
+    get_library: () => ({
+      root: "C:\\Users\\friend\\Music",
+      rootName: "Music",
+      scanning: false,
+      generation: 1,
+      audioError: params.get("audioError"),
+      tracks,
+    }),
+    get_state: () => structuredClone(player),
+    choose_folder: () => false,
+    rescan: () => null,
+    play_context: ({ trackIds, startIndex }) => {
+      context = trackIds;
+      pos = startIndex;
+      play(trackIds[startIndex]);
+    },
+    toggle_play: () => {
+      if (player.current != null) player.playing = !player.playing;
+    },
+    next_track: () => {
+      if (player.queue.length) play(player.queue.shift());
+      else if (pos + 1 < context.length) play(context[++pos]);
+      else play(null);
+    },
+    previous_track: () => {
+      if (pos > 0) play(context[--pos]);
+    },
+    stop: () => play(null),
+    seek: ({ positionMs }) => {
+      player.positionMs = positionMs;
+    },
+    set_volume: ({ volume }) => {
+      player.volume = volume;
+    },
+    set_shuffle: ({ on }) => {
+      player.shuffle = on;
+    },
+    set_repeat: ({ mode }) => {
+      player.repeat = mode;
+    },
+    play_next: ({ trackIds }) => {
+      player.queue.unshift(...trackIds);
+    },
+    add_to_queue: ({ trackIds }) => {
+      player.queue.push(...trackIds);
+    },
+    remove_from_queue: ({ index }) => {
+      player.queue.splice(index, 1);
+    },
+    clear_queue: () => {
+      player.queue = [];
+    },
+    jump_to_queue: ({ index }) => {
+      play(player.queue.splice(0, index + 1).at(-1));
+    },
+    jump_to_context: ({ orderIndex }) => {
+      pos = orderIndex;
+      play(context[pos]);
+    },
+  };
+
+  // Generated covers; every fifth track has none, like real libraries.
+  function coverUrl(id) {
+    if (id % 5 === 2) return "data:image/png;base64,broken";
+    const hue = (id * 47) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(${hue} 70% 62%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 60% 32%)"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }
+
+  window.__mockCalls = [];
+  window.__mockEmit = emit;
+  window.__mockPlayer = player;
+  window.__TAURI__ = {
+    core: {
+      async invoke(command, args = {}) {
+        window.__mockCalls.push({ command, args: structuredClone(args) });
+        const handler = handlers[command];
+        if (!handler) throw new Error(`mock: unknown command ${command}`);
+        const result = handler(args);
+        if (!command.startsWith("get_") && command !== "choose_folder" && command !== "rescan") {
+          player.upNext = context.slice(pos + 1, pos + 51).map((track, i) => ({ track, orderIndex: pos + 1 + i }));
+          queueMicrotask(() => emit("player-state", structuredClone(player)));
+        }
+        return result ?? null;
+      },
+      convertFileSrc: (path) => coverUrl(Number(path)),
+    },
+    event: {
+      async listen(event, handler) {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event).add(handler);
+        return () => listeners.get(event).delete(handler);
+      },
+    },
+  };
+})();
