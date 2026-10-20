@@ -1,0 +1,47 @@
+/* Dusk: quiet chrome; the one bold element is the horizon, the
+   dusk-gradient playback line across the player bar. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  /* Serif for the record itself: the track playing and the library name. */
+  --font-record: "Sitka Display", "Sitka Heading", "Iowan Old Style", "New York", ui-serif, Georgia,
+    "Malgun Gothic", "Apple SD Gothic Neo", serif;
+  --font-numbers: var(--font-ui);
+
+  --horizon: linear-gradient(90deg, #ffb25b 0%, #f2685a 55%, #c2366b 100%);
+
+  --bg: #f5f3f8;
+  --surface: #ffffff;
+  --raised: #ece8f2;
+  --line: #e1dce9;
+  --text: #221c2e;
+  --muted: #6c647d;
+  --look-accent: #c2366b;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 10%, transparent);
+  --menu-shadow: 0 10px 30px rgba(34, 28, 46, 0.16);
+  --backdrop: rgba(10, 6, 20, 0.45);
+  --thumb: #fff8f0;
+  --thumb-ring: rgba(242, 104, 90, 0.4);
+
+  --radius-small: 6px;
+  --radius: 8px;
+  --radius-large: 10px;
+  --radius-dialog: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15121d;
+    --surface: #1c1827;
+    --raised: #262033;
+    --line: #2d2740;
+    --text: #f2edf5;
+    --muted: #a39bb4;
+    --look-accent: #ffb25b;
+    --look-on-accent: #241a12;
+    --select: color-mix(in srgb, var(--accent) 13%, transparent);
+    --menu-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+}
