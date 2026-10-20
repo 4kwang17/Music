@@ -3,6 +3,7 @@
 
 pub mod cache;
 pub mod lrclib;
+pub mod pass;
 
 pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find};
 
