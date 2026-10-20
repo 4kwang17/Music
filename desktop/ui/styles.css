@@ -624,6 +624,12 @@ button {
   border-radius: 10px;
 }
 
+/* An image file dragged over a page's picture can be dropped there. */
+.page-cover.drop-target {
+  outline: 3px dashed var(--accent);
+  outline-offset: 3px;
+}
+
 .page-cover .cover-placeholder {
   width: 44px;
   height: 44px;

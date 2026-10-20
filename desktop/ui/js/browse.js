@@ -1,5 +1,6 @@
 // The Albums, Artists, Genres and Playlists tabs: cards or a list of rows.
-// Clicking an entry calls onOpen(index) with its position in `groups`.
+// Clicking an entry calls onOpen(index) with its position in `groups`;
+// right-clicking one calls onMenu(index, x, y).
 
 import { artworkUrl, coverUrl } from "./api.js";
 import { formatCount, formatDuration } from "./format.js";
@@ -64,10 +65,16 @@ function details(kind, group, view) {
   return songs;
 }
 
-export function createBrowser(root, { onOpen }) {
+export function createBrowser(root, { onOpen, onMenu }) {
   root.addEventListener("click", (e) => {
     const entry = e.target.closest("[data-index]");
     if (entry) onOpen(Number(entry.dataset.index));
+  });
+  root.addEventListener("contextmenu", (e) => {
+    const entry = e.target.closest("[data-index]");
+    if (!entry) return;
+    e.preventDefault();
+    onMenu(Number(entry.dataset.index), e.clientX, e.clientY);
   });
 
   /** A card or row button for `group`, at `index` in the list shown. */

@@ -6,7 +6,10 @@
 // editDelay=<ms> (how long edit_tracks takes), editFails=<n> (the first n
 // songs of each edit fail), rescanShifts (a rescan adds a song at the top, so
 // every id moves on by one, as when new music arrives), artistPhoto=<name>
-// (that artist has a photo).
+// (that artist has a photo), pickCancel (the image picker is cancelled),
+// photoDelay=<ms> and photoFails=<n> (album photos: how long they take, and
+// how many of the songs fail). window.__mockDrop(payload) simulates dropping
+// files on the window.
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
 // payload) simulates a backend event.
@@ -93,6 +96,9 @@
       views[tab] = view;
       return { views: { ...views } };
     },
+    pick_image: () => (params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg"),
+    set_photo: ({ target }) => changePhoto(target, true),
+    remove_photo: ({ target }) => changePhoto(target, false),
     get_photos: () => ({
       version: photoVersion,
       artists: [...photos.artists],
@@ -185,6 +191,29 @@
     return `data:image/svg+xml,${encodeURIComponent(svg)}#`;
   }
 
+  async function changePhoto(target, set) {
+    let report = { updated: 1, failed: [] };
+    if (target.kind === "album") {
+      const delay = Number(params.get("photoDelay") ?? 0);
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const fails = Number(params.get("photoFails") ?? 0);
+      const failed = target.trackIds.slice(0, fails).map((id) => ({
+        file: `${tracks[id].folder}\\${tracks[id].file}`,
+        error: "Couldn't save tags: Access is denied. (os error 5)",
+      }));
+      report = { updated: target.trackIds.length - failed.length, failed };
+    } else {
+      const keys = photos[`${target.kind}s`];
+      const key = photoKey(target.name);
+      report.updated = set || keys.has(key) ? 1 : 0;
+      if (set) keys.add(key);
+      else keys.delete(key);
+    }
+    photoVersion += 1;
+    queueMicrotask(() => emit("photos-changed", null));
+    return report;
+  }
+
   // A photo: a flat colour from its key, with the key's first letter.
   function artworkUrl(path) {
     const key = path.slice(path.indexOf("/") + 1);
@@ -192,6 +221,9 @@
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="hsl(${hue} 55% 45%)"/><text x="5" y="6.8" font-size="5" text-anchor="middle" fill="white" font-family="sans-serif">${key[0]?.toUpperCase() ?? ""}</text></svg>`;
     return `data:image/svg+xml,${encodeURIComponent(svg)}#artwork`;
   }
+
+  const dropHandlers = [];
+  window.__mockDrop = (payload) => dropHandlers.forEach((handler) => handler({ payload }));
 
   window.__mockCalls = [];
   window.__mockEmit = emit;
@@ -210,6 +242,14 @@
         return result ?? null;
       },
       convertFileSrc: (path, protocol) => (protocol === "artwork" ? artworkUrl(path) : coverUrl(Number(path))),
+    },
+    webview: {
+      getCurrentWebview: () => ({
+        onDragDropEvent: async (handler) => {
+          dropHandlers.push(handler);
+          return () => {};
+        },
+      }),
     },
     event: {
       async listen(event, handler) {

@@ -2,7 +2,8 @@
 
 import { invoke, listen, setPhotoVersion } from "./api.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
-import { createEditor } from "./editor.js";
+import { createReportDialog } from "./dialogs.js";
+import { createEditor, problemLines } from "./editor.js";
 import { formatCount, formatDuration } from "./format.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
@@ -52,17 +53,20 @@ function savedTab() {
   }
 }
 
-export function toast(message) {
+/** Show `message` for 4 s, or with `persist` until the returned function is called. */
+export function toast(message, { persist = false } = {}) {
   const el = document.createElement("div");
   el.className = "toast";
   el.textContent = message;
   const box = $("toasts");
   box.append(el);
   while (box.children.length > 3) box.firstElementChild.remove();
-  setTimeout(() => {
+  const close = () => {
     el.classList.add("leaving");
     setTimeout(() => el.remove(), 200);
-  }, 4000);
+  };
+  if (!persist) setTimeout(close, 4000);
+  return close;
 }
 
 /** Invoke a command; failures are shown as a toast. */
@@ -128,13 +132,17 @@ const editor = createEditor(document, {
     album: [...new Set(state.groups.albums.map((g) => g.title))].filter((title) => title !== UNKNOWN_ALBUM),
     genre: state.groups.genres.map((g) => g.name).filter((name) => name !== NO_GENRE),
   }),
-  // While songs are being written, don't start a scan that could race the edit.
-  onSaving: (on) => {
-    state.saving = on;
-    $("rescan-button").disabled = on || !state.library?.root;
-    $("folder-button").disabled = on;
-  },
+  onSaving: setWriting,
 });
+
+const reports = createReportDialog(document);
+
+/** While music files are being written, don't start a scan that could race the writes. */
+function setWriting(on) {
+  state.saving = on;
+  $("rescan-button").disabled = on || !state.library?.root;
+  $("folder-button").disabled = on;
+}
 
 const settings = createSettings(document, {
   onChange: (tab, view) => {
@@ -156,6 +164,7 @@ const pageList = createTrackList($("detail"), {
 
 const browser = createBrowser($("browse"), {
   onOpen: (index) => openPage(state.tab, state.shown[index]),
+  onMenu: (index, x, y) => groupMenu(state.tab, state.shown[index], x, y),
 });
 
 /** The track table that keyboard shortcuts act on, if one is showing. */
@@ -364,6 +373,102 @@ function closePage() {
   renderStatus();
 }
 
+// Photos
+
+const PHOTO_TARGET = { artists: "artist", genres: "genre", playlists: "playlist" };
+
+/** Whose photo, for set_photo and remove_photo. */
+function photoTarget(kind, group) {
+  if (kind === "albums") return { kind: "album", trackIds: group.trackIds, generation: generation() };
+  return { kind: PHOTO_TARGET[kind], name: group.name };
+}
+
+/** A group's photo items. An album's photo is in its songs' files, so it may always be removed. */
+function photoItems(kind, group) {
+  const own = kind === "albums" || pictureOf(kind, group, state.photos).photo != null;
+  return [
+    { label: "Change photo…", action: () => changePhoto(kind, group) },
+    { label: "Remove photo", disabled: !own, action: () => removePhoto(kind, group) },
+  ];
+}
+
+/** The right-click menu of an album, artist, genre or playlist. */
+function groupMenu(kind, group, x, y) {
+  const label = `Next from ${kind === "albums" ? group.title : group.name}`;
+  showMenu(x, y, [
+    { label: "Play", action: () => playFrom(group.trackIds, 0, label) },
+    ...photoItems(kind, group),
+  ]);
+}
+
+async function changePhoto(kind, group) {
+  const imagePath = await run("pick_image");
+  if (imagePath) await savePhoto(kind, group, imagePath);
+}
+
+/** Set a group's photo from the image file at `imagePath`. */
+async function savePhoto(kind, group, imagePath) {
+  const target = photoTarget(kind, group);
+  if (kind !== "albums") {
+    await run("set_photo", { target, imagePath });
+    return;
+  }
+  const songs = formatCount(group.trackIds.length, "song", "songs");
+  const report = await writingAlbum(`Saving the photo into ${songs}…`, () =>
+    run("set_photo", { target, imagePath }),
+  );
+  if (!report) return;
+  if (report.failed.length) reports.open("Some songs couldn't be saved", problemLines(report));
+  else toast(`Saved the photo in ${formatCount(report.updated, "song", "songs")}`);
+}
+
+async function removePhoto(kind, group) {
+  const target = photoTarget(kind, group);
+  if (kind !== "albums") {
+    await run("remove_photo", { target });
+    return;
+  }
+  const songs = formatCount(group.trackIds.length, "song", "songs");
+  const report = await writingAlbum(`Removing the photo from ${songs}…`, () => run("remove_photo", { target }));
+  if (!report) return;
+  if (report.failed.length) reports.open("Some songs couldn't be saved", problemLines(report));
+  else if (report.updated) toast(`Removed the photo from ${formatCount(report.updated, "song", "songs")}`);
+  else toast("These songs have no photo of their own");
+}
+
+/** Run `write`, an album photo change, with a toast saying so and no rescans meanwhile. */
+async function writingAlbum(message, write) {
+  const closeToast = toast(message, { persist: true });
+  setWriting(true);
+  try {
+    return await write();
+  } finally {
+    setWriting(false);
+    closeToast();
+  }
+}
+
+/** Dropping an image file on an open page's picture sets its photo. */
+function watchDrops() {
+  const webview = window.__TAURI__.webview?.getCurrentWebview();
+  if (!webview) return;
+  // Positions are in physical pixels.
+  const onPicture = (position) => {
+    if (!state.page || !position) return false;
+    const box = $("detail-picture").getBoundingClientRect();
+    const x = position.x / devicePixelRatio;
+    const y = position.y / devicePixelRatio;
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  };
+  webview.onDragDropEvent(({ payload }) => {
+    const over = payload.type !== "leave" && onPicture(payload.position);
+    $("detail-picture").classList.toggle("drop-target", over && payload.type !== "drop");
+    if (payload.type === "drop" && over && payload.paths?.length) {
+      savePhoto(state.page.kind, state.page.group, payload.paths[0]);
+    }
+  });
+}
+
 // Header
 
 function renderStatus() {
@@ -444,6 +549,11 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 $("settings-button").addEventListener("click", () => settings.open(state.views));
+$("detail-more").addEventListener("click", (e) => {
+  const { kind, group } = state.page;
+  const button = e.currentTarget.getBoundingClientRect();
+  showMenu(button.left, button.bottom + 4, photoItems(kind, group));
+});
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
 document.querySelector(".tabs").addEventListener("click", (e) => {
@@ -460,7 +570,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (editor.isOpen() || settings.isOpen()) return;
+  if (editor.isOpen() || settings.isOpen() || reports.isOpen()) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
@@ -551,6 +661,7 @@ async function start() {
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
   ]);
+  watchDrops();
   showView();
   loadSettings();
   loadPhotos();
