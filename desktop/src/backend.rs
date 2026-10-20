@@ -200,6 +200,9 @@ fn edit_library(
     if state.library_generation.load(Ordering::SeqCst) == generation {
         let edited = Arc::new(edited);
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = edited.clone();
+        // Lyrics are looked up by title, artist and album: use the new ones.
+        let changed = ids.iter().filter_map(|&id| edited.get(id)).map(lyrics::track_info).collect();
+        state.lyrics.pass.update_tracks(changed);
         if let Some(engine) = lock(&state.engine).as_mut() {
             engine.swap_library(edited);
         }
@@ -760,6 +763,23 @@ mod tests {
 
         assert_eq!(report, EditReport { updated: 1, failed: vec![] });
         assert_eq!(loaded_library(&state).tracks[0].meta.genre.as_deref(), Some("Rock"));
+    }
+
+    #[test]
+    fn an_edit_gives_the_lyrics_pass_the_new_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.wav");
+        write_wav(&song, 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        // As a finished scan does.
+        let tracks = loaded_library(&state).tracks.iter().map(lyrics::track_info).collect();
+        state.lyrics.pass.set_library(tracks);
+        let fixed = TagEdit { title: Some("Real Title".into()), ..Default::default() };
+
+        edit_library(&state, &[0], &fixed, 3).unwrap();
+
+        let known = state.lyrics.pass.track(&song).map(|t| t.title);
+        assert_eq!(known.as_deref(), Some("Real Title"));
     }
 
     #[test]

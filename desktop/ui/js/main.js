@@ -38,6 +38,7 @@ const PLACEHOLDERS = {
 const state = {
   library: null,
   lyricsTrack: undefined, // the song whose lyrics are shown; undefined until the first render
+  lyricsKey: undefined, // that song and its tags
   tracksById: new Map(),
   groups: { albums: [], artists: [], genres: [], playlists: [] },
   playlists: { playlists: [], unreadable: [] }, // as the backend last gave them
@@ -444,7 +445,7 @@ function setPanelTab(tab, focus = false) {
     panel.hidden = !on;
     if (on && focus) button.focus();
   }
-  if (tab === "lyrics") lyrics.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
+  if (tab === "lyrics") lyrics.recenter();
   try {
     windowStorage()?.setItem(PANEL_TAB_KEY, tab);
   } catch {
@@ -491,8 +492,14 @@ function renderPlayer() {
   pageList.setCurrent(current, playing);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
-  lyrics.setTrack(state.tracksById.get(current));
-  if (current !== state.lyricsTrack) loadLyrics(current);
+  const track = state.tracksById.get(current);
+  lyrics.setTrack(track);
+  // Another song, or new tags for this one (lyrics are found by title, artist and album).
+  const key = current == null ? null : [current, track?.title, track?.artist, track?.album].join(" ");
+  if (key !== state.lyricsKey) {
+    state.lyricsKey = key;
+    loadLyrics(current);
+  }
   lyrics.position(state.player?.positionMs ?? 0, playing);
 }
 

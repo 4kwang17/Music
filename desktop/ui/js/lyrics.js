@@ -166,6 +166,10 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       update();
       if (playing && lines.length && !frame) frame = requestAnimationFrame(tick);
     },
+    /** Center the sung line now (a view that was hidden couldn't scroll). */
+    recenter() {
+      update(true);
+    },
     openView() {
       if (!view.hidden) return;
       returnFocus = document.activeElement;

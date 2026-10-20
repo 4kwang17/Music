@@ -1,11 +1,11 @@
 //! Looks up the lyrics of every song in the library, one at a time, in the
 //! background: the playing and next songs first.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use music_core::lyrics::Lyrics;
 
@@ -25,6 +25,43 @@ pub trait Finder: Send + Sync {
 impl Finder for Lrclib {
     fn find(&self, t: &TrackInfo) -> Result<(Lyrics, Option<Source>), LookupError> {
         lrclib::find(self, t)
+    }
+}
+
+/// A file's modification time and size; injectable for tests.
+pub type Stat = Box<dyn Fn(&Path) -> Option<(u64, u64)> + Send + Sync>;
+
+/// Songs being looked up right now, by the pass or by the app for the song
+/// on screen, so the same song isn't fetched twice at once.
+#[derive(Default)]
+pub struct InFlight {
+    paths: Mutex<HashSet<PathBuf>>,
+    done: Condvar,
+}
+
+impl InFlight {
+    /// Claim `path`; false when someone is already fetching it.
+    pub fn begin(&self, path: &Path) -> bool {
+        self.paths.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_path_buf())
+    }
+
+    pub fn end(&self, path: &Path) {
+        self.paths.lock().unwrap_or_else(PoisonError::into_inner).remove(path);
+        self.done.notify_all();
+    }
+
+    /// Wait until nobody is fetching `path` (true), or `timeout` passes (false).
+    pub fn wait(&self, path: &Path, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut paths = self.paths.lock().unwrap_or_else(PoisonError::into_inner);
+        while paths.contains(path) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            paths = self.done.wait_timeout(paths, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        true
     }
 }
 
@@ -51,6 +88,8 @@ struct Shared {
     cache: Arc<Mutex<LyricsCache>>,
     clock: Arc<dyn Clock>,
     on_progress: Box<dyn Fn(Progress) + Send + Sync>,
+    stat: Stat,
+    in_flight: Arc<InFlight>,
 }
 
 impl Shared {
@@ -63,30 +102,24 @@ impl Shared {
     }
 
     fn needs_check(&self, path: &Path) -> bool {
-        self.cache().needs_check(path, file_stamp(path), self.clock.now_ms())
+        self.cache().needs_check(path, (self.stat)(path), self.clock.now_ms())
     }
 
     fn progress(&self, state: &State) -> Progress {
         Progress { checked: state.tracks.len() - state.pending, total: state.tracks.len() }
     }
 
-    /// The next song to look up: a prioritized one, else the next in the library.
-    fn next(&self, state: &mut State) -> Option<TrackInfo> {
+    /// The next song to consider: a prioritized one, else the next in the
+    /// library. Whether it needs a look-up is checked without the lock held.
+    fn candidate(state: &mut State) -> Option<TrackInfo> {
         while let Some(path) = state.priority.pop_front() {
-            if let Some(t) = state.tracks.iter().find(|t| t.path == path)
-                && self.needs_check(&path)
-            {
+            if let Some(t) = state.tracks.iter().find(|t| t.path == path) {
                 return Some(t.clone());
             }
         }
-        while state.cursor < state.tracks.len() {
-            let t = &state.tracks[state.cursor];
-            if self.needs_check(&t.path) {
-                return Some(t.clone());
-            }
-            state.cursor += 1;
-        }
-        None
+        let t = state.tracks.get(state.cursor)?.clone();
+        state.cursor += 1;
+        Some(t)
     }
 }
 
@@ -103,6 +136,17 @@ impl LyricsPass {
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Box<dyn Fn(&Path) + Send>,
     ) -> LyricsPass {
+        Self::start_with_stat(cache, finder, clock, on_progress, on_found, Box::new(file_stamp))
+    }
+
+    pub fn start_with_stat(
+        cache: Arc<Mutex<LyricsCache>>,
+        finder: Arc<dyn Finder>,
+        clock: Arc<dyn Clock>,
+        on_progress: Box<dyn Fn(Progress) + Send + Sync>,
+        on_found: Box<dyn Fn(&Path) + Send>,
+        stat: Stat,
+    ) -> LyricsPass {
         let state = State {
             tracks: Vec::new(),
             priority: VecDeque::new(),
@@ -111,7 +155,9 @@ impl LyricsPass {
             enabled: false,
         };
         let state = Mutex::new(state);
-        let shared = Arc::new(Shared { state, wake: Condvar::new(), cache, clock, on_progress });
+        let in_flight = Arc::new(InFlight::default());
+        let wake = Condvar::new();
+        let shared = Arc::new(Shared { state, wake, cache, clock, on_progress, stat, in_flight });
         let worker = Arc::clone(&shared);
         thread::Builder::new()
             .name("lyrics-pass".into())
@@ -122,10 +168,26 @@ impl LyricsPass {
 
     /// Check these songs (from a new scan); found songs aren't asked about again.
     pub fn set_library(&self, tracks: Vec<TrackInfo>) {
+        // Every file is looked at here, so not while holding the lock.
+        let pending = tracks.iter().filter(|t| self.shared.needs_check(&t.path)).count();
         let mut state = self.shared.state();
-        state.pending = tracks.iter().filter(|t| self.shared.needs_check(&t.path)).count();
+        state.pending = pending;
         state.tracks = tracks;
         state.cursor = 0;
+        (self.shared.on_progress)(self.shared.progress(&state));
+        self.shared.wake.notify_all();
+    }
+
+    /// Songs whose tags were edited: look them up with their new tags.
+    pub fn update_tracks(&self, edited: Vec<TrackInfo>) {
+        let newly = edited.iter().filter(|t| self.shared.needs_check(&t.path)).count();
+        let mut state = self.shared.state();
+        for t in edited {
+            if let Some(known) = state.tracks.iter_mut().find(|k| k.path == t.path) {
+                *known = t;
+            }
+        }
+        state.pending = (state.pending + newly).min(state.tracks.len());
         (self.shared.on_progress)(self.shared.progress(&state));
         self.shared.wake.notify_all();
     }
@@ -144,6 +206,17 @@ impl LyricsPass {
     pub fn progress(&self) -> Progress {
         self.shared.progress(&self.shared.state())
     }
+
+    /// Songs being fetched now; the app claims a song here before fetching it itself.
+    pub fn in_flight(&self) -> &Arc<InFlight> {
+        &self.shared.in_flight
+    }
+
+    /// What the pass knows about the song at `path`.
+    #[cfg(test)]
+    pub fn track(&self, path: &Path) -> Option<TrackInfo> {
+        self.shared.state().tracks.iter().find(|t| t.path == path).cloned()
+    }
 }
 
 fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
@@ -154,7 +227,7 @@ fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
             let mut state = shared.state();
             loop {
                 if state.enabled
-                    && let Some(t) = shared.next(&mut state)
+                    && let Some(t) = Shared::candidate(&mut state)
                 {
                     break t;
                 }
@@ -165,15 +238,26 @@ fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
                 state = shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        match finder.find(&track) {
+        // Already known, or being fetched by the app for the song on screen.
+        if !shared.needs_check(&track.path) || !shared.in_flight.begin(&track.path) {
+            continue;
+        }
+        // Lookups may have been turned off meanwhile: no request then.
+        if !shared.state().enabled {
+            shared.in_flight.end(&track.path);
+            shared.state().priority.push_front(track.path);
+            continue;
+        }
+        let answer = finder.find(&track);
+        match answer {
             Ok((lyrics, source)) => {
                 backoff = BACKOFF_START;
-                let found = lyrics != Lyrics::None;
                 if store(shared, &track.path, lyrics, source) {
                     unsaved += 1;
-                    if found {
-                        on_found(&track.path);
-                    }
+                    shared.in_flight.end(&track.path);
+                    on_found(&track.path);
+                } else {
+                    shared.in_flight.end(&track.path);
                 }
                 if unsaved >= SAVE_EVERY {
                     unsaved = 0;
@@ -181,6 +265,9 @@ fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
                 }
             }
             Err(_) => {
+                shared.in_flight.end(&track.path);
+                // Try this song again first, after a pause.
+                shared.state().priority.push_front(track.path.clone());
                 shared.clock.sleep(backoff);
                 backoff = (backoff * 2).min(BACKOFF_MAX);
             }
@@ -260,18 +347,23 @@ mod tests {
     }
 
     fn setup(dir: &Path, finder: FakeFinder) -> Setup {
+        setup_with(dir, finder, Box::new(file_stamp))
+    }
+
+    fn setup_with(dir: &Path, finder: FakeFinder, stat: Stat) -> Setup {
         let finder = Arc::new(finder);
         let clock = FakeClock::new();
         let cache = Arc::new(Mutex::new(LyricsCache::load(&dir.join("lyrics-cache.json"))));
         let found = Arc::new(Mutex::new(Vec::new()));
         let progress = Arc::new(Mutex::new(Vec::new()));
         let (f, p) = (Arc::clone(&found), Arc::clone(&progress));
-        let pass = LyricsPass::start(
+        let pass = LyricsPass::start_with_stat(
             Arc::clone(&cache),
             finder.clone(),
             clock.clone(),
             Box::new(move |pr: Progress| p.lock().unwrap().push((pr.checked, pr.total))),
             Box::new(move |path: &Path| f.lock().unwrap().push(path.to_path_buf())),
+            stat,
         );
         Setup { pass, finder, clock, cache, found, progress }
     }
@@ -349,6 +441,62 @@ mod tests {
     }
 
     #[test]
+    fn songs_the_app_is_fetching_are_left_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = setup(dir.path(), FakeFinder::default());
+        let tracks = songs(dir.path(), &["a", "b", "c"]);
+        assert!(s.pass.in_flight().begin(&tracks[1].path));
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        wait_for("a and c", || s.finder.calls().len() == 2);
+        assert_eq!(s.finder.calls(), vec![tracks[0].path.clone(), tracks[2].path.clone()]);
+        // The app stores its answer, then lets go: the pass has nothing left to do.
+        s.cache.lock().unwrap().record(&tracks[1].path, Lyrics::None, None, 0, false);
+        s.pass.in_flight().end(&tracks[1].path);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(s.finder.calls().len(), 2);
+    }
+
+    #[test]
+    fn in_flight_waits_for_the_other_fetch() {
+        let flight = Arc::new(InFlight::default());
+        let path = PathBuf::from("a.flac");
+        assert!(flight.begin(&path));
+        assert!(!flight.begin(&path), "already being fetched");
+        let other = Arc::clone(&flight);
+        let p = path.clone();
+        let ender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            other.end(&p);
+        });
+        let started = Instant::now();
+        assert!(flight.wait(&path, Duration::from_secs(3)));
+        assert!(started.elapsed() >= Duration::from_millis(40));
+        ender.join().unwrap();
+        assert!(flight.begin(&path), "free again");
+    }
+
+    #[test]
+    fn checking_files_does_not_hold_up_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let slow_stat: Stat = Box::new(|path: &Path| {
+            thread::sleep(Duration::from_millis(100));
+            file_stamp(path)
+        });
+        let s = setup_with(dir.path(), FakeFinder::default(), slow_stat);
+        let tracks = songs(dir.path(), &["a", "b", "c", "d", "e"]);
+        let pass = Arc::new(s.pass);
+        let busy = Arc::clone(&pass);
+        let scan = thread::spawn(move || busy.set_library(tracks));
+        thread::sleep(Duration::from_millis(30));
+        let started = Instant::now();
+        pass.prioritize(Vec::new()); // what every play, pause and seek does
+        let _ = pass.progress();
+        assert!(started.elapsed() < Duration::from_millis(80), "{:?}", started.elapsed());
+        scan.join().unwrap();
+    }
+
+    #[test]
     fn pinned_entries_are_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let s = setup(dir.path(), FakeFinder::default());
@@ -370,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn found_lyrics_call_on_found() {
+    fn every_stored_result_calls_on_found() {
         let dir = tempfile::tempdir().unwrap();
         let answers = vec![Ok((Lyrics::Plain { text: "la".into() }, Some(Source::Lrclib(1))))];
         let finder = FakeFinder { answers: Mutex::new(answers), ..Default::default() };
@@ -379,7 +527,9 @@ mod tests {
         s.pass.set_library(tracks.clone());
         s.pass.set_enabled(true);
         wait_for("both checked", || s.pass.progress().checked == 2);
-        assert_eq!(*s.found.lock().unwrap(), vec![tracks[0].path.clone()]);
+        // "none" too: a tab showing "Couldn't reach…" then shows "No lyrics found".
+        let both = vec![tracks[0].path.clone(), tracks[1].path.clone()];
+        assert_eq!(*s.found.lock().unwrap(), both);
         let entry = s.cache.lock().unwrap().get(&tracks[0].path).cloned().unwrap();
         assert_eq!((entry.source, entry.pinned), (Some(Source::Lrclib(1)), false));
         assert_eq!(entry.checked_at_ms, s.clock.now_ms());

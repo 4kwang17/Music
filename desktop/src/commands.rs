@@ -279,6 +279,8 @@ pub async fn set_lossless(app: AppHandle, on: bool) -> Result<SettingsDto, Strin
 
 const UNREACHABLE: &str = "Couldn't reach the lyrics service";
 const GONE: &str = "That song is no longer in the library";
+/// How long to wait for the background pass's answer for the song on screen.
+const IN_FLIGHT_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -388,18 +390,30 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
         return Ok(shown(cached.as_ref(), "off"));
     }
     let client = Arc::clone(&state.lyrics.client);
+    let cache = Arc::clone(&state.lyrics.cache);
+    let flight = Arc::clone(state.lyrics.pass.in_flight());
     let lookup = track.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || lyrics::find(&client, &lookup))
-        .await
-        .map_err(|e| e.to_string())?;
-    match found {
-        Ok((found, source)) => {
-            let mut cache = lock(&state.lyrics.cache);
-            cache.record(&track.path, found, source, SystemClock.now_ms(), false);
-            let _ = cache.save();
-            Ok(shown(cache.current(&track.path, file_stamp(&track.path)), "none"))
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        // The background pass is fetching this song already: use its answer.
+        if !flight.begin(&lookup.path) {
+            flight.wait(&lookup.path, IN_FLIGHT_WAIT);
+            return Ok(());
         }
-        Err(_) => Ok(shown(cached.as_ref(), "unreachable")),
+        let found = lyrics::find(&client, &lookup);
+        if let Ok((found, source)) = &found {
+            let mut cache = lock(&cache);
+            cache.record(&lookup.path, found.clone(), source.clone(), SystemClock.now_ms(), false);
+            let _ = cache.save();
+        }
+        flight.end(&lookup.path);
+        found.map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let cache = lock(&state.lyrics.cache);
+    match (fetched, cache.current(&track.path, file_stamp(&track.path))) {
+        (_, Some(entry)) => Ok(shown(Some(entry), "none")),
+        (Ok(()), None) | (Err(_), None) => Ok(shown(cached.as_ref(), "unreachable")),
     }
 }
 
