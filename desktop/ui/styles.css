@@ -441,10 +441,232 @@ button {
   filter: brightness(1.06);
 }
 
+/* Tabs and views */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 10px;
+}
+
+.tabs [role="tab"] {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.tabs [role="tab"]:hover {
+  color: var(--text);
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.browse {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px 28px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.browse-empty {
+  margin: 24px 4px;
+  color: var(--muted);
+}
+
+/* Albums: a grid of covers */
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 22px 18px;
+}
+
+.album-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.album-cover {
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 8px;
+  border-radius: 8px;
+}
+
+.album-cover .cover-placeholder {
+  width: 40px;
+  height: 40px;
+}
+
+.album-card:hover .album-cover {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+
+.album-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.album-artist,
+.group-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Artists and genres: rows */
+
+.group-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+}
+
+.group-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.group-row:hover {
+  background: var(--raised);
+}
+
+.group-avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.group-avatar .cover-placeholder {
+  width: 20px;
+  height: 20px;
+}
+
+.group-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.group-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A group's page: header, then its songs */
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+  padding: 18px 24px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.page-back {
+  align-self: flex-start;
+}
+
+.page-cover {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  border-radius: 10px;
+}
+
+.page-cover .cover-placeholder {
+  width: 44px;
+  height: 44px;
+}
+
+.page-info {
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0 0 4px;
+  font: 600 28px/1.15 var(--font-record);
+  font-variant-numeric: lining-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-subtitle {
+  margin: 0;
+}
+
+.page-meta {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.page-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.button-secondary {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--raised);
+  font-weight: 600;
+}
+
+.button-secondary:hover {
+  filter: brightness(1.08);
+}
+
+.page-table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* Cover art, with a note glyph when there is none */
 
 .np-cover,
-.pt-cover {
+.pt-cover,
+.album-cover,
+.group-avatar,
+.page-cover {
   position: relative;
   display: grid;
   place-items: center;
@@ -453,7 +675,10 @@ button {
 }
 
 .np-cover img,
-.pt-cover img {
+.pt-cover img,
+.album-cover img,
+.group-avatar img,
+.page-cover img {
   position: absolute;
   inset: 0;
   width: 100%;

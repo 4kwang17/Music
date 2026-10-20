@@ -24,6 +24,7 @@
       <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path d="M15.5 9a4 4 0 0 1 0 6" /><path d="M18 6.5a7.5 7.5 0 0 1 0 11" /></symbol>
       <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path d="m16 9.5 5 5" /><path d="m21 9.5-5 5" /></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" /></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6" /></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.5V7l10-2v10.5" /><circle cx="6.8" cy="17.5" r="2.2" /><circle cx="16.8" cy="15.5" r="2.2" /></symbol>
     </svg>
 
@@ -37,6 +38,12 @@
         <button class="icon-button" id="rescan-button" type="button" title="Rescan folder" aria-label="Rescan folder">
           <svg class="icon"><use href="#i-refresh" /></svg>
         </button>
+        <nav class="tabs" role="tablist" aria-label="Library views">
+          <button type="button" role="tab" data-tab="songs" aria-selected="true">Songs</button>
+          <button type="button" role="tab" data-tab="albums" aria-selected="false">Albums</button>
+          <button type="button" role="tab" data-tab="artists" aria-selected="false">Artists</button>
+          <button type="button" role="tab" data-tab="genres" aria-selected="false">Genres</button>
+        </nav>
         <label class="search">
           <svg class="icon"><use href="#i-search" /></svg>
           <input id="search" type="search" placeholder="Search songs, artists, albums" autocomplete="off" spellcheck="false" aria-label="Search songs, artists, albums" />
@@ -45,17 +52,58 @@
       </header>
 
       <main class="library" id="library">
-        <div class="tl-head" role="row">
-          <span class="cell mark"></span>
-          <button class="cell sort" type="button" data-sort="title">Title</button>
-          <button class="cell sort" type="button" data-sort="artist">Artist</button>
-          <button class="cell sort" type="button" data-sort="album">Album</button>
-          <button class="cell sort" type="button" data-sort="genre">Genre</button>
-          <button class="cell sort time" type="button" data-sort="duration">Time</button>
-        </div>
-        <div class="tl-scroll" id="tl-scroll" tabindex="0" role="grid" aria-label="Tracks">
-          <div class="tl-spacer"><div class="tl-rows"></div></div>
-        </div>
+        <section class="view" id="songs-view">
+          <div class="tl-head" role="row">
+            <span class="cell mark"></span>
+            <button class="cell sort" type="button" data-sort="title">Title</button>
+            <button class="cell sort" type="button" data-sort="artist">Artist</button>
+            <button class="cell sort" type="button" data-sort="album">Album</button>
+            <button class="cell sort" type="button" data-sort="genre">Genre</button>
+            <button class="cell sort time" type="button" data-sort="duration">Time</button>
+          </div>
+          <div class="tl-scroll" id="tl-scroll" tabindex="0" role="grid" aria-label="Tracks">
+            <div class="tl-spacer"><div class="tl-rows"></div></div>
+          </div>
+        </section>
+
+        <section class="view" id="browse-view" hidden>
+          <div class="browse" id="browse"></div>
+        </section>
+
+        <section class="view" id="page-view" hidden>
+          <header class="page-head">
+            <button class="icon-button page-back" id="detail-back" type="button" aria-label="Back" title="Back (Esc)">
+              <svg class="icon"><use href="#i-back" /></svg>
+            </button>
+            <div class="page-cover">
+              <img id="detail-cover" alt="" hidden />
+              <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
+            </div>
+            <div class="page-info">
+              <h2 class="page-title" id="detail-title"></h2>
+              <p class="page-subtitle" id="detail-subtitle"></p>
+              <p class="page-meta" id="detail-meta"></p>
+              <div class="page-actions">
+                <button class="button-primary" id="detail-play" type="button">Play</button>
+                <button class="button-secondary" id="detail-shuffle" type="button">Shuffle</button>
+              </div>
+            </div>
+          </header>
+          <div class="page-table" id="detail">
+            <div class="tl-head" role="row">
+              <span class="cell mark"></span>
+              <button class="cell sort" type="button" data-sort="title">Title</button>
+              <button class="cell sort" type="button" data-sort="artist">Artist</button>
+              <button class="cell sort" type="button" data-sort="album">Album</button>
+              <button class="cell sort" type="button" data-sort="genre">Genre</button>
+              <button class="cell sort time" type="button" data-sort="duration">Time</button>
+            </div>
+            <div class="tl-scroll" tabindex="0" role="grid" aria-label="Songs on this page">
+              <div class="tl-spacer"><div class="tl-rows"></div></div>
+            </div>
+          </div>
+        </section>
+
         <div class="empty" id="empty" hidden>
           <h2 class="empty-title" id="empty-title"></h2>
           <p class="empty-text" id="empty-text"></p>

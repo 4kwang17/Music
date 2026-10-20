@@ -8,6 +8,12 @@ export function formatTime(ms) {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+/** A total length for a group of songs: "52 min" or "1 h 12 min". */
+export function formatDuration(ms) {
+  const minutes = Math.round((ms ?? 0) / 60000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+}
+
 export function formatCount(n, one, many) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }

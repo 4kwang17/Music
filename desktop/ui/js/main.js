@@ -1,7 +1,9 @@
-// Wires the UI to the backend: library, events, header and keyboard.
+// Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { invoke, listen } from "./api.js";
-import { formatCount } from "./format.js";
+import { coverUrl, invoke, listen } from "./api.js";
+import { createBrowser, songsAndAlbums } from "./browse.js";
+import { formatCount, formatDuration } from "./format.js";
+import { groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { createPlayer } from "./player.js";
 import { createTrackList } from "./tracklist.js";
@@ -9,15 +11,38 @@ import { createUpNext } from "./upnext.js";
 
 const $ = (id) => document.getElementById(id);
 
+const TABS = ["songs", "albums", "artists", "genres"];
+const TAB_KEY = "music-player.tab";
+const NOUNS = { albums: ["album", "albums"], artists: ["artist", "artists"], genres: ["genre", "genres"] };
+const PLACEHOLDERS = {
+  songs: "Search songs, artists, albums",
+  albums: "Search albums",
+  artists: "Search artists",
+  genres: "Search genres",
+};
+
 const state = {
   library: null,
   tracksById: new Map(),
+  groups: { albums: [], artists: [], genres: [] },
+  tab: savedTab(),
+  page: null, // { kind, group } while an album, artist or genre is open
+  shown: [], // the groups listed right now (after search)
   player: null,
   scan: null, // { done, total } while scanning
   contextLabel: "Next from Library",
 };
 
 const search = $("search");
+
+function savedTab() {
+  try {
+    const tab = localStorage.getItem(TAB_KEY);
+    return TABS.includes(tab) ? tab : "songs";
+  } catch {
+    return "songs";
+  }
+}
 
 export function toast(message) {
   const el = document.createElement("div");
@@ -42,15 +67,25 @@ async function run(command, args) {
   }
 }
 
-/** Play `ids[startIndex]`, continuing through `ids` (the list as shown). */
-function playFrom(ids, startIndex) {
+const normalized = (text) => text.trim().normalize("NFC").toLowerCase();
+const generation = () => state.library?.generation ?? 0;
+
+function searchLabel() {
   const query = search.value.trim();
-  state.contextLabel = query ? `Next from “${query}”` : "Next from Library";
+  return query ? `Next from “${query}”` : "Next from Library";
+}
+
+const pageTitle = () => (state.page.kind === "albums" ? state.page.group.title : state.page.group.name);
+const pageLabel = () => `Next from ${pageTitle()}`;
+
+/** Play `ids[startIndex]`, continuing through `ids` (the list as shown). */
+function playFrom(ids, startIndex, label = searchLabel()) {
+  state.contextLabel = label;
   run("play_context", { trackIds: ids, startIndex });
 }
 
 /** The right-click menu for a track table; queue actions use its selection. */
-function songMenu(list, track, index, x, y) {
+function songMenu(list, track, index, x, y, label) {
   const ids = list.selectedIds();
   const songs = ids.length === 1 ? track.title : `${ids.length.toLocaleString()} songs`;
   // A failed command resolves to undefined (and has already shown its error).
@@ -58,25 +93,36 @@ function songMenu(list, track, index, x, y) {
     if ((await run(command, { trackIds: ids })) !== undefined) toast(message);
   };
   showMenu(x, y, [
-    { label: "Play", action: () => playFrom(list.visibleIds(), index) },
+    { label: "Play", action: () => playFrom(list.visibleIds(), index, label) },
     { label: "Play next", action: queue("play_next", `Playing next: ${songs}`) },
     { label: "Add to queue", action: queue("add_to_queue", `Added to queue: ${songs}`) },
   ]);
 }
 
-const tracklist = createTrackList($("library"), {
-  onPlay: playFrom,
+const tracklist = createTrackList($("songs-view"), {
+  onPlay: (ids, index) => playFrom(ids, index),
   onMenu: (track, index, x, y) => songMenu(tracklist, track, index, x, y),
 });
 
-/** The track table that keyboard shortcuts act on. */
+const pageList = createTrackList($("detail"), {
+  onPlay: (ids, index) => playFrom(ids, index, pageLabel()),
+  onMenu: (track, index, x, y) => songMenu(pageList, track, index, x, y, pageLabel()),
+});
+
+const browser = createBrowser($("browse"), {
+  onOpen: (index) => openPage(state.tab, state.shown[index]),
+});
+
+/** The track table that keyboard shortcuts act on, if one is showing. */
 function activeList() {
-  return tracklist;
+  if (state.page) return pageList;
+  return state.tab === "songs" ? tracklist : null;
 }
 
 const player = createPlayer(document, {
   run,
   onReveal: (id) => {
+    if (state.tab !== "songs" || state.page) setTab("songs");
     if (!tracklist.visibleIds().includes(id)) clearSearch();
     tracklist.reveal(id);
   },
@@ -92,8 +138,15 @@ const upNext = createUpNext($("upnext-list"), {
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
+  // Keep the selection across reloads (e.g. after editing those songs).
+  const kept = activeList()?.selectedIds() ?? [];
   state.library = library;
   state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
+  state.groups = {
+    albums: groupAlbums(library.tracks),
+    artists: groupArtists(library.tracks),
+    genres: groupGenres(library.tracks),
+  };
   if (!library.scanning) state.scan = null;
   const folder = $("folder-button");
   $("folder-name").textContent = library.rootName ?? "Choose folder";
@@ -105,6 +158,9 @@ async function loadLibrary() {
       : null,
   );
   tracklist.setTracks(library.tracks);
+  if (state.page) refreshPage();
+  activeList()?.setSelection(kept);
+  renderBrowse();
   renderPlayer();
   renderStatus();
   renderEmpty();
@@ -125,21 +181,138 @@ function setPlayer(next) {
 
 function renderPlayer() {
   const current = state.player?.current ?? null;
-  tracklist.setCurrent(current, Boolean(state.player?.playing));
-  player.render(state.player, state.tracksById.get(current), state.library?.generation ?? 0);
+  const playing = Boolean(state.player?.playing);
+  tracklist.setCurrent(current, playing);
+  pageList.setCurrent(current, playing);
+  player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
 }
+
+// Tabs, the browse lists and group pages
+
+function setTab(tab) {
+  state.tab = tab;
+  state.page = null;
+  try {
+    localStorage.setItem(TAB_KEY, tab);
+  } catch {
+    // Not remembering the tab is fine.
+  }
+  search.value = "";
+  tracklist.setQuery("");
+  showView();
+  renderBrowse();
+  renderStatus();
+  renderEmpty();
+}
+
+function showView() {
+  const page = state.page != null;
+  $("songs-view").hidden = page || state.tab !== "songs";
+  $("browse-view").hidden = page || state.tab === "songs";
+  $("page-view").hidden = !page;
+  for (const tab of document.querySelectorAll("[role=tab]")) {
+    tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab));
+  }
+  search.placeholder = page ? "Search these songs" : PLACEHOLDERS[state.tab];
+  search.setAttribute("aria-label", search.placeholder);
+}
+
+function renderBrowse() {
+  if (state.tab === "songs" || state.page) return;
+  const all = state.groups[state.tab];
+  const query = normalized(search.value);
+  state.shown = query
+    ? all.filter((g) => normalized([g.title, g.artist, g.name].filter(Boolean).join("\n")).includes(query))
+    : all;
+  const empty = query
+    ? `Nothing matches “${search.value.trim()}”.`
+    : `No ${NOUNS[state.tab][1]} yet. They appear here once your music folder has songs.`;
+  browser.show(state.tab, state.shown, generation(), empty);
+}
+
+function openPage(kind, group) {
+  if (!group) return;
+  state.page = { kind, group };
+  search.value = "";
+  pageList.setQuery("");
+  showPage();
+  showView();
+  renderPlayer();
+  renderStatus();
+  pageList.focus();
+}
+
+/** Show the open page's group again after the library changed, or close it if it's gone. */
+function refreshPage() {
+  const { kind, group } = state.page;
+  const same =
+    kind === "albums"
+      ? (g) => g.key === group.key
+      : (g) => normalized(g.name) === normalized(group.name);
+  const updated = state.groups[kind].find(same);
+  if (updated) {
+    state.page = { kind, group: updated };
+    showPage();
+  } else {
+    closePage();
+  }
+}
+
+function showPage() {
+  const { kind, group } = state.page;
+  const songs = group.trackIds.map((id) => state.tracksById.get(id)).filter(Boolean);
+  pageList.setTracks(songs);
+  $("detail-title").textContent = pageTitle();
+  $("detail-subtitle").textContent = kind === "albums" ? group.artist : "";
+  $("detail-subtitle").hidden = kind !== "albums";
+  const counts =
+    kind === "artists"
+      ? songsAndAlbums(songs.length, group.albumCount)
+      : formatCount(songs.length, "song", "songs");
+  const duration = songs.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
+  $("detail-meta").textContent = `${counts}, ${formatDuration(duration)}`;
+
+  const img = $("detail-cover");
+  img.hidden = true;
+  img.onload = () => {
+    img.hidden = false;
+  };
+  img.onerror = () => {
+    img.hidden = true;
+  };
+  if (kind === "genres") img.removeAttribute("src");
+  else img.src = coverUrl(group.coverId, generation());
+}
+
+function closePage() {
+  state.page = null;
+  search.value = "";
+  showView();
+  renderBrowse();
+  renderStatus();
+}
+
+// Header
 
 function renderStatus() {
   const status = $("library-status");
   const library = state.library;
+  const filtered = search.value.trim() !== "";
+  const counted = (shown, total, one, many) =>
+    filtered ? `${shown.toLocaleString()} of ${formatCount(total, one, many)}` : formatCount(total, one, many);
   if (library?.scanning) {
     const { done = 0, total = 0 } = state.scan ?? {};
     status.textContent = total ? `Scanning ${done.toLocaleString()} of ${total.toLocaleString()}` : "Scanning…";
-  } else if (search.value.trim()) {
-    status.textContent = `${tracklist.count().toLocaleString()} of ${formatCount(tracklist.total(), "track", "tracks")}`;
+  } else if (!library) {
+    status.textContent = "";
+  } else if (state.page) {
+    status.textContent = counted(pageList.count(), pageList.total(), "song", "songs");
+  } else if (state.tab === "songs") {
+    status.textContent = counted(tracklist.count(), tracklist.total(), "track", "tracks");
   } else {
-    status.textContent = library ? formatCount(tracklist.total(), "track", "tracks") : "";
+    const [one, many] = NOUNS[state.tab];
+    status.textContent = counted(state.shown.length, state.groups[state.tab].length, one, many);
   }
 }
 
@@ -174,7 +347,7 @@ function renderEmpty() {
       "Choose another folder",
       chooseFolder,
     );
-  } else if (tracklist.count() === 0) {
+  } else if (state.tab === "songs" && !state.page && tracklist.count() === 0) {
     show("No matches", `Nothing in your library matches “${search.value.trim()}”.`, "Clear search", clearSearch);
   } else {
     $("empty").hidden = true;
@@ -186,7 +359,9 @@ function chooseFolder() {
 }
 
 function onSearch() {
-  tracklist.setQuery(search.value);
+  if (state.page) pageList.setQuery(search.value);
+  else if (state.tab === "songs") tracklist.setQuery(search.value);
+  else renderBrowse();
   renderStatus();
   renderEmpty();
 }
@@ -199,6 +374,18 @@ function clearSearch() {
 $("folder-button").addEventListener("click", chooseFolder);
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[role=tab]");
+  if (tab) setTab(tab.dataset.tab);
+});
+$("detail-back").addEventListener("click", closePage);
+$("detail-play").addEventListener("click", () => playFrom(pageList.visibleIds(), 0, pageLabel()));
+$("detail-shuffle").addEventListener("click", async () => {
+  const ids = pageList.visibleIds();
+  if (!ids.length) return;
+  await run("set_shuffle", { on: true });
+  playFrom(ids, Math.floor(Math.random() * ids.length), pageLabel());
+});
 
 document.addEventListener("keydown", (e) => {
   // Text fields keep their keys; the sliders are not text fields.
@@ -211,10 +398,17 @@ document.addEventListener("keydown", (e) => {
     search.select();
     return;
   }
+  // Esc clears the search first, then leaves an open page.
   if (e.key === "Escape") {
     hideMenu();
-    if (search.value) clearSearch();
-    if (typing) tracklist.focus();
+    if (search.value) {
+      clearSearch();
+      if (typing) activeList()?.focus();
+    } else if (state.page) {
+      closePage();
+    } else if (typing) {
+      search.blur();
+    }
     return;
   }
   if (typing) return;
@@ -238,6 +432,7 @@ document.addEventListener("keydown", (e) => {
   }
 
   const list = activeList();
+  if (!list) return;
   if (mod && e.key.toLowerCase() === "a") {
     e.preventDefault();
     list.selectAll();
@@ -278,5 +473,6 @@ listen("player-state", setPlayer);
 listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs));
 listen("player-error", ({ message }) => toast(message));
 
+showView();
 loadLibrary();
 loadState();
