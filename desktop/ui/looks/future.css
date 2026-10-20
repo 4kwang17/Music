@@ -1,0 +1,114 @@
+/* Future: a heads-up display. Square panels with cut corners and bracket
+   marks, monospaced numbers, a faint grid behind everything. */
+
+:root {
+  --font-ui: "Bahnschrift", "Avenir Next", "Segoe UI", system-ui, "Malgun Gothic", "Yu Gothic UI",
+    "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Bahnschrift SemiBold", "Bahnschrift", "Avenir Next Demi Bold", "Avenir Next",
+    "Segoe UI", "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-numbers: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+
+  --bg: #f2f7fa;
+  --surface: #ffffff;
+  --raised: #e5eef4;
+  --line: #c9dbe6;
+  --text: #0b1a26;
+  --muted: #4d6577;
+  --look-accent: #00719f;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 0 0 1px var(--line), 0 12px 28px rgba(11, 26, 38, 0.14);
+  --backdrop: rgba(5, 11, 20, 0.45);
+  --thumb: var(--accent);
+  --thumb-ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  --horizon: linear-gradient(90deg, color-mix(in srgb, var(--accent) 40%, transparent), var(--accent));
+
+  --radius-small: 0;
+  --radius: 0;
+  --radius-large: 0;
+  --radius-dialog: 0;
+
+  --grid: rgba(0, 113, 159, 0.06);
+  --cut: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #050b14;
+    --surface: #0a1422;
+    --raised: #0f1d30;
+    --line: #17304a;
+    --text: #e6f6ff;
+    --muted: #8fb3c9;
+    --look-accent: #00e5ff;
+    --look-on-accent: #001820;
+    --select: color-mix(in srgb, var(--accent) 12%, transparent);
+    --menu-shadow: 0 0 0 1px var(--line), 0 0 24px rgba(0, 229, 255, 0.08);
+    --backdrop: rgba(0, 4, 10, 0.6);
+    --grid: rgba(0, 229, 255, 0.05);
+  }
+}
+
+/* The grid behind the page */
+body {
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Cut corners: top-left and bottom-right */
+.dialog,
+.menu,
+.button-primary,
+.button-secondary,
+.search,
+.card-picture:not(.round),
+.page-cover:not(.round),
+.np-cover {
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+    0 100%, 0 var(--cut));
+}
+
+/* Bracket marks on the pictures: thin accent corners, top-right and bottom-left */
+.np-cover::after,
+.page-cover:not(.round)::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--accent), var(--accent)) top right / 14px 2px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top right / 2px 14px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 14px 2px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 2px 14px no-repeat;
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  background: none;
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.panel {
+  border-left-color: var(--line);
+}
+
+/* Numbers in a monospace, like a readout */
+.cell.time,
+.times,
+.library-status,
+.card-meta,
+.group-meta,
+.page-meta {
+  font-family: var(--font-numbers);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-title,
+.np-title,
+.folder-name {
+  letter-spacing: 0.02em;
+}

@@ -1,0 +1,127 @@
+/* DJ: a booth. The playback line is a waveform, genres carry hot-cue colors
+   (a marker beside the name, never behind text), times read large. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-numbers: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
+
+  --bg: #e9ebee;
+  --surface: #f6f7f9;
+  --raised: #dde1e6;
+  --line: #c9ced6;
+  --text: #121418;
+  --muted: #4f5661;
+  --look-accent: #b44800;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 10px 26px rgba(18, 20, 24, 0.18);
+  --backdrop: rgba(13, 14, 16, 0.45);
+  --thumb: var(--text);
+  --thumb-ring: transparent;
+  --horizon: linear-gradient(var(--accent), var(--accent));
+
+  --radius-small: 3px;
+  --radius: 4px;
+  --radius-large: 4px;
+  --radius-dialog: 6px;
+
+  /* Hot cues */
+  --cue-0: #d92626;
+  --cue-1: #e06600;
+  --cue-2: #c99a00;
+  --cue-3: #1f9e3d;
+  --cue-4: #0f9fae;
+  --cue-5: #2b63e0;
+  --cue-6: #7a3be0;
+  --cue-7: #d12aa8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0e10;
+    --surface: #15171a;
+    --raised: #1e2125;
+    --line: #2a2e33;
+    --text: #eceff3;
+    --muted: #9aa2ad;
+    --look-accent: #ff6a00;
+    --look-on-accent: #160800;
+    --select: color-mix(in srgb, var(--accent) 14%, transparent);
+    --menu-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    --backdrop: rgba(0, 0, 0, 0.6);
+
+    --cue-0: #ff4d4d;
+    --cue-1: #ff8c1a;
+    --cue-2: #ffd60a;
+    --cue-3: #3ddc5f;
+    --cue-4: #1ad6e6;
+    --cue-5: #4d8dff;
+    --cue-6: #a066ff;
+    --cue-7: #ff4fd8;
+  }
+}
+
+/* The waveform: bars of different heights, the played part in the accent */
+.horizon::-webkit-slider-runnable-track {
+  height: 10px;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 3h2v4H0zM4 1h2v8H4zM8 2h2v6H8zM12 0h2v10h-2zM16 1.5h2v7h-2zM20 .5h2v9h-2zM24 2.5h2v5h-2zM28 1h2v8h-2zM32 0h2v10h-2zM36 2h2v6h-2z'/%3E%3C/svg%3E") 0 0 / 40px 100% repeat-x;
+}
+
+.horizon:hover::-webkit-slider-runnable-track,
+.horizon:focus-visible::-webkit-slider-runnable-track {
+  height: 10px;
+}
+
+/* The playhead */
+.horizon::-webkit-slider-thumb {
+  width: 3px;
+  height: 14px;
+  margin-top: -2px;
+  border-radius: 1px;
+}
+
+/* Hot-cue markers beside genre names */
+.cell.genre[data-cue]::before,
+.genre-card[data-cue] .card-title::before,
+.group-row[data-cue] .group-name::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--cue);
+  vertical-align: 0.05em;
+}
+
+[data-cue="0"] { --cue: var(--cue-0); }
+[data-cue="1"] { --cue: var(--cue-1); }
+[data-cue="2"] { --cue: var(--cue-2); }
+[data-cue="3"] { --cue: var(--cue-3); }
+[data-cue="4"] { --cue: var(--cue-4); }
+[data-cue="5"] { --cue: var(--cue-5); }
+[data-cue="6"] { --cue: var(--cue-6); }
+[data-cue="7"] { --cue: var(--cue-7); }
+
+/* Times read large, like a deck's display */
+.times {
+  color: var(--text);
+  font-family: var(--font-numbers);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.cell.time,
+.library-status,
+.card-meta,
+.page-meta {
+  font-family: var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
+
+.row.current {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
