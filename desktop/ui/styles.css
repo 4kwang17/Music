@@ -46,6 +46,11 @@
   box-sizing: border-box;
 }
 
+/* `hidden` must win over the display values set below (rows are grids). */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -410,10 +415,6 @@ button {
   background: var(--bg);
 }
 
-.empty[hidden] {
-  display: none;
-}
-
 .empty-title {
   margin: 0 0 6px;
   font: 600 26px/1.2 var(--font-record);
@@ -437,10 +438,6 @@ button {
 
 .button-primary:hover {
   filter: brightness(1.06);
-}
-
-.button-primary[hidden] {
-  display: none;
 }
 
 /* Cover art, with a note glyph when there is none */
@@ -856,10 +853,6 @@ img:not([hidden]) + .cover-placeholder {
   justify-content: center;
   margin: 0;
   color: var(--text);
-}
-
-.player-message[hidden] {
-  display: none;
 }
 
 .player.no-audio > :not(.player-message) {

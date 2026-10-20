@@ -158,15 +158,16 @@ export function createTrackList(root, { onPlay, onMenu }) {
   const api = {
     /** Replace the library; keeps the current search and sort. */
     setTracks(list) {
+      // NFC, because macOS file names (and so untagged titles) are decomposed.
       tracks = list.map((t) => ({
         ...t,
-        search: [t.title, t.artist, t.album, t.file].filter(Boolean).join("\n").toLowerCase(),
+        search: [t.title, t.artist, t.album, t.file].filter(Boolean).join("\n").normalize("NFC").toLowerCase(),
       }));
       selected = -1;
       rebuild();
     },
     setQuery(text) {
-      const next = text.trim().toLowerCase();
+      const next = text.trim().normalize("NFC").toLowerCase();
       if (next === query) return;
       query = next;
       scroller.scrollTop = 0;

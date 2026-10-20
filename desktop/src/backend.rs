@@ -165,13 +165,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     });
     start_ticker(app.clone());
     if let Some(root) = root {
-        start_scan(app, root);
+        start_scan(app, root, ScanOrigin::Startup);
     }
     Ok(())
 }
 
+/// Why a folder is scanned. Only a folder the user picked is remembered: a
+/// startup fallback (say, to ~/Music while an external drive is unplugged)
+/// must not replace the saved choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanOrigin {
+    Startup,
+    Chosen,
+    Rescan,
+}
+
 /// Scan `root` on a background thread, then swap in the new library.
-pub fn start_scan(app: &AppHandle, root: PathBuf) {
+pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
     let state = app.state::<AppState>();
     let generation = state.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
     *lock(&state.root) = Some(root.clone());
@@ -198,8 +208,10 @@ pub fn start_scan(app: &AppHandle, root: PathBuf) {
         if let Some(engine) = lock(&state.engine).as_mut() {
             engine.set_library(library);
         }
-        lock(&state.settings).library_dir = Some(root);
-        state.settings_dirty.store(true, Ordering::SeqCst);
+        if origin == ScanOrigin::Chosen {
+            lock(&state.settings).library_dir = Some(root);
+            state.settings_dirty.store(true, Ordering::SeqCst);
+        }
         state.scanning.store(false, Ordering::SeqCst);
 
         let _ = app.emit("library-changed", ());

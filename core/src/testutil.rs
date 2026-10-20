@@ -3,6 +3,8 @@
 use std::fs;
 use std::num::NonZero;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -15,17 +17,27 @@ use crate::AudioOutput;
 
 /// An output with no device behind it, drained about 80× faster than realtime.
 pub fn virtual_output() -> AudioOutput {
+    stallable_output().0
+}
+
+/// Like [`virtual_output`], but setting the flag stops the draining, the way
+/// a disconnected device stops pulling audio.
+pub fn stallable_output() -> (AudioOutput, Arc<AtomicBool>) {
     let (mixer, mut source) =
         rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap());
+    let stalled = Arc::new(AtomicBool::new(false));
+    let flag = stalled.clone();
     thread::spawn(move || {
         loop {
-            for _ in 0..8192 {
-                source.next();
+            if !flag.load(Ordering::SeqCst) {
+                for _ in 0..8192 {
+                    source.next();
+                }
             }
             thread::sleep(Duration::from_millis(1));
         }
     });
-    AudioOutput::from_mixer(mixer)
+    (AudioOutput::from_mixer(mixer), stalled)
 }
 
 /// Write a 44.1 kHz mono 16-bit sine wave, creating parent directories.

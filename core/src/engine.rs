@@ -1,7 +1,8 @@
 //! Plays tracks through rodio in the order a [`PlayQueue`] decides.
 
 use std::fs::File;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rodio::{Decoder, Player, Source};
@@ -32,21 +33,25 @@ pub struct PlayerState {
 const DEFAULT_VOLUME: f32 = 0.7;
 /// Seeking is clamped this far before the end, so a seek never overshoots.
 const END_MARGIN: Duration = Duration::from_millis(500);
+/// How long a seek may wait for the audio thread before giving up.
+const SEEK_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Engine {
     library: Arc<Library>,
     queue: PlayQueue,
-    player: Player,
+    /// A new player for every track instead of `Player::clear`, which waits
+    /// for the audio thread and would hang if the device has gone away.
+    player: Arc<Player>,
     volume: f32,
     duration: Option<Duration>,
     error: Option<String>,
     // Declared after `player` so the player is dropped before the device closes.
-    _output: AudioOutput,
+    output: AudioOutput,
 }
 
 impl Engine {
     pub fn new(library: Arc<Library>, output: AudioOutput) -> Engine {
-        let player = Player::connect_new(output.mixer());
+        let player = Arc::new(Player::connect_new(output.mixer()));
         player.set_volume(DEFAULT_VOLUME);
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -59,7 +64,7 @@ impl Engine {
             volume: DEFAULT_VOLUME,
             duration: None,
             error: None,
-            _output: output,
+            output,
         }
     }
 
@@ -153,8 +158,17 @@ impl Engine {
             Some(d) => to.min(d.saturating_sub(END_MARGIN)),
             None => to,
         };
-        if let Err(e) = self.player.try_seek(to) {
-            self.error = Some(format!("Seek failed: {e}"));
+        // `try_seek` waits for the audio thread, which never answers once the
+        // device is gone, so wait on another thread and give up after a while.
+        let player = Arc::clone(&self.player);
+        let (done, result) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(player.try_seek(to));
+        });
+        match result.recv_timeout(SEEK_TIMEOUT) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => self.error = Some(format!("Seek failed: {e}")),
+            Err(_) => self.error = Some("Seek failed: the sound output isn't responding".into()),
         }
     }
 
@@ -266,17 +280,25 @@ impl Engine {
         self.duration = source
             .total_duration()
             .or(track.meta.duration_ms.map(Duration::from_millis));
-        self.player.clear();
-        self.player.append(source);
-        self.player.play();
+        let player = self.new_player();
+        player.append(source);
+        self.player = player;
         Ok(())
     }
 
     /// Stop the audio and forget the current track (the queue position stays).
     fn halt(&mut self) {
-        self.player.clear();
+        self.player = self.new_player();
         self.queue.stop();
         self.duration = None;
+    }
+
+    /// A fresh player on the output. Dropping the previous one stops its
+    /// sound without waiting for the audio thread.
+    fn new_player(&self) -> Arc<Player> {
+        let player = Player::connect_new(self.output.mixer());
+        player.set_volume(self.volume);
+        Arc::new(player)
     }
 }
 
@@ -289,7 +311,7 @@ mod tests {
 
     use super::*;
     use crate::scan;
-    use crate::testutil::{virtual_output, write_wav};
+    use crate::testutil::{stallable_output, virtual_output, write_wav};
 
     /// Untagged files sort by path, so ids follow the order of `files` when
     /// their names are alphabetical.
@@ -455,6 +477,53 @@ mod tests {
         let s = e.state();
         assert!(s.current.is_none_or(|c| (c as usize) < n));
         assert!(!s.playing || s.current.is_some());
+    }
+
+    /// Run `f` on another thread; `None` if it has not returned within `timeout`.
+    fn within<T: Send + 'static>(timeout: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(timeout).ok()
+    }
+
+    /// An engine playing a long track whose output then stops pulling audio,
+    /// as when headphones are unplugged.
+    fn stalled_engine(dir: &Path) -> (Engine, Arc<std::sync::atomic::AtomicBool>) {
+        let (output, stalled) = stallable_output();
+        let mut e = Engine::new(library(dir, &[("a.wav", 30.0), ("b.wav", 30.0)]), output);
+        e.play_context(vec![0, 1], 0);
+        thread::sleep(Duration::from_millis(50));
+        stalled.store(true, std::sync::atomic::Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(20));
+        (e, stalled)
+    }
+
+    #[test]
+    fn track_changes_do_not_block_when_output_stalls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _stalled) = stalled_engine(dir.path());
+        let current = within(Duration::from_secs(2), move || {
+            e.next();
+            e.previous();
+            e.stop();
+            e.play_context(vec![1], 0);
+            e.current()
+        });
+        assert_eq!(current, Some(Some(1)), "engine blocked on a stalled output");
+    }
+
+    #[test]
+    fn seek_reports_an_error_instead_of_blocking_when_output_stalls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _stalled) = stalled_engine(dir.path());
+        let error = within(Duration::from_secs(2), move || {
+            e.seek(Duration::from_secs(5));
+            e.take_error()
+        });
+        let error = error.expect("seek blocked on a stalled output");
+        assert!(error.is_some_and(|m| m.starts_with("Seek failed")));
     }
 
     #[test]

@@ -16,7 +16,13 @@
 
   const tracks = Array.from({ length: count }, (_, i) => {
     const album = albums[Math.floor(i / 8) % albums.length];
-    const title = i % 7 === 3 ? `사랑 노래 ${i}` : `${words[i % words.length]} ${nouns[(i * 7) % nouns.length]} ${i}`;
+    // Some titles are decomposed (NFD), as macOS stores Korean file names.
+    const title =
+      i % 7 === 3
+        ? `사랑 노래 ${i}`
+        : i % 17 === 9
+          ? `${"바다".normalize("NFD")} ${i}`
+          : `${words[i % words.length]} ${nouns[(i * 7) % nouns.length]} ${i}`;
     return {
       id: i,
       title,

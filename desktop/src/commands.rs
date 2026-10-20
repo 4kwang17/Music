@@ -8,7 +8,7 @@ use music_core::{Jump, PlayerState, Repeat, TrackId};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::backend::{self, AppState, LibraryDto, lock, with_engine};
+use crate::backend::{self, AppState, LibraryDto, ScanOrigin, lock, with_engine};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -22,7 +22,7 @@ pub async fn choose_folder(app: AppHandle) -> Result<bool, String> {
         return Ok(false);
     };
     let folder = picked.into_path().map_err(|e| e.to_string())?;
-    backend::start_scan(&app, folder);
+    backend::start_scan(&app, folder, ScanOrigin::Chosen);
     Ok(true)
 }
 
@@ -31,7 +31,7 @@ pub async fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
     let root = lock(&state.root).clone();
     match root {
         Some(root) => {
-            backend::start_scan(&app, root);
+            backend::start_scan(&app, root, ScanOrigin::Rescan);
             Ok(())
         }
         None => Err("Choose a music folder first".into()),

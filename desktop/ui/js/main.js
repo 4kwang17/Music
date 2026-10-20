@@ -201,7 +201,8 @@ $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
 
 document.addEventListener("keydown", (e) => {
-  const typing = e.target.closest?.("input, textarea") != null;
+  // Text fields keep their keys; the sliders are not text fields.
+  const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
 
   if (mod && e.key.toLowerCase() === "f") {
@@ -218,13 +219,17 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing) return;
 
-  // Space plays or pauses, except where it already means something.
-  if (e.key === " " && !e.target.closest("button, [role=menuitem]")) {
+  // Space always plays or pauses, even right after clicking a button
+  // (Enter still activates a focused button; the menu handles its own keys).
+  if (e.key === " ") {
     e.preventDefault();
     run("toggle_play");
     return;
   }
-  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target.type !== "range") {
+  if (e.key === "Enter" && e.target.closest("button")) return;
+  // The volume slider keeps its arrow keys; everywhere else ←/→ seek.
+  if (e.target.id === "volume" && e.key.startsWith("Arrow")) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();
     const direction = e.key === "ArrowRight" ? 1 : -1;
     if (mod) run(direction > 0 ? "next_track" : "previous_track");
