@@ -16,7 +16,7 @@ pub use engine::{Engine, MAX_VOLUME, PlayerState, RESTART_THRESHOLD, UP_NEXT_LIM
 pub use library::{Library, Track, TrackMeta, project_music_dir, read_meta, scan};
 pub use output::AudioOutput;
 pub use queue::{Jump, PlayQueue, Repeat, UpNext};
-pub use tags::{TagEdit, write_tags};
+pub use tags::{TagEdit, write_cover, write_tags};
 
 /// Index of a track in the scanned library.
 pub type TrackId = u32;
