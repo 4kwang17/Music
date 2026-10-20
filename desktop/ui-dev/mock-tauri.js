@@ -124,7 +124,8 @@
     if (id % 5 === 2) return "data:image/png;base64,broken";
     const hue = (id * 47) % 360;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(${hue} 70% 62%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 60% 32%)"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`;
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    // The trailing "#" turns the app's "?g=<generation>" suffix into a harmless fragment.
+    return `data:image/svg+xml,${encodeURIComponent(svg)}#`;
   }
 
   window.__mockCalls = [];

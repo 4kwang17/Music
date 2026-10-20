@@ -62,9 +62,62 @@
         </div>
       </main>
 
-      <aside class="panel" id="panel" aria-label="Now playing"></aside>
+      <aside class="panel" id="panel" aria-label="Now playing">
+        <div class="np">
+          <div class="np-cover">
+            <img id="np-cover" alt="" hidden />
+            <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
+          </div>
+          <h2 class="np-title" id="np-title">Nothing playing</h2>
+          <p class="np-artist" id="np-artist"></p>
+          <p class="np-album" id="np-album"></p>
+        </div>
+        <section class="upnext" aria-labelledby="upnext-heading">
+          <h3 class="upnext-heading" id="upnext-heading">Up next</h3>
+          <div class="upnext-list" id="upnext-list"></div>
+        </section>
+      </aside>
 
-      <footer class="player" id="player" aria-label="Player"></footer>
+      <footer class="player" id="player" aria-label="Player">
+        <input class="horizon" id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" disabled />
+        <button class="player-track" id="player-track" type="button" title="Show in library">
+          <span class="pt-cover">
+            <img id="pt-cover" alt="" hidden />
+            <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
+          </span>
+          <span class="pt-text">
+            <span class="pt-title" id="pt-title"></span>
+            <span class="pt-artist" id="pt-artist"></span>
+          </span>
+        </button>
+        <div class="player-controls">
+          <div class="transport">
+            <button class="icon-button toggle" id="shuffle-button" type="button" aria-pressed="false" title="Shuffle">
+              <svg class="icon"><use href="#i-shuffle" /></svg>
+            </button>
+            <button class="icon-button" id="prev-button" type="button" aria-label="Previous">
+              <svg class="icon"><use href="#i-prev" /></svg>
+            </button>
+            <button class="play-button" id="play-button" type="button" aria-label="Play">
+              <svg class="icon"><use id="play-icon" href="#i-play" /></svg>
+            </button>
+            <button class="icon-button" id="next-button" type="button" aria-label="Next">
+              <svg class="icon"><use href="#i-next" /></svg>
+            </button>
+            <button class="icon-button toggle" id="repeat-button" type="button" aria-pressed="false" title="Repeat: off">
+              <svg class="icon"><use id="repeat-icon" href="#i-repeat" /></svg>
+            </button>
+          </div>
+          <div class="times"><span id="elapsed">0:00</span><span class="times-sep">/</span><span id="duration">--:--</span></div>
+        </div>
+        <div class="player-volume">
+          <button class="icon-button" id="mute-button" type="button" title="Mute">
+            <svg class="icon"><use id="volume-icon" href="#i-volume" /></svg>
+          </button>
+          <input class="volume" id="volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Volume" />
+        </div>
+        <p class="player-message" id="player-message" hidden></p>
+      </footer>
     </div>
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

@@ -3,14 +3,18 @@
 import { invoke, listen } from "./api.js";
 import { formatCount } from "./format.js";
 import { hideMenu, showMenu } from "./menu.js";
+import { createPlayer } from "./player.js";
 import { createTrackList } from "./tracklist.js";
+import { createUpNext } from "./upnext.js";
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   library: null,
+  tracksById: new Map(),
   player: null,
   scan: null, // { done, total } while scanning
+  contextLabel: "Next from Library",
 };
 
 const search = $("search");
@@ -38,13 +42,20 @@ async function run(command, args) {
   }
 }
 
+/** Play `ids[startIndex]`, continuing through `ids` (the list as shown). */
+function playFrom(ids, startIndex) {
+  const query = search.value.trim();
+  state.contextLabel = query ? `Next from “${query}”` : "Next from Library";
+  run("play_context", { trackIds: ids, startIndex });
+}
+
 const tracklist = createTrackList($("library"), {
-  onPlay: (ids, startIndex) => run("play_context", { trackIds: ids, startIndex }),
+  onPlay: playFrom,
   onMenu: (track, index, x, y) =>
     showMenu(x, y, [
       {
         label: "Play",
-        action: () => run("play_context", { trackIds: tracklist.visibleIds(), startIndex: index }),
+        action: () => playFrom(tracklist.visibleIds(), index),
       },
       {
         label: "Play next",
@@ -63,16 +74,38 @@ const tracklist = createTrackList($("library"), {
     ]),
 });
 
+const player = createPlayer(document, {
+  run,
+  onReveal: (id) => {
+    if (!tracklist.visibleIds().includes(id)) clearSearch();
+    tracklist.reveal(id);
+  },
+});
+
+const upNext = createUpNext($("upnext-list"), {
+  onJumpQueue: (index) => run("jump_to_queue", { index }),
+  onJumpContext: (orderIndex) => run("jump_to_context", { orderIndex }),
+  onRemove: (index) => run("remove_from_queue", { index }),
+  onClear: () => run("clear_queue"),
+});
+
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
   state.library = library;
+  state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
   if (!library.scanning) state.scan = null;
   const folder = $("folder-button");
   $("folder-name").textContent = library.rootName ?? "Choose folder";
   folder.title = library.root ? `${library.root}\nClick to choose another folder` : "Choose your music folder";
   $("rescan-button").disabled = !library.root;
+  player.showNoAudio(
+    library.audioError
+      ? "Music Player can't find a sound output. Connect speakers or headphones, then restart Music Player."
+      : null,
+  );
   tracklist.setTracks(library.tracks);
+  renderPlayer();
   renderStatus();
   renderEmpty();
 }
@@ -81,13 +114,20 @@ async function loadState() {
   try {
     setPlayer(await invoke("get_state"));
   } catch {
-    // No audio device; get_library's audioError explains it.
+    // No sound output: get_library's audioError explains it.
   }
 }
 
-function setPlayer(player) {
-  state.player = player;
-  tracklist.setCurrent(player.current, player.playing);
+function setPlayer(next) {
+  state.player = next;
+  renderPlayer();
+}
+
+function renderPlayer() {
+  const current = state.player?.current ?? null;
+  tracklist.setCurrent(current, Boolean(state.player?.playing));
+  player.render(state.player, state.tracksById.get(current), state.library?.generation ?? 0);
+  upNext.render(state.player, state.tracksById, state.contextLabel);
 }
 
 function renderStatus() {
@@ -178,6 +218,20 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing) return;
 
+  // Space plays or pauses, except where it already means something.
+  if (e.key === " " && !e.target.closest("button, [role=menuitem]")) {
+    e.preventDefault();
+    run("toggle_play");
+    return;
+  }
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target.type !== "range") {
+    e.preventDefault();
+    const direction = e.key === "ArrowRight" ? 1 : -1;
+    if (mod) run(direction > 0 ? "next_track" : "previous_track");
+    else player.seekBy(direction);
+    return;
+  }
+
   const moves = {
     ArrowDown: 1,
     ArrowUp: -1,
@@ -209,6 +263,7 @@ listen("library-scan", (progress) => {
 });
 listen("library-changed", loadLibrary);
 listen("player-state", setPlayer);
+listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs));
 listen("player-error", ({ message }) => toast(message));
 
 loadLibrary();
