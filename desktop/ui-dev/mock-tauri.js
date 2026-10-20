@@ -7,8 +7,9 @@
 // songs of each edit fail), rescanShifts (a rescan adds a song at the top, so
 // every id moves on by one, as when new music arrives), artistPhoto=<name>
 // (that artist has a photo), pickCancel (the image picker is cancelled),
-// photoDelay=<ms> and photoFails=<n> (album photos: how long they take, and
-// how many of the songs fail). window.__mockDrop(payload) simulates dropping
+// pickDelay=<ms> (how long the image picker stays open), photoDelay=<ms> and
+// photoFails=<n> (album photos: how long they take, and how many of the songs
+// fail). window.__mockDrop(payload) simulates dropping
 // files on the window.
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
@@ -142,7 +143,10 @@
       views[tab] = view;
       return { views: { ...views } };
     },
-    pick_image: () => (params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg"),
+    pick_image: async () => {
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
+      return params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg";
+    },
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
     get_playlists: () => playlistsDto(),
@@ -302,6 +306,8 @@
   async function changePhoto(target, set) {
     let report = { updated: 1, failed: [] };
     if (target.kind === "album") {
+      // Like the backend: the songs must be from the library as it is now.
+      sameGeneration(target.generation);
       const delay = Number(params.get("photoDelay") ?? 0);
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       const fails = Number(params.get("photoFails") ?? 0);

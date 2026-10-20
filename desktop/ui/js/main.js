@@ -112,6 +112,9 @@ function playFrom(ids, startIndex, label = searchLabel()) {
  */
 function songMenu(list, track, index, x, y, label) {
   const ids = list.selectedIds();
+  // The scan these ids come from: actions that finish later (after a dialog)
+  // name it, so a rescan in between makes them refuse rather than hit other songs.
+  const scan = generation();
   // Only songs that weren't found are selected: nothing can play or change.
   const none = ids.length === 0;
   const songs = ids.length === 1 ? track.title : `${ids.length.toLocaleString()} songs`;
@@ -123,11 +126,11 @@ function songMenu(list, track, index, x, y, label) {
     { label: "Play", disabled: track.id == null, action: () => playFrom(list.visibleIds(), index, label) },
     { label: "Play next", disabled: none, action: queue("play_next", `Playing next: ${songs}`) },
     { label: "Add to queue", disabled: none, action: queue("add_to_queue", `Added to queue: ${songs}`) },
-    { label: "Add to playlist", disabled: none, items: playlistItems(ids) },
+    { label: "Add to playlist", disabled: none, items: playlistItems(ids, scan) },
     {
       label: ids.length === 1 ? "Edit…" : `Edit ${ids.length.toLocaleString()} songs…`,
       disabled: none || Boolean(state.library?.scanning),
-      action: () => editSongs(ids),
+      action: () => editSongs(ids, scan),
     },
   ];
   if (list === pageList && state.page?.kind === "playlists") {
@@ -136,22 +139,28 @@ function songMenu(list, track, index, x, y, label) {
   showMenu(x, y, items);
 }
 
-/** The Add to playlist submenu for `ids`: a new playlist, then each playlist A–Z. */
-function playlistItems(ids) {
+/** The Add to playlist submenu for `ids` (from scan `scan`): a new playlist, then each A–Z. */
+function playlistItems(ids, scan) {
   const playlists = state.groups.playlists.map((p) => ({
     label: p.name,
-    action: () => addToPlaylist(p.name, ids),
+    action: () => addToPlaylist(p.name, ids, scan),
   }));
   return [
-    { label: "New playlist…", action: () => newPlaylist(ids) },
+    { label: "New playlist…", action: () => newPlaylist(ids, scan) },
     ...(playlists.length ? [{ separator: true }, ...playlists] : []),
   ];
 }
 
-/** Open the edit dialog for `ids`. Its edit names the scan the ids come from. */
-function editSongs(ids) {
+const RESCANNED = "The library was rescanned. Select the songs again";
+
+/** Open the edit dialog for `ids`, from scan `scan`; its edit names that scan. */
+function editSongs(ids, scan) {
+  // After a rescan the ids may be other songs, which the dialog would show.
+  if (scan !== generation()) {
+    toast(RESCANNED);
+    return;
+  }
   const songs = ids.map((id) => state.tracksById.get(id)).filter(Boolean);
-  const scan = generation();
   editor.open(songs, (edit) =>
     invoke("edit_tracks", { trackIds: songs.map((t) => t.id), edit, generation: scan }),
   );
@@ -446,18 +455,21 @@ function closePage() {
 
 const PHOTO_TARGET = { artists: "artist", genres: "genre", playlists: "playlist" };
 
-/** Whose photo, for set_photo and remove_photo. */
-function photoTarget(kind, group) {
-  if (kind === "albums") return { kind: "album", trackIds: group.trackIds, generation: generation() };
+/** Whose photo, for set_photo and remove_photo; an album's songs are from scan `scan`. */
+function photoTarget(kind, group, scan) {
+  if (kind === "albums") return { kind: "album", trackIds: group.trackIds, generation: scan };
   return { kind: PHOTO_TARGET[kind], name: group.name };
 }
 
-/** A group's photo items. An album's photo is in its songs' files, so it may always be removed. */
-function photoItems(kind, group) {
+/**
+ * A group's photo items, for `group` as of scan `scan`. An album's photo is
+ * in its songs' files, so it may always be removed.
+ */
+function photoItems(kind, group, scan) {
   const own = kind === "albums" || pictureOf(kind, group, state.photos).photo != null;
   return [
-    { label: "Change photo…", action: () => changePhoto(kind, group) },
-    { label: "Remove photo", disabled: !own, action: () => removePhoto(kind, group) },
+    { label: "Change photo…", action: () => changePhoto(kind, group, scan) },
+    { label: "Remove photo", disabled: !own, action: () => removePhoto(kind, group, scan) },
   ];
 }
 
@@ -465,11 +477,12 @@ function photoItems(kind, group) {
 function groupMenu(kind, group, x, y) {
   const label = `Next from ${kind === "albums" ? group.title : group.name}`;
   const empty = !group.trackIds.length;
+  const scan = generation(); // the scan group.trackIds come from
   showMenu(x, y, [
     { label: "Play", disabled: empty, action: () => playFrom(group.trackIds, 0, label) },
-    { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds) },
+    { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds, scan) },
     { separator: true },
-    ...photoItems(kind, group),
+    ...photoItems(kind, group, scan),
     ...(kind === "playlists" ? playlistActions(group) : []),
   ]);
 }
@@ -485,18 +498,22 @@ function playlistActions(group) {
 
 // Playlists
 
-async function addToPlaylist(name, ids) {
-  const report = await run("add_to_playlist", { name, trackIds: ids, generation: generation() });
+/** Add `ids`, from scan `scan`, to the playlist `name`. */
+async function addToPlaylist(name, ids, scan) {
+  const report = await run("add_to_playlist", { name, trackIds: ids, generation: scan });
   if (!report) return;
   setPlaylists(report.playlists);
   toast(addedMessage(name, report));
 }
 
-/** Ask for a name and make a playlist of `ids` (none from the Playlists tab's button). */
-async function newPlaylist(ids = []) {
+/**
+ * Ask for a name and make a playlist of `ids`, from scan `scan` (none from the
+ * Playlists tab's button, so any scan will do).
+ */
+async function newPlaylist(ids = [], scan = null) {
   const name = await names.open({ title: "New playlist", action: "Create" });
   if (name == null) return;
-  const playlists = await run("create_playlist", { name, trackIds: ids, generation: generation() });
+  const playlists = await run("create_playlist", { name, trackIds: ids, generation: scan ?? generation() });
   if (!playlists) return;
   setPlaylists(playlists);
   // A song selected twice (on a playlist page) goes in once.
@@ -567,14 +584,14 @@ async function moveRows(positions, to) {
   }
 }
 
-async function changePhoto(kind, group) {
+async function changePhoto(kind, group, scan) {
   const imagePath = await run("pick_image");
-  if (imagePath) await savePhoto(kind, group, imagePath);
+  if (imagePath) await savePhoto(kind, group, imagePath, scan);
 }
 
-/** Set a group's photo from the image file at `imagePath`. */
-async function savePhoto(kind, group, imagePath) {
-  const target = photoTarget(kind, group);
+/** Set a group's photo (`group` as of scan `scan`) from the image file at `imagePath`. */
+async function savePhoto(kind, group, imagePath, scan) {
+  const target = photoTarget(kind, group, scan);
   if (kind !== "albums") {
     await run("set_photo", { target, imagePath });
     return;
@@ -588,8 +605,8 @@ async function savePhoto(kind, group, imagePath) {
   else toast(`Saved the photo in ${formatCount(report.updated, "song", "songs")}`);
 }
 
-async function removePhoto(kind, group) {
-  const target = photoTarget(kind, group);
+async function removePhoto(kind, group, scan) {
+  const target = photoTarget(kind, group, scan);
   if (kind !== "albums") {
     await run("remove_photo", { target });
     return;
@@ -630,7 +647,8 @@ function watchDrops() {
     const over = payload.type !== "leave" && onPicture(payload.position);
     $("detail-picture").classList.toggle("drop-target", over && payload.type !== "drop");
     if (payload.type === "drop" && over && payload.paths?.length) {
-      savePhoto(state.page.kind, state.page.group, payload.paths[0]);
+      // The open page's group is refreshed with every library load, so it's current.
+      savePhoto(state.page.kind, state.page.group, payload.paths[0], generation());
     }
   });
 }
@@ -718,7 +736,7 @@ $("settings-button").addEventListener("click", () => settings.open(state.views))
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
-  const items = [...photoItems(kind, group), ...(kind === "playlists" ? playlistActions(group) : [])];
+  const items = [...photoItems(kind, group, generation()), ...(kind === "playlists" ? playlistActions(group) : [])];
   showMenu(button.left, button.bottom + 4, items);
 });
 $("new-playlist").addEventListener("click", () => newPlaylist());
