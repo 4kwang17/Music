@@ -149,7 +149,11 @@ pub fn read_photo(root: &Path, kind: PhotoKind, key: &str) -> Option<Vec<u8>> {
 
 /// Remove the photo for `key`; having none is fine.
 pub fn remove_photo(root: &Path, kind: PhotoKind, key: &str) -> Result<()> {
-    match fs::remove_file(photo_path(root, kind, key)?) {
+    // A key too long for a photo can't have one.
+    let Ok(path) = photo_path(root, kind, key) else {
+        return Ok(());
+    };
+    match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result.context("Couldn't remove the photo"),
     }
@@ -157,8 +161,15 @@ pub fn remove_photo(root: &Path, kind: PhotoKind, key: &str) -> Result<()> {
 
 /// Keep the photo of `from` under `to`; having none is fine.
 pub fn rename_photo(root: &Path, kind: PhotoKind, from: &str, to: &str) -> Result<()> {
-    let (from, to) = (photo_path(root, kind, from)?, photo_path(root, kind, to)?);
-    if from == to || !from.exists() {
+    // A key too long for a photo can't have one.
+    let Ok(from) = photo_path(root, kind, from) else {
+        return Ok(());
+    };
+    if !from.exists() {
+        return Ok(());
+    }
+    let to = photo_path(root, kind, to)?;
+    if from == to {
         return Ok(());
     }
     fs::rename(&from, &to).context("Couldn't rename the photo")

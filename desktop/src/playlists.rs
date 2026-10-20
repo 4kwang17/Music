@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError, RwLockWriteGuard};
+use std::time::SystemTime;
 
 use music_core::artwork::{PhotoKind, photo_key, remove_photo, rename_photo};
 use music_core::playlists::{self as files, Entry, Matcher, Playlist};
@@ -24,12 +25,25 @@ pub struct Playlists {
     last_revision: u64,
 }
 
-/// A playlist, the library song each entry is (if found), and its revision.
+/// A playlist, the library song each entry is (if found), its revision, and
+/// its file's stamp when it was read.
 struct Matched {
     playlist: Playlist,
     track_ids: Vec<Option<TrackId>>,
     revision: u64,
+    stamp: Option<Stamp>,
 }
+
+/// When a playlist file last changed, and its size: what another app writing
+/// it changes.
+type Stamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+const CHANGED: &str = "The playlist changed. Try again";
 
 impl Playlists {
     fn next_revision(&mut self) -> u64 {
@@ -48,17 +62,20 @@ impl Playlists {
     fn current(&self, name: &str, revision: u64) -> Result<usize, String> {
         let index = self.index_of(name)?;
         if self.list[index].revision != revision {
-            return Err("The playlist changed. Try again".into());
+            return Err(CHANGED.into());
         }
         Ok(index)
     }
 
-    fn matched(&mut self, playlist: Playlist, matcher: &Matcher) -> Matched {
+    /// `playlist`, just read from its file in the music folder `root`, matched.
+    fn matched(&mut self, playlist: Playlist, root: &Path, matcher: &Matcher) -> Matched {
+        let stamp = stamp(&files::playlist_path(root, &playlist.name));
         let track_ids = playlist.entries.iter().map(|e| matcher.find(&e.path)).collect();
         Matched {
             playlist,
             track_ids,
             revision: self.next_revision(),
+            stamp,
         }
     }
 
@@ -142,8 +159,9 @@ pub fn reload(state: &AppState) {
         files::list_playlists(&library.root)
     };
     let matcher = Matcher::new(&library);
+    let root = &library.root;
     let mut playlists = write(state);
-    playlists.list = found.into_iter().map(|p| playlists.matched(p, &matcher)).collect();
+    playlists.list = found.into_iter().map(|p| playlists.matched(p, root, &matcher)).collect();
     playlists.unreadable = unreadable;
 }
 
@@ -179,7 +197,8 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Save `playlist` (replacing the one at `replacing`), then read it back, so
-/// the list shows exactly what's on disk.
+/// the list shows exactly what's on disk. A file another app changed since it
+/// was read, or made since the last scan, is read again instead.
 fn save(
     playlists: &mut Playlists,
     replacing: Option<usize>,
@@ -187,13 +206,42 @@ fn save(
     root: &Path,
     playlist: Playlist,
 ) -> Result<(), String> {
+    let path = files::playlist_path(root, &playlist.name);
+    let refusal = match replacing {
+        Some(index) if stamp(&path) != playlists.list[index].stamp => Some(CHANGED.to_string()),
+        None if path.exists() => {
+            Some(format!("There's already a playlist called {}", playlist.name))
+        }
+        _ => None,
+    };
+    if let Some(refusal) = refusal {
+        reread(playlists, library, root, &playlist.name);
+        return Err(refusal);
+    }
     let matcher = Matcher::new(library);
     files::write_playlist(root, &playlist, library, &matcher).map_err(|e| format!("{e:#}"))?;
-    let saved = files::read_playlist(&files::playlist_path(root, &playlist.name))
+    let saved = files::read_playlist(&path)
         .map_err(|e| format!("Couldn't save {}: {e:#}", playlist.name))?;
-    let matched = playlists.matched(saved, &matcher);
+    let matched = playlists.matched(saved, root, &matcher);
     playlists.put(replacing, matched);
     Ok(())
+}
+
+/// Read the playlist file `name` again, after another app changed or made it.
+fn reread(playlists: &mut Playlists, library: &Library, root: &Path, name: &str) {
+    let index = playlists.index_of(name).ok();
+    match files::read_playlist(&files::playlist_path(root, name)) {
+        Ok(playlist) => {
+            let matched = playlists.matched(playlist, root, &Matcher::new(library));
+            playlists.put(index, matched);
+        }
+        // Gone, or not readable: the list shouldn't offer it.
+        Err(_) => {
+            if let Some(index) = index {
+                playlists.list.remove(index);
+            }
+        }
+    }
 }
 
 /// Library songs `ids` (each once) as playlist entries; ids not in the library are left out.
@@ -265,7 +313,7 @@ pub fn remove(
     let index = playlists.current(name, revision)?;
     let mut playlist = playlists.list[index].playlist.clone();
     if positions.iter().any(|&p| p >= playlist.entries.len()) {
-        return Err("The playlist changed. Try again".into());
+        return Err(CHANGED.into());
     }
     let mut position = 0;
     playlist.entries.retain(|_| {
@@ -301,11 +349,21 @@ pub fn rename(state: &AppState, name: &str, new_name: &str) -> Result<PlaylistsD
     let index = playlists.index_of(name)?;
     let new_name = files::check_name(new_name, &playlists.names_except(Some(name)))?;
     let (from, to) = (files::playlist_path(&root, name), files::playlist_path(&root, &new_name));
+    let (old_key, new_key) = (photo_key(name), photo_key(&new_name));
+    // Unless only the capitals change, a file there is another app's playlist,
+    // made since the last scan.
+    if old_key != new_key && to.exists() {
+        reread(&mut playlists, &library, &root, &new_name);
+        return Err(format!("There's already a playlist called {new_name}"));
+    }
     fs::rename(&from, &to).map_err(|e| format!("Couldn't rename {name}: {e}"))?;
-    rename_photo(&root, PhotoKind::Playlist, &photo_key(name), &photo_key(&new_name))
-        .map_err(|e| format!("{e:#}"))?;
+    if let Err(e) = rename_photo(&root, PhotoKind::Playlist, &old_key, &new_key) {
+        // The photo can't follow: keep the old name, so the two stay together.
+        let _ = fs::rename(&to, &from);
+        return Err(format!("{e:#}"));
+    }
     let renamed = files::read_playlist(&to).map_err(|e| format!("{e:#}"))?;
-    let matched = playlists.matched(renamed, &Matcher::new(&library));
+    let matched = playlists.matched(renamed, &root, &Matcher::new(&library));
     playlists.put(Some(index), matched);
     Ok(dto(&playlists))
 }
@@ -315,13 +373,14 @@ pub fn delete(state: &AppState, name: &str) -> Result<PlaylistsDto, String> {
     let (_, root) = music(state)?;
     let mut playlists = write(state);
     let index = playlists.index_of(name)?;
+    // The photo first: if it can't go, nothing has changed yet.
+    remove_photo(&root, PhotoKind::Playlist, &photo_key(name)).map_err(|e| format!("{e:#}"))?;
     match fs::remove_file(files::playlist_path(&root, name)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
             return Err(format!("Couldn't delete {name}: {e}"));
         }
         _ => {}
     }
-    remove_photo(&root, PhotoKind::Playlist, &photo_key(name)).map_err(|e| format!("{e:#}"))?;
     playlists.list.remove(index);
     Ok(dto(&playlists))
 }
@@ -337,6 +396,7 @@ mod tests {
     use std::fs;
     use std::sync::Arc;
 
+    use music_core::artwork::photo_path;
     use music_core::playlists::{playlist_dir, playlist_path};
     use music_core::testutil::{solid_png, write_wav};
     use music_core::{Library, scan};
@@ -503,5 +563,100 @@ mod tests {
         reload(&state);
 
         assert_eq!(playlists_dto(&state).unreadable, ["Bad"]);
+    }
+
+    /// 70 Hangul syllables: a fine playlist name, but too long for a photo's file name.
+    fn too_long_for_a_photo() -> String {
+        "가".repeat(70)
+    }
+
+    #[test]
+    fn a_playlist_without_a_photo_can_take_a_name_too_long_for_one() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        let long = too_long_for_a_photo();
+
+        let renamed = rename(&state, "Mix", &long).unwrap();
+        assert_eq!(names(&renamed), [long.as_str()]);
+        assert!(playlist_path(dir.path(), &long).exists());
+
+        assert!(delete(&state, &long).unwrap().playlists.is_empty());
+        assert!(!playlist_path(dir.path(), &long).exists());
+    }
+
+    #[test]
+    fn a_rename_its_photo_cant_follow_changes_nothing() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        give_photo(&state, dir.path(), "Mix");
+
+        let refused = rename(&state, "Mix", &too_long_for_a_photo());
+
+        assert_eq!(refused, Err("That name is too long for a photo".into()));
+        assert!(playlist_path(dir.path(), "Mix").exists());
+        assert_eq!(names(&playlists_dto(&state)), ["Mix"]);
+        assert_eq!(photos_dto(&state).playlists, ["mix"]);
+    }
+
+    #[test]
+    fn a_photo_that_cant_be_removed_keeps_its_playlist() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        // A folder where the photo goes can't be removed like a file.
+        fs::create_dir_all(photo_path(dir.path(), PhotoKind::Playlist, "mix").unwrap()).unwrap();
+
+        assert!(delete(&state, "Mix").is_err());
+        assert!(playlist_path(dir.path(), "Mix").exists());
+        assert_eq!(names(&playlists_dto(&state)), ["Mix"]);
+    }
+
+    /// What another player does: write the playlist file itself.
+    fn write_elsewhere(dir: &Path, name: &str, paths: &str) -> String {
+        let text = format!("#EXTM3U\n{paths}");
+        fs::write(playlist_path(dir, name), &text).unwrap();
+        text
+    }
+
+    #[test]
+    fn changes_another_app_made_are_not_written_over() {
+        let (dir, library) = music(&["a.wav", "b.wav", "c.wav", "d.wav"]);
+        let state = test_state(library, 1);
+        let revision = create(&state, "Mix", &[0, 1], 1).unwrap().playlists[0].revision;
+        let file = playlist_path(dir.path(), "Mix");
+
+        // Another player adds c.wav: removing is refused, and the list shows the file.
+        let theirs = write_elsewhere(dir.path(), "Mix", "../a.wav\n../b.wav\n../c.wav\n");
+        assert_eq!(remove(&state, "Mix", &[0], revision), Err(CHANGED.into()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+        assert_eq!(ids(&playlists_dto(&state), "Mix"), [Some(0), Some(1), Some(2)]);
+
+        // It changes the file again: adding is refused too.
+        let theirs = write_elsewhere(dir.path(), "Mix", "../c.wav\n");
+        assert_eq!(add(&state, "Mix", &[3], 1).map(|r| r.added), Err(CHANGED.into()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+        assert_eq!(ids(&playlists_dto(&state), "Mix"), [Some(2)]);
+    }
+
+    #[test]
+    fn files_another_app_made_are_not_replaced() {
+        let (dir, library) = music(&["a.wav", "b.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        // Another player saves two playlists before a rescan shows them here.
+        let road = write_elsewhere(dir.path(), "Road trip", "../a.wav\n");
+        let night = write_elsewhere(dir.path(), "Night drive", "../b.wav\n");
+
+        let renamed = rename(&state, "Mix", "Road trip");
+        let created = create(&state, "Night drive", &[1], 1);
+
+        assert_eq!(renamed.unwrap_err(), "There's already a playlist called Road trip");
+        assert_eq!(created.unwrap_err(), "There's already a playlist called Night drive");
+        assert_eq!(fs::read_to_string(playlist_path(dir.path(), "Road trip")).unwrap(), road);
+        assert_eq!(fs::read_to_string(playlist_path(dir.path(), "Night drive")).unwrap(), night);
+        assert!(playlist_path(dir.path(), "Mix").exists());
+        assert_eq!(names(&playlists_dto(&state)), ["Mix", "Night drive", "Road trip"]);
     }
 }

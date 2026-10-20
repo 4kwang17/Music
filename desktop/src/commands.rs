@@ -109,9 +109,10 @@ pub async fn create_playlist(
     track_ids: Vec<TrackId>,
     generation: u64,
 ) -> Result<PlaylistsDto, String> {
-    let dto = playlists::create(&app.state::<AppState>(), &name, &track_ids, generation)?;
+    let result = playlists::create(&app.state::<AppState>(), &name, &track_ids, generation);
+    // Even a refusal can have found another app's playlist to show.
     let _ = app.emit("playlists-changed", ());
-    Ok(dto)
+    result
 }
 
 /// Add `track_ids` (from library `generation`) to the end, skipping songs already there.
@@ -122,9 +123,10 @@ pub async fn add_to_playlist(
     track_ids: Vec<TrackId>,
     generation: u64,
 ) -> Result<AddReport, String> {
-    let report = playlists::add(&app.state::<AppState>(), &name, &track_ids, generation)?;
+    let result = playlists::add(&app.state::<AppState>(), &name, &track_ids, generation);
+    // Even a refusal can have read another app's change to show.
     let _ = app.emit("playlists-changed", ());
-    Ok(report)
+    result
 }
 
 /// Remove the entries at `positions` from the playlist shown at `revision`.
@@ -135,9 +137,10 @@ pub async fn remove_from_playlist(
     positions: Vec<usize>,
     revision: u64,
 ) -> Result<PlaylistsDto, String> {
-    let dto = playlists::remove(&app.state::<AppState>(), &name, &positions, revision)?;
+    let result = playlists::remove(&app.state::<AppState>(), &name, &positions, revision);
+    // Even a refusal can have read another app's change to show.
     let _ = app.emit("playlists-changed", ());
-    Ok(dto)
+    result
 }
 
 /// Move the entries at `positions` to index `to` of the list without them.
@@ -149,9 +152,10 @@ pub async fn move_in_playlist(
     to: usize,
     revision: u64,
 ) -> Result<PlaylistsDto, String> {
-    let dto = playlists::move_in(&app.state::<AppState>(), &name, &positions, to, revision)?;
+    let result = playlists::move_in(&app.state::<AppState>(), &name, &positions, to, revision);
+    // Even a refusal can have read another app's change to show.
     let _ = app.emit("playlists-changed", ());
-    Ok(dto)
+    result
 }
 
 #[tauri::command]
@@ -162,12 +166,13 @@ pub async fn rename_playlist(
 ) -> Result<PlaylistsDto, String> {
     let state = app.state::<AppState>();
     let had_photo = has_photo(&state, &name);
-    let dto = playlists::rename(&state, &name, &new_name)?;
+    let result = playlists::rename(&state, &name, &new_name);
+    // Even a refusal can have found another app's playlist to show.
     let _ = app.emit("playlists-changed", ());
     if had_photo {
         let _ = app.emit("photos-changed", ());
     }
-    Ok(dto)
+    result
 }
 
 /// Delete a playlist and its photo; its songs stay.
@@ -175,12 +180,13 @@ pub async fn rename_playlist(
 pub async fn delete_playlist(app: AppHandle, name: String) -> Result<PlaylistsDto, String> {
     let state = app.state::<AppState>();
     let had_photo = has_photo(&state, &name);
-    let dto = playlists::delete(&state, &name)?;
+    let result = playlists::delete(&state, &name);
     let _ = app.emit("playlists-changed", ());
+    // The photo goes first, so it may be gone even if the playlist couldn't go.
     if had_photo {
         let _ = app.emit("photos-changed", ());
     }
-    Ok(dto)
+    result
 }
 
 fn has_photo(state: &AppState, playlist: &str) -> bool {
