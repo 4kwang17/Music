@@ -1,0 +1,86 @@
+/* Studio: calm and precise, like pro audio software. Neutral grays, flat,
+   hairlines, tight corners, numbers that line up; the playing row is marked
+   by a thin bar like a level meter. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-numbers: "Bahnschrift", "DIN Alternate", var(--font-ui);
+
+  --bg: #ececec;
+  --surface: #f7f7f7;
+  --raised: #e2e2e2;
+  --line: #d0d0d0;
+  --text: #1a1a1a;
+  --muted: #575757;
+  --look-accent: #9a5600;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.08);
+  --backdrop: rgba(20, 20, 20, 0.35);
+  --thumb: var(--text);
+  --thumb-ring: transparent;
+  --horizon: linear-gradient(var(--accent), var(--accent));
+
+  --radius-small: 2px;
+  --radius: 3px;
+  --radius-large: 3px;
+  --radius-dialog: 4px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161616;
+    --surface: #1e1e1e;
+    --raised: #262626;
+    --line: #303030;
+    --text: #e8e8e8;
+    --muted: #a0a0a0;
+    --look-accent: #ffb020;
+    --look-on-accent: #1a1205;
+    --select: color-mix(in srgb, var(--accent) 14%, transparent);
+    --menu-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.5);
+    --backdrop: rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Hairlines instead of fills */
+.row {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  background: none;
+  box-shadow: inset 0 -2px 0 var(--accent);
+  border-radius: 0;
+}
+
+.card-picture,
+.np-cover,
+.page-cover {
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* The playing row: a level-meter bar at its edge */
+.row.current {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Numbers that line up */
+.cell.time,
+.times,
+.library-status,
+.card-meta,
+.group-meta,
+.page-meta {
+  font-family: var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-title,
+.np-title,
+.folder-name {
+  letter-spacing: 0.01em;
+}
