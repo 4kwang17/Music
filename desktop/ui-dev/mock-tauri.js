@@ -87,18 +87,37 @@
     "The end",
     "끝",
   ];
+  const chosenLyrics = new Map(); // Find lyrics… choices, as the backend keeps them
   const lyricsOf = (trackId) => {
+    if (chosenLyrics.has(trackId)) return chosenLyrics.get(trackId);
     if (params.has("lyricsOffline")) return { trackId, state: "unreachable", lines: [], text: "", source: null };
     if (params.has("lyricsOff")) return { trackId, state: "off", lines: [], text: "", source: null };
     if (trackId === 0) {
       const lines = SYNCED.map((text, i) => ({ atMs: i * 4000, text }));
       return { trackId, state: "synced", lines, text: "", source: "lrclib" };
     }
-    if (trackId === 1) return { trackId, state: "plain", lines: [], text: "Plain words\nNo timing here", source: "file" };
+    const plain = "Plain words\nNo timing here";
+    if (trackId === 1) return { trackId, state: "plain", lines: [], text: plain, source: "file" };
     if (trackId === 2) return { trackId, state: "instrumental", lines: [], text: "", source: "lrclib" };
     return { trackId, state: "none", lines: [], text: "", source: null };
   };
-  const settingsDto = () => ({ views: { ...views }, appearance: { ...appearance }, lossless, losslessAvailable });
+  let lyricsOnline = !params.has("lyricsOff");
+  const settingsDto = () => ({
+    views: { ...views },
+    appearance: { ...appearance },
+    lossless,
+    losslessAvailable,
+    lyricsOnline,
+    lyricsChecked: 812,
+    lyricsTotal: 5031,
+  });
+  const FOUND = [
+    { id: 11, title: "Far Away", artist: "Someone", album: "Long", durationMs: 400000, synced: true,
+      preview: ["far one"] },
+    { id: 12, title: "Close", artist: "Someone", album: "Near", durationMs: 0, synced: true,
+      preview: ["first line", "second line"] },
+    { id: 13, title: "No length", artist: "Someone", album: null, durationMs: null, synced: false, preview: ["plain"] },
+  ];
   const showOutput = () => {
     player.output =
       !lossless || !losslessAvailable || player.current == null
@@ -191,6 +210,28 @@
     get_settings: settingsDto,
     set_view: ({ tab, view }) => {
       views[tab] = view;
+      return settingsDto();
+    },
+    search_lyrics: ({ durationMs }) => {
+      if (params.has("lyricsOffline")) throw "Couldn't reach the lyrics service";
+      if (!lyricsOnline) throw "Lyrics lookup is off";
+      const found = FOUND.map((hit) => (hit.id === 12 ? { ...hit, durationMs: (durationMs ?? 200000) + 1000 } : hit));
+      const off = (hit) =>
+        hit.durationMs == null || durationMs == null ? Infinity : Math.abs(hit.durationMs - durationMs);
+      return found.sort((a, b) => off(a) - off(b));
+    },
+    choose_lyrics: ({ trackId, lrclibId }) => {
+      queueMicrotask(() => emit("lyrics-changed", { trackId }));
+      const lines = ["first line", "second line"].map((text, i) => ({ atMs: i * 4000, text }));
+      const chosen =
+        lrclibId == null
+          ? { trackId, state: "none", lines: [], text: "", source: null }
+          : { trackId, state: "synced", lines, text: "", source: "lrclib" };
+      chosenLyrics.set(trackId, chosen);
+      return chosen;
+    },
+    set_lyrics_online: ({ on }) => {
+      lyricsOnline = on;
       return settingsDto();
     },
     get_lyrics: async ({ trackId }) => {

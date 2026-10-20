@@ -1,7 +1,7 @@
 // Small modal dialogs built on the markup in index.html.
 
 /** Make a dialog backdrop modal: the page behind is inert while it's open. */
-function modal(root, backdrop, onClose) {
+export function modal(root, backdrop, onClose) {
   const page = root.getElementById("app");
   let returnFocus = null;
   function close() {

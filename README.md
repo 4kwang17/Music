@@ -56,6 +56,11 @@ at their own sample rate and bit depth. Other apps can't play sound meanwhile, a
 your speakers or DAC. The badge in the player shows Bit-perfect, Exclusive (MP3 and AAC), or Shared when
 a song couldn't take the speakers.
 
+**Lyrics:** the Lyrics tab beside Up next (or the L key for a full-window view) shows the song's lyrics,
+highlighted line by line when they're synced. Lyrics come from the song file when it has them, otherwise
+from LRCLIB (lrclib.net), a free lyrics database; they're kept in the app's cache and your files aren't
+changed. Use **Find lyrics…** to pick other lyrics, and Settings → Lyrics to turn online lookups off.
+
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
 into the music files, so other players see them too. When editing several songs, only the fields you

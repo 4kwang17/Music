@@ -220,6 +220,27 @@
       <div class="lyrics-lines lv-lines" tabindex="0"></div>
     </div>
 
+    <div class="dialog-backdrop" id="find-lyrics-dialog" hidden>
+      <form class="dialog find-dialog" id="find-form" role="dialog" aria-modal="true" aria-labelledby="find-heading">
+        <h2 class="dialog-title" id="find-heading">Find lyrics</h2>
+        <div class="find-fields">
+          <label class="field"><span>Title</span><input id="find-title-input" autocomplete="off" spellcheck="false" /></label>
+          <label class="field"><span>Artist</span><input id="find-artist-input" autocomplete="off" spellcheck="false" /></label>
+          <button class="button-secondary" id="find-search" type="submit">Search</button>
+        </div>
+        <p class="field-problem" id="find-status" aria-live="polite"></p>
+        <div class="find-body">
+          <ul class="find-results" id="find-results" role="listbox" aria-label="Results" tabindex="0"></ul>
+          <div class="find-preview" id="find-preview" aria-label="Preview"></div>
+        </div>
+        <div class="dialog-actions">
+          <button class="button-secondary find-none" id="find-none" type="button">No lyrics for this song</button>
+          <button class="button-secondary" id="find-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="find-use" type="button" disabled>Use these</button>
+        </div>
+      </form>
+    </div>
+
     <div class="dialog-backdrop" id="edit-dialog" hidden>
       <form class="dialog" id="edit-form" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
         <h2 class="dialog-title" id="edit-heading">Edit song</h2>
@@ -268,6 +289,15 @@
             <label for="lossless">Lossless (exclusive)</label>
             <input class="switch" id="lossless" type="checkbox" role="switch" aria-describedby="lossless-help" />
             <p class="setting-help" id="lossless-help">Plays songs exactly as they're stored, at their own sample rate and bit depth. Other apps can't play sound while Music Player has the speakers. Set the loudness on your speakers or DAC.</p>
+          </div>
+        </section>
+        <section class="settings-section" id="lyrics-settings" aria-labelledby="lyrics-heading">
+          <h3 class="settings-heading" id="lyrics-heading">Lyrics</h3>
+          <div class="setting-row switch-row">
+            <label for="lyrics-online">Look up lyrics online</label>
+            <input class="switch" id="lyrics-online" type="checkbox" role="switch" aria-describedby="lyrics-help" />
+            <p class="setting-help" id="lyrics-help">Song titles, artists, albums and lengths are sent to lrclib.net, a free lyrics database.</p>
+            <p class="setting-help" id="lyrics-progress" aria-live="polite"></p>
           </div>
         </section>
         <section class="settings-section" aria-labelledby="views-heading">

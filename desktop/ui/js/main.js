@@ -5,6 +5,7 @@ import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } 
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
+import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
@@ -54,6 +55,7 @@ const state = {
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   sound: { lossless: false, losslessAvailable: false },
+  lyricsSettings: { online: true, checked: 0, total: 0 },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
 };
@@ -207,7 +209,19 @@ const settings = createSettings(document, {
   },
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
+  onLyricsOnline: chooseLyricsOnline,
 });
+
+/** Lyrics lookups switched in Settings. */
+async function chooseLyricsOnline(on) {
+  state.lyricsSettings = { ...state.lyricsSettings, online: on };
+  try {
+    await invoke("set_lyrics_online", { on });
+  } catch {
+    toast("Couldn't save the Lyrics setting");
+  }
+  if (on) loadLyrics(state.player?.current ?? null);
+}
 
 /** Lossless switched in Settings: lock the volume at once, then save. */
 async function chooseLossless(on) {
@@ -315,6 +329,7 @@ async function loadSettings() {
   if (!loaded) return;
   state.views = loaded.views;
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
+  state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
   await setAppearance(loaded.appearance);
@@ -394,7 +409,7 @@ const lyrics = createLyrics(document, {
     lyrics.position(ms, Boolean(state.player?.playing));
     run("seek", { positionMs: ms });
   },
-  onFind: () => {},
+  onFind: () => openFindLyrics(),
   onSettings: () => openSettings(),
   onRetry: () => loadLyrics(state.player?.current ?? null),
 });
@@ -446,6 +461,23 @@ $("tab-upnext").parentElement.addEventListener("keydown", (e) => {
   }
 });
 $("lyrics-expand").addEventListener("click", () => lyrics.openView());
+$("lyrics-more").addEventListener("click", (e) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  showMenu(box.left, box.bottom + 4, [
+    { label: "Find lyrics…", action: openFindLyrics, disabled: state.player?.current == null },
+  ]);
+});
+
+const findLyrics = createFindLyrics(document, {
+  onChosen: (chosen) => {
+    if (chosen.trackId === state.player?.current) lyrics.show(chosen);
+  },
+});
+
+function openFindLyrics() {
+  const track = state.tracksById.get(state.player?.current);
+  if (track) findLyrics.open(track);
+}
 try {
   if (windowStorage()?.getItem(PANEL_TAB_KEY) === "lyrics") setPanelTab("lyrics");
 } catch {
@@ -864,7 +896,7 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
-  settings.open(state.views, state.appearance, state.sound);
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings);
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -891,7 +923,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if ([editor, settings, reports, names, confirms].some((dialog) => dialog.isOpen())) return;
+  if ([editor, settings, reports, names, confirms, findLyrics].some((dialog) => dialog.isOpen())) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
@@ -1007,6 +1039,10 @@ async function start() {
     listen("player-position", ({ positionMs, durationMs }) => {
       player.renderPosition(positionMs, durationMs);
       lyrics.position(positionMs, true);
+    }),
+    listen("lyrics-progress", ({ checked, total }) => {
+      state.lyricsSettings = { ...state.lyricsSettings, checked, total };
+      settings.showLyricsProgress(checked, total);
     }),
     listen("lyrics-changed", ({ trackId }) => {
       if (trackId === state.player?.current) loadLyrics(trackId);

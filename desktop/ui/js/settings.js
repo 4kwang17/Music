@@ -49,7 +49,7 @@ function buildChoices(root) {
   if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
 }
 
-export function createSettings(root, { onChange, onAppearance, onLossless }) {
+export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
@@ -66,6 +66,10 @@ export function createSettings(root, { onChange, onAppearance, onLossless }) {
   backdrop.addEventListener("change", (e) => {
     if (e.target.id === "lossless") {
       onLossless(e.target.checked);
+      return;
+    }
+    if (e.target.id === "lyrics-online") {
+      onLyricsOnline(e.target.checked);
       return;
     }
     const input = e.target.closest("input[type=radio]");
@@ -92,6 +96,15 @@ export function createSettings(root, { onChange, onAppearance, onLossless }) {
     if (e.key !== "Escape") e.stopPropagation();
   });
 
+  /** "Lyrics checked for 812 of 5,031 songs", or for all of them. */
+  function showLyricsProgress(checked, total) {
+    const count = (n) => n.toLocaleString("en-US");
+    let text = `Lyrics checked for ${count(checked)} of ${count(total)} songs`;
+    if (total === 0) text = "";
+    else if (checked >= total) text = "Lyrics checked for all songs";
+    $("lyrics-progress").textContent = text;
+  }
+
   /** Check the inputs that show `appearance`. */
   function showAppearance({ colorMode, accent, look }) {
     for (const [name, value] of [["color-mode", colorMode], ["accent", accent], ["look", look]]) {
@@ -102,9 +115,10 @@ export function createSettings(root, { onChange, onAppearance, onLossless }) {
   return {
     isOpen: () => !backdrop.hidden,
     showAppearance,
-    /** Open showing `views` ("cards" or "list" for each tab), `appearance` and
-     *  `sound` ({ lossless, losslessAvailable }). */
-    open(views, appearance, sound) {
+    showLyricsProgress,
+    /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
+     *  `sound` ({ lossless, losslessAvailable }) and `lyrics` ({ online, checked, total }). */
+    open(views, appearance, sound, lyrics) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
@@ -113,6 +127,8 @@ export function createSettings(root, { onChange, onAppearance, onLossless }) {
       showAppearance(appearance);
       $("sound").hidden = !sound.losslessAvailable;
       $("lossless").checked = sound.lossless;
+      $("lyrics-online").checked = lyrics.online;
+      showLyricsProgress(lyrics.checked, lyrics.total);
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;
