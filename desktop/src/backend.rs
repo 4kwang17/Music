@@ -12,6 +12,7 @@ use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::playlists::Playlists;
 pub use crate::settings::Settings;
 use crate::settings;
 
@@ -46,6 +47,8 @@ pub struct AppState {
     pub photo_version: AtomicU64,
     /// Held while music files are written, so two writes never meet.
     pub file_writes: Mutex<()>,
+    /// The playlists in the music folder, matched to `library`.
+    pub playlists: RwLock<Playlists>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -288,6 +291,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         paths,
         photo_version: AtomicU64::new(crate::photos::start_version()),
         file_writes: Mutex::new(()),
+        playlists: RwLock::new(Playlists::default()),
     });
     start_ticker(app.clone());
     if let Some(root) = root {
@@ -338,9 +342,12 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
             lock(&state.settings).library_dir = Some(root);
             state.settings_dirty.store(true, Ordering::SeqCst);
         }
+        // A scan numbers the songs anew; match the playlists to them again.
+        crate::playlists::reload(&state);
         state.scanning.store(false, Ordering::SeqCst);
 
         let _ = app.emit("library-changed", ());
+        let _ = app.emit("playlists-changed", ());
         emit_state(&app);
     });
 }
@@ -476,6 +483,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         audio_error: None,
         photo_version: AtomicU64::new(1),
         file_writes: Mutex::new(()),
+        playlists: RwLock::new(Playlists::default()),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

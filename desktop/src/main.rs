@@ -5,6 +5,7 @@ mod backend;
 mod commands;
 mod media;
 mod photos;
+mod playlists;
 mod settings;
 
 use tauri::{Manager, RunEvent};
@@ -45,6 +46,14 @@ fn main() {
             commands::remove_photo,
             commands::get_settings,
             commands::set_view,
+            commands::get_playlists,
+            commands::create_playlist,
+            commands::add_to_playlist,
+            commands::remove_from_playlist,
+            commands::move_in_playlist,
+            commands::rename_playlist,
+            commands::delete_playlist,
+            commands::check_playlist_name,
             commands::get_state,
             commands::play_context,
             commands::toggle_play,
