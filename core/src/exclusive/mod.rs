@@ -24,7 +24,9 @@ const STOPPED: &str = "The speakers stopped responding";
 /// The calls the render thread makes on a sound device. A device lives on
 /// that thread only, so it needn't be `Send`.
 pub trait Device {
-    fn supports(&mut self, format: &DeviceFormat) -> bool;
+    /// Whether the device plays `format` exclusively; an error when it can't
+    /// answer for any format (exclusive use forbidden, the device gone).
+    fn supports(&mut self, format: &DeviceFormat) -> Result<bool, OpenError>;
     /// Open an exclusive stream in `format`.
     fn open(&mut self, format: &DeviceFormat) -> Result<(), OpenError>;
     /// Wait until the stream wants more; returns how many frames it takes now.
@@ -337,7 +339,8 @@ impl Render {
                 let _ = reply.send(self.load(source, format, shared));
             }
             Command::Preload(source) => {
-                if self.stream.is_some() {
+                // Too late once the song has ended: the engine starts the next one itself.
+                if self.stream.is_some() && self.source.is_some() {
                     self.next = Some(source);
                 }
             }
@@ -366,12 +369,20 @@ impl Render {
             self.device = Some((self.open)()?);
         }
         let device = self.device.as_mut().expect("opened above");
-        let choice = match choose_format(&format, |f| device.supports(f)) {
+        let mut cause = None;
+        let chosen = choose_format(&format, |f| {
+            device.supports(f).unwrap_or_else(|error| {
+                cause.get_or_insert(error);
+                false
+            })
+        });
+        let choice = match chosen {
             Ok(choice) => choice,
             Err(refusal) => {
                 // The shared output plays this song, so let go of the speakers.
                 self.close();
-                return Err(refusal.into());
+                // Say why the device refused when it said, not just what it refused.
+                return Err(cause.map_or_else(|| refusal.into(), Fallback::from));
             }
         };
         if self.stream != Some(choice.format) {
@@ -424,6 +435,7 @@ impl Render {
                     None => match self.next.take() {
                         Some(next) => {
                             self.source = Some(next);
+                            shared.finished.store(false, Ordering::SeqCst);
                             shared.frames.store(0, Ordering::SeqCst);
                             shared.advanced.store(true, Ordering::SeqCst);
                             song_start = self.samples.len();
@@ -612,6 +624,35 @@ mod tests {
         assert_eq!(rate, format!("{off}the speakers can't play 192 kHz."));
         assert_eq!(Fallback::Depth(24).message(), format!("{off}the speakers can't play 24-bit."));
         assert_eq!(Fallback::Other("Oops".into()).message(), format!("{off}Oops"));
+    }
+
+    #[test]
+    fn a_forbidden_device_says_how_to_allow_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        ramp(&path, 44_100, 16, 1000, 1);
+        let (open, log) = fake_device(every_format);
+        log.refuse_formats(Some(OpenError::Forbidden));
+        let output = ExclusiveOutput::new(open);
+        let (s, f) = source(&path);
+        assert_eq!(output.load(s, f).err(), Some(Fallback::Forbidden));
+    }
+
+    #[test]
+    fn a_preload_after_the_end_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        ramp(&a, 44_100, 16, 10, 1);
+        ramp(&b, 44_100, 16, 44_100, 1);
+        let (open, _log) = fake_device(every_format);
+        let output = ExclusiveOutput::new(open);
+        let deck = play(&output, &a);
+        wait_for("the end", || deck.finished());
+        let (next, format) = source(&b);
+        output.preload(next, format);
+        thread::sleep(Duration::from_millis(30));
+        assert!(!deck.take_advanced(), "the engine starts the next song itself");
+        assert!(deck.finished());
     }
 
     #[test]

@@ -9,6 +9,7 @@ const DEVICE_IN_USE: u32 = 0x8889_000A; // AUDCLNT_E_DEVICE_IN_USE
 const EXCLUSIVE_NOT_ALLOWED: u32 = 0x8889_000E; // AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED
 const UNSUPPORTED_FORMAT: u32 = 0x8889_0008; // AUDCLNT_E_UNSUPPORTED_FORMAT
 const BUFFER_NOT_ALIGNED: u32 = 0x8889_0019; // AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED
+const INVALID_ARG: u32 = 0x8007_0057; // E_INVALIDARG: a format the driver can't parse
 /// How long to wait for the device to ask for more before giving up on it.
 const EVENT_TIMEOUT_MS: u32 = 1000;
 
@@ -37,6 +38,15 @@ fn open_error_code(code: u32) -> OpenError {
         EXCLUSIVE_NOT_ALLOWED => OpenError::Forbidden,
         UNSUPPORTED_FORMAT => OpenError::Unsupported,
         _ => OpenError::Other(format!("the speakers refused (error {code:#010x}).")),
+    }
+}
+
+/// What an exclusive format question's failure means: a format the device
+/// doesn't take, or a reason it takes none (forbidden, busy, gone).
+fn format_answer(code: u32) -> Result<bool, OpenError> {
+    match code {
+        UNSUPPORTED_FORMAT | INVALID_ARG => Ok(false),
+        _ => Err(open_error_code(code)),
     }
 }
 
@@ -101,8 +111,18 @@ impl WasapiDevice {
 }
 
 impl Device for WasapiDevice {
-    fn supports(&mut self, format: &DeviceFormat) -> bool {
-        self.accepted(format).is_some()
+    fn supports(&mut self, format: &DeviceFormat) -> Result<bool, OpenError> {
+        if self.probe.is_none() {
+            self.probe = Some(self.device.get_iaudioclient().map_err(open_error)?);
+        }
+        let probe = self.probe.as_ref().expect("made above");
+        // The quirks helper hides why a format failed; the plain question tells.
+        if let Err(w::WasapiError::Windows(e)) =
+            probe.is_supported(&wave_format(format), &w::ShareMode::Exclusive)
+        {
+            format_answer(e.code().0 as u32)?;
+        }
+        Ok(self.accepted(format).is_some())
     }
 
     fn open(&mut self, format: &DeviceFormat) -> Result<(), OpenError> {
@@ -173,6 +193,11 @@ mod tests {
         assert_eq!(open_error_code(0x8889_000A), OpenError::Busy);
         assert_eq!(open_error_code(0x8889_000E), OpenError::Forbidden);
         assert_eq!(open_error_code(0x8889_0008), OpenError::Unsupported);
+        // Asking about a format: only a format answer means "no".
+        assert_eq!(format_answer(0x8889_0008), Ok(false));
+        assert_eq!(format_answer(0x8007_0057), Ok(false)); // E_INVALIDARG
+        assert_eq!(format_answer(0x8889_000E), Err(OpenError::Forbidden));
+        assert_eq!(format_answer(0x8889_000A), Err(OpenError::Busy));
         assert_eq!(
             open_error_code(0x8000_4005),
             OpenError::Other("the speakers refused (error 0x80004005).".into())

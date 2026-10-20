@@ -266,6 +266,7 @@ struct FakeState {
     open: AtomicBool,
     held: AtomicBool,
     fail_open: Mutex<Option<OpenError>>,
+    refuse_formats: Mutex<Option<OpenError>>,
     fail_after: Mutex<Option<usize>>,
 }
 
@@ -300,6 +301,12 @@ impl FakeLog {
         *self.0.fail_open.lock().unwrap() = error;
     }
 
+    /// Make every format question fail with `error`, as a device that forbids
+    /// exclusive use does.
+    pub fn refuse_formats(&self, error: Option<OpenError>) {
+        *self.0.refuse_formats.lock().unwrap() = error;
+    }
+
     /// Make writing fail once the device has received `bytes` bytes.
     pub fn fail_after(&self, bytes: usize) {
         *self.0.fail_after.lock().unwrap() = Some(bytes);
@@ -314,8 +321,11 @@ pub struct FakeDevice {
 }
 
 impl Device for FakeDevice {
-    fn supports(&mut self, format: &DeviceFormat) -> bool {
-        (self.supports)(format)
+    fn supports(&mut self, format: &DeviceFormat) -> Result<bool, OpenError> {
+        match self.log.0.refuse_formats.lock().unwrap().clone() {
+            Some(error) => Err(error),
+            None => Ok((self.supports)(format)),
+        }
     }
 
     fn open(&mut self, format: &DeviceFormat) -> Result<(), OpenError> {
