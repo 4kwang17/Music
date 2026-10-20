@@ -23,6 +23,8 @@ const SETTINGS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
 pub struct Paths {
     pub settings_file: PathBuf,
     pub cache_file: PathBuf,
+    /// Also holds the cover image handed to the OS media controls.
+    pub cache_dir: PathBuf,
 }
 
 pub struct AppState {
@@ -115,7 +117,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn loaded_library(state: &AppState) -> Arc<Library> {
+pub fn loaded_library(state: &AppState) -> Arc<Library> {
     state
         .library
         .read()
@@ -125,9 +127,11 @@ fn loaded_library(state: &AppState) -> Arc<Library> {
 
 /// Load settings, open the audio device, then start the ticker and the first scan.
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let cache_dir = app.path().app_cache_dir()?;
     let paths = Paths {
         settings_file: app.path().app_config_dir()?.join("settings.json"),
-        cache_file: app.path().app_cache_dir()?.join("library-cache.json"),
+        cache_file: cache_dir.join("library-cache.json"),
+        cache_dir,
     };
     let settings = settings::load(&paths.settings_file);
     let root = settings::resolve_library_dir(
@@ -245,7 +249,7 @@ pub fn save_settings_if_dirty(state: &AppState) {
     }
 }
 
-/// Send the player state (and any playback error) to the UI.
+/// Send the player state (and any playback error) to the UI and the OS media controls.
 pub fn emit_state(app: &AppHandle) {
     let state = app.state::<AppState>();
     let (snapshot, error) = match lock(&state.engine).as_mut() {
@@ -256,6 +260,7 @@ pub fn emit_state(app: &AppHandle) {
         let _ = app.emit("player-error", PlayerError { message });
     }
     let _ = app.emit("player-state", &snapshot);
+    crate::media::update(app, &snapshot);
 }
 
 /// Run `f` on the engine, then report the new state. The engine lock is

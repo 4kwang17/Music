@@ -3,6 +3,7 @@
 
 mod backend;
 mod commands;
+mod media;
 mod settings;
 
 use tauri::{Manager, RunEvent};
@@ -48,6 +49,7 @@ fn main() {
         ])
         .setup(|app| {
             backend::setup(app.handle())?;
+            media::init(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
