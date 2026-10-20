@@ -6,6 +6,7 @@ pub mod cover;
 pub mod engine;
 pub mod library;
 pub mod output;
+pub mod playlists;
 pub mod queue;
 pub mod tags;
 #[cfg(any(test, feature = "test-util"))]
