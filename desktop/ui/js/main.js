@@ -1,6 +1,7 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
 import { invoke, listen, setPhotoVersion } from "./api.js";
+import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -47,6 +48,7 @@ const state = {
   saving: false, // music files are being written
   writes: 0, // writes on their way: an edit and an album photo can overlap
   changing: false, // a playlist's songs are being moved or removed
+  appearance: normalizeAppearance(null), // color mode, accent and look (from the settings)
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   // Keys of the photos that exist, per kind.
@@ -283,6 +285,19 @@ async function loadSettings() {
   if (!loaded) return;
   state.views = loaded.views;
   renderBrowse();
+  await setAppearance(loaded.appearance);
+}
+
+/** Show `appearance` (the settings win over the copy boot.js applied) and remember it here. */
+async function setAppearance(appearance) {
+  const next = normalizeAppearance(appearance);
+  if (!(await applyAppearance(document, next))) {
+    toast("Couldn't load that look");
+    return false;
+  }
+  state.appearance = next;
+  cacheAppearance(windowStorage(), next);
+  return true;
 }
 
 /** Which photos exist; image addresses change with their version. */

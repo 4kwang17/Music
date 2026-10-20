@@ -63,6 +63,9 @@
   let pos = -1;
   let generation = 1; // of the library; edits must name the one they were made in
   const views = { albums: "cards", artists: "cards", genres: "list", playlists: "cards" };
+  // ?appearance=<json> (e.g. {"look":"dj","accent":"teal"}) is the saved appearance;
+  // ?saveFails makes set_appearance fail.
+  const appearance = { colorMode: "system", accent: "own", look: "dusk", ...JSON.parse(params.get("appearance") ?? "{}") };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
   const photos = {
@@ -142,10 +145,15 @@
       tracks,
     }),
     get_state: () => structuredClone(player),
-    get_settings: () => ({ views: { ...views } }),
+    get_settings: () => ({ views: { ...views }, appearance: { ...appearance } }),
     set_view: ({ tab, view }) => {
       views[tab] = view;
-      return { views: { ...views } };
+      return { views: { ...views }, appearance: { ...appearance } };
+    },
+    set_appearance: ({ colorMode, accent, look }) => {
+      if (params.has("saveFails")) throw "Couldn't save the settings: Access is denied. (os error 5)";
+      Object.assign(appearance, { colorMode, accent, look });
+      return { views: { ...views }, appearance: { ...appearance } };
     },
     pick_image: async () => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
