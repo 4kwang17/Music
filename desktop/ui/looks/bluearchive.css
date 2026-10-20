@@ -1,0 +1,176 @@
+/* Blue Archive: inspired by the game's interface (no game logos, characters
+   or artwork). A pale sky, white panels, slanted buttons and tabs, a halo
+   over the playing cover and under the active tab, the playing title on
+   yellow, and green checkmarks in Settings. */
+
+:root {
+  --font-ui: "Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Text", "Segoe UI",
+    "Yu Gothic UI", "Malgun Gothic", "Hiragino Sans", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-record: "Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Display", "Segoe UI",
+    "Yu Gothic UI", "Malgun Gothic", "Hiragino Sans", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-numbers: var(--font-ui);
+
+  --bg: #eaf6ff;
+  --surface: #ffffff;
+  --raised: #e3f1fc;
+  --line: #c4def3;
+  --text: #1d2b45;
+  --muted: #536580;
+  --look-accent: #0a72c2;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 8px 24px rgba(29, 43, 69, 0.14);
+  --backdrop: rgba(29, 43, 69, 0.35);
+  --thumb: #ffffff;
+  --thumb-ring: color-mix(in srgb, var(--accent) 35%, transparent);
+  --horizon: linear-gradient(90deg, #7fd0ff, var(--accent));
+
+  --radius-small: 4px;
+  --radius: 6px;
+  --radius-large: 6px;
+  --radius-dialog: 8px;
+
+  --sky: linear-gradient(180deg, #cfeaff 0%, #eaf6ff 45%, #f8fcff 100%);
+  --halo: #ffd43b;
+  --stripe: rgba(10, 114, 194, 0.07);
+  --check: #23a55a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1a2e;
+    --surface: #15243b;
+    --raised: #1c2f4b;
+    --line: #27405f;
+    --text: #eef6ff;
+    --muted: #a6bdd6;
+    --look-accent: #4cb8ff;
+    --look-on-accent: #04121f;
+    --select: color-mix(in srgb, var(--accent) 16%, transparent);
+    --menu-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+    --backdrop: rgba(0, 0, 0, 0.5);
+    --thumb: #eef6ff;
+    --horizon: linear-gradient(90deg, #1f5f99, var(--accent));
+    --sky: linear-gradient(180deg, #16294a 0%, #0e1a2e 55%, #0b1424 100%);
+    --stripe: rgba(76, 184, 255, 0.06);
+    --check: #3ddc84;
+  }
+}
+
+body {
+  background: var(--sky);
+}
+
+.page-title,
+.np-title,
+.card-title,
+.folder-name,
+.dialog-title {
+  font-family: var(--font-record);
+  font-weight: 700;
+}
+
+/* Diagonal stripes fading across the header */
+.topbar {
+  position: relative;
+  isolation: isolate;
+}
+
+.topbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-linear-gradient(-55deg, var(--stripe) 0 10px, transparent 10px 26px);
+  -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000);
+  mask-image: linear-gradient(90deg, transparent 30%, #000);
+  pointer-events: none;
+}
+
+/* Slanted buttons */
+.button-primary,
+.button-secondary {
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  padding-inline: 18px;
+}
+
+/* Slanted tabs: the slant is a skewed layer behind the text, so the halo
+   under the active tab isn't clipped. */
+.tabs [role="tab"] {
+  position: relative;
+  isolation: isolate;
+  background: none;
+}
+
+.tabs [role="tab"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius-small);
+  transform: skewX(-14deg);
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  background: none;
+  color: var(--text);
+}
+
+.tabs [role="tab"][aria-selected="true"]::before {
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(29, 43, 69, 0.12);
+}
+
+.tabs [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  bottom: -7px;
+  height: 7px;
+  border: 2px solid var(--halo);
+  border-top: none;
+  border-radius: 0 0 50% 50%;
+  pointer-events: none;
+}
+
+/* The halo above the playing cover */
+.np {
+  position: relative;
+}
+
+.np::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 50%;
+  width: 34%;
+  height: 22px;
+  border: 3px solid var(--halo);
+  border-radius: 50%;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--halo) 60%, transparent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* The playing title on yellow */
+.np-title {
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 10px;
+  background: #ffd43b;
+  color: #1d2b45;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+
+/* Green checkmarks in Settings */
+#settings-dialog input[type="radio"] {
+  accent-color: var(--check);
+}
+
+.card-picture,
+.np-cover,
+.page-cover {
+  box-shadow: 0 6px 18px rgba(29, 43, 69, 0.14);
+}
