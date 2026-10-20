@@ -71,6 +71,32 @@ pub fn write_wav(path: &Path, secs: f32, freq_hz: f32) {
     fs::write(path, bytes).unwrap();
 }
 
+/// Write integer PCM `samples` (interleaved, `bits` 16 or 24) as a WAV file.
+pub fn write_pcm_wav(path: &Path, rate: u32, channels: u16, bits: u16, samples: &[i32]) {
+    let width = bits as u32 / 8;
+    let data_len = samples.len() as u32 * width;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * channels as u32 * width).to_le_bytes()); // byte rate
+    bytes.extend_from_slice(&(channels * width as u16).to_le_bytes()); // block align
+    bytes.extend_from_slice(&bits.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes()[..width as usize]);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+}
+
 /// Write a 44.1 kHz mono FLAC file whose audio is zero bytes, not real
 /// frames: enough for reading and writing tags, not for playing. (The bytes
 /// matter: lofty 0.25 truncates a file whose tags reach its very end.)
