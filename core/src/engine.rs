@@ -5,9 +5,10 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rodio::{Decoder, Player, Source};
+use rodio::{Decoder, Source};
 use serde::Serialize;
 
+use crate::deck::{Deck, IdleDeck, SharedDeck};
 use crate::{AudioOutput, Jump, Library, PlayQueue, Repeat, TrackId, UpNext};
 
 /// "Previous" restarts the current track once it has played this long.
@@ -39,20 +40,18 @@ const SEEK_TIMEOUT: Duration = Duration::from_millis(500);
 pub struct Engine {
     library: Arc<Library>,
     queue: PlayQueue,
-    /// A new player for every track instead of `Player::clear`, which waits
+    /// A new deck for every track instead of `Player::clear`, which waits
     /// for the audio thread and would hang if the device has gone away.
-    player: Arc<Player>,
+    deck: Arc<dyn Deck>,
     volume: f32,
     duration: Option<Duration>,
     error: Option<String>,
-    // Declared after `player` so the player is dropped before the device closes.
+    // Declared after `deck` so the deck is dropped before the device closes.
     output: AudioOutput,
 }
 
 impl Engine {
     pub fn new(library: Arc<Library>, output: AudioOutput) -> Engine {
-        let player = Arc::new(Player::connect_new(output.mixer()));
-        player.set_volume(DEFAULT_VOLUME);
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -60,7 +59,7 @@ impl Engine {
         Engine {
             library,
             queue: PlayQueue::new(seed),
-            player,
+            deck: Arc::new(IdleDeck),
             volume: DEFAULT_VOLUME,
             duration: None,
             error: None,
@@ -77,12 +76,12 @@ impl Engine {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.player.is_paused()
+        self.deck.is_paused()
     }
 
     pub fn position(&self) -> Duration {
         if self.queue.current().is_some() {
-            self.player.get_pos()
+            self.deck.position()
         } else {
             Duration::ZERO
         }
@@ -127,16 +126,16 @@ impl Engine {
             return write();
         };
         let position = self.position();
-        let paused = self.player.is_paused();
-        self.player.pause();
+        let paused = self.deck.is_paused();
+        self.deck.pause();
         let written = write();
         match self.load(id) {
             Ok(()) => {
                 // Seek before playing, so the start of the song isn't heard.
-                self.player.pause();
+                self.deck.pause();
                 self.seek(position);
                 if !paused {
-                    self.player.play();
+                    self.deck.play();
                 }
             }
             Err(message) => {
@@ -159,10 +158,10 @@ impl Engine {
         if self.queue.current().is_none() {
             return false;
         }
-        if self.player.is_paused() {
-            self.player.play();
+        if self.deck.is_paused() {
+            self.deck.play();
         } else {
-            self.player.pause();
+            self.deck.pause();
         }
         true
     }
@@ -197,10 +196,10 @@ impl Engine {
         };
         // `try_seek` waits for the audio thread, which never answers once the
         // device is gone, so wait on another thread and give up after a while.
-        let player = Arc::clone(&self.player);
+        let deck = Arc::clone(&self.deck);
         let (done, result) = mpsc::channel();
         thread::spawn(move || {
-            let _ = done.send(player.try_seek(to));
+            let _ = done.send(deck.try_seek(to));
         });
         match result.recv_timeout(SEEK_TIMEOUT) {
             Ok(Ok(())) => {}
@@ -216,7 +215,7 @@ impl Engine {
 
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, MAX_VOLUME);
-        self.player.set_volume(self.volume);
+        self.deck.set_volume(self.volume);
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
@@ -252,7 +251,7 @@ impl Engine {
     /// Call regularly: moves on when the current track has finished.
     /// Returns `true` if the current track changed.
     pub fn tick(&mut self) -> bool {
-        if self.queue.current().is_none() || !self.player.empty() {
+        if self.queue.current().is_none() || !self.deck.finished() {
             return false;
         }
         let next = self.queue.advance();
@@ -264,7 +263,7 @@ impl Engine {
         let current = self.queue.current();
         PlayerState {
             current,
-            playing: current.is_some() && !self.player.is_paused(),
+            playing: current.is_some() && !self.deck.is_paused(),
             position_ms: self.position().as_millis() as u64,
             duration_ms: self.duration.map(|d| d.as_millis() as u64),
             volume: self.volume,
@@ -317,25 +316,15 @@ impl Engine {
         self.duration = source
             .total_duration()
             .or(track.meta.duration_ms.map(Duration::from_millis));
-        let player = self.new_player();
-        player.append(source);
-        self.player = player;
+        self.deck = Arc::new(SharedDeck::new(self.output.mixer(), source, self.volume));
         Ok(())
     }
 
     /// Stop the audio and forget the current track (the queue position stays).
     fn halt(&mut self) {
-        self.player = self.new_player();
+        self.deck = Arc::new(IdleDeck);
         self.queue.stop();
         self.duration = None;
-    }
-
-    /// A fresh player on the output. Dropping the previous one stops its
-    /// sound without waiting for the audio thread.
-    fn new_player(&self) -> Arc<Player> {
-        let player = Player::connect_new(self.output.mixer());
-        player.set_volume(self.volume);
-        Arc::new(player)
     }
 }
 

@@ -3,6 +3,7 @@
 mod cache;
 pub mod artwork;
 pub mod cover;
+pub mod deck;
 pub mod format;
 pub mod engine;
 pub mod library;
