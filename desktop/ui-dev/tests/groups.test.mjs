@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { groupAlbums, groupArtists, groupGenres, splitArtists } from "../../ui/js/groups.js";
+import { cueOf, groupAlbums, groupArtists, groupGenres, splitArtists } from "../../ui/js/groups.js";
 
 /** A track as the backend sends it, with defaults for the fields a test doesn't care about. */
 const track = (id, fields = {}) => ({
@@ -107,4 +107,11 @@ test("groupGenres merges case, sorts, and puts No genre last", () => {
     { name: "Rock", trackIds: [0, 1] },
     { name: "No genre", trackIds: [2, 4] },
   ]);
+});
+
+test("cueOf gives a genre the same slot however it's written", () => {
+  assert.equal(cueOf("Rock"), cueOf("rock"));
+  assert.equal(cueOf("Café"), cueOf("Café"));
+  for (const name of ["Piano", "Pop", "J-Pop", "Live", "재즈"]) assert.ok(cueOf(name) >= 0 && cueOf(name) < 8);
+  assert.ok(new Set(["Piano", "Rock", "Pop", "Live", "Jazz", "Anime", "Classical"].map(cueOf)).size > 3);
 });

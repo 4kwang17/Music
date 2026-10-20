@@ -16,7 +16,7 @@ export function createPlayer(root, { run, onReveal }) {
   let state = null;
   let dragging = false;
   let volumeBeforeMute = 0.7;
-  let coverKey = null;
+  let coverKey; // undefined until the first render, so "nothing playing" is drawn too
 
   $("prev-button").title = `Previous (${mod}←)`;
   $("next-button").title = `Next (${mod}→)`;
@@ -101,6 +101,9 @@ export function createPlayer(root, { run, onReveal }) {
         coverKey = key;
         setCover($("np-cover"), current, generation);
         setCover($("pt-cover"), current, generation);
+        // For looks that draw the playing cover (Glass); a cover that fails just doesn't paint.
+        const cover = current == null ? "none" : `url("${coverUrl(current, generation)}")`;
+        document.documentElement.style.setProperty("--now-cover", cover);
       }
 
       $("np-title").textContent = track ? track.title : "Nothing playing";

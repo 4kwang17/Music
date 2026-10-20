@@ -6,6 +6,7 @@
 // With `onMove`, rows given as movable can be dragged into another order.
 
 import { formatTime } from "./format.js";
+import { cueOf } from "./groups.js";
 
 export const ROW_HEIGHT = 32;
 const OVERSCAN = 6;
@@ -134,6 +135,9 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     artist.textContent = t.artist ?? "";
     album.textContent = t.id == null ? "Not found" : (t.album ?? "");
     genre.textContent = t.genre ?? "";
+    // A slot per genre that looks may color (DJ's hot cues).
+    if (t.genre) genre.dataset.cue = cueOf(t.genre);
+    else delete genre.dataset.cue;
     time.textContent = formatTime(t.durationMs);
     const isCurrent = t.id != null && t.id === currentId;
     const isSelected = selection.has(t.key);

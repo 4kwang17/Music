@@ -10,6 +10,16 @@ const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: tr
 /** Names that differ only in case or Unicode form (NFD from macOS) group together. */
 export const nameKey = (text) => text.normalize("NFC").toLowerCase();
 
+/** A genre's hot-cue slot, 0–7: the same for the same name however it's written (looks color it). */
+export function cueOf(name) {
+  let hash = 0x811c9dc5;
+  for (const char of nameKey(name)) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % 8;
+}
+
 const nonBlank = (text) => (text == null || !text.trim() ? null : text.trim());
 
 // Separators between credited artists, matched at the current position.

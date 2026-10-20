@@ -4,6 +4,7 @@
 
 import { artworkUrl, coverUrl } from "./api.js";
 import { formatCount, formatDuration } from "./format.js";
+import { NO_GENRE, cueOf } from "./groups.js";
 import { pictureOf } from "./pictures.js";
 
 const NOTE = '<svg class="icon cover-placeholder"><use href="#i-note" /></svg>';
@@ -97,6 +98,7 @@ export function createBrowser(root, { onOpen, onMenu }) {
     el.dataset.index = index;
     if (kind === "albums") el.dataset.key = group.key;
     else el.dataset.name = group.name;
+    if (kind === "genres" && group.name !== NO_GENRE) el.dataset.cue = cueOf(group.name);
     const round = pic.round ? " round" : "";
     if (view === "list") {
       el.className = `group-row${round}`;
