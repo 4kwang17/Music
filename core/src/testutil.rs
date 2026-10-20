@@ -99,6 +99,20 @@ pub fn write_pcm_wav(path: &Path, rate: u32, channels: u16, bits: u16, samples: 
     fs::write(path, bytes).unwrap();
 }
 
+/// A stereo PCM WAV whose samples are all non-zero: frame i holds `start + i`
+/// on the left and `-(start + i)` on the right, wrapping before 30000.
+/// Returns the samples as written.
+pub fn write_ramp_wav(path: &Path, rate: u32, bits: u16, frames: usize, start: i32) -> Vec<i32> {
+    let samples: Vec<i32> = (0..frames)
+        .flat_map(|i| {
+            let v = start + (i as i32 % 30_000);
+            [v, -v]
+        })
+        .collect();
+    write_pcm_wav(path, rate, 2, bits, &samples);
+    samples
+}
+
 /// Write a 44.1 kHz mono FLAC file whose audio is zero bytes, not real
 /// frames: enough for reading and writing tags, not for playing. (The bytes
 /// matter: lofty 0.25 truncates a file whose tags reach its very end.)

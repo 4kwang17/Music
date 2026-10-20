@@ -116,7 +116,7 @@ enum Command {
         to: Duration,
         reply: Sender<Result<(), String>>,
     },
-    Release,
+    Release(Sender<()>),
     Quit,
 }
 
@@ -189,9 +189,13 @@ impl ExclusiveOutput {
         let _ = self.commands.send(Command::CancelPreload);
     }
 
-    /// Let go of the device, so other apps can play.
+    /// Let go of the device, so other apps (and the shared output) can play.
+    /// Returns once it is free.
     pub fn release(&self) {
-        let _ = self.commands.send(Command::Release);
+        let (reply, done) = mpsc::channel();
+        if self.commands.send(Command::Release(reply)).is_ok() {
+            let _ = done.recv();
+        }
     }
 }
 
@@ -333,7 +337,10 @@ impl Render {
             Command::Seek { to, reply } => {
                 let _ = reply.send(self.seek(to));
             }
-            Command::Release => self.close(),
+            Command::Release(done) => {
+                self.close();
+                let _ = done.send(());
+            }
             Command::Quit => {}
         }
     }
@@ -458,7 +465,7 @@ mod tests {
 
     use super::*;
     use crate::format::{SampleType, SourceKind, read_source_format};
-    use crate::testutil::{FakeLog, fake_device, write_pcm_wav};
+    use crate::testutil::{FakeLog, fake_device, write_ramp_wav};
 
     fn every_format(_: &DeviceFormat) -> bool {
         true
@@ -468,17 +475,8 @@ mod tests {
         f.rate < 192_000
     }
 
-    /// A stereo file whose samples are all non-zero: frame i holds `start + i` on the
-    /// left and `-(start + i)` on the right, wrapping before 30000.
     fn ramp(path: &Path, rate: u32, bits: u16, frames: usize, start: i32) -> Vec<i32> {
-        let samples: Vec<i32> = (0..frames)
-            .flat_map(|i| {
-                let v = start + (i as i32 % 30_000);
-                [v, -v]
-            })
-            .collect();
-        write_pcm_wav(path, rate, 2, bits, &samples);
-        samples
+        write_ramp_wav(path, rate, bits, frames, start)
     }
 
     fn source(path: &Path) -> (BoxedSource, SourceFormat) {
@@ -687,7 +685,7 @@ mod tests {
         play(&output, &path);
         assert!(log.is_open());
         output.release();
-        wait_for("the release", || !log.is_open());
+        assert!(!log.is_open(), "released before release() returns");
         play(&output, &path);
         drop(output);
         assert!(!log.is_open());
