@@ -169,8 +169,10 @@ const upNext = createUpNext($("upnext-list"), {
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
-  // Keep the selection across reloads (e.g. after editing those songs).
-  const kept = activeList()?.selectedIds() ?? [];
+  // Keep the selection across reloads (e.g. after editing those songs), but
+  // not across scans: they number the songs anew.
+  const sameScan = library.generation === state.library?.generation;
+  const kept = sameScan ? (activeList()?.selectedIds() ?? []) : [];
   state.library = library;
   state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
   state.groups = {
@@ -190,6 +192,10 @@ async function loadLibrary() {
   );
   tracklist.setTracks(library.tracks);
   if (state.page) refreshPage();
+  if (!sameScan) {
+    tracklist.setSelection([]);
+    pageList.setSelection([]);
+  }
   activeList()?.setSelection(kept);
   renderBrowse();
   renderPlayer();
