@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use music_core::{Jump, PlayerState, Repeat, TrackId};
+use music_core::{Jump, PlayerState, Repeat, TagEdit, TrackId};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::backend::{self, AppState, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -36,6 +36,16 @@ pub async fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         }
         None => Err("Choose a music folder first".into()),
     }
+}
+
+/// Write title/artist/album/genre changes into the songs' files.
+#[tauri::command]
+pub async fn edit_tracks(
+    app: AppHandle,
+    track_ids: Vec<TrackId>,
+    edit: TagEdit,
+) -> Result<EditReport, String> {
+    backend::edit_tracks(&app, &track_ids, &edit)
 }
 
 #[tauri::command]

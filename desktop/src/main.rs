@@ -30,6 +30,7 @@ fn main() {
             commands::get_library,
             commands::choose_folder,
             commands::rescan,
+            commands::edit_tracks,
             commands::get_state,
             commands::play_context,
             commands::toggle_play,

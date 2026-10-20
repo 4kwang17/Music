@@ -1,12 +1,12 @@
 //! App state shared by the commands, the scan thread and the ticker thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use music_core::{AudioOutput, Engine, Library, Track, TrackId, find_cover};
+use music_core::{AudioOutput, Engine, Library, TagEdit, Track, TrackId, find_cover, write_tags};
 use serde::Serialize;
 use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
@@ -55,6 +55,7 @@ pub struct TrackDto {
     pub track_no: Option<u32>,
     pub disc_no: Option<u32>,
     pub duration_ms: Option<u64>,
+    pub genre: Option<String>,
     /// File name, so search can match it.
     pub file: String,
     pub folder: String,
@@ -72,14 +73,85 @@ impl From<&Track> for TrackDto {
             track_no: meta.track_no,
             disc_no: meta.disc_no,
             duration_ms: meta.duration_ms,
-            file: track
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            genre: meta.genre,
+            file: file_name(&track.path),
             folder: track.folder.clone(),
         }
     }
+}
+
+/// What an edit changed: how many songs were saved and which failed.
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditReport {
+    pub updated: usize,
+    pub failed: Vec<EditFailure>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditFailure {
+    pub file: String,
+    pub error: String,
+}
+
+/// Write `edit` into the files of `ids`. Returns a copy of `library` with
+/// their re-read metadata (same order, same ids) and what saved or failed.
+pub fn apply_edits(library: &Library, ids: &[TrackId], edit: &TagEdit) -> (Library, EditReport) {
+    let mut edited = library.clone();
+    let mut report = EditReport::default();
+    for &id in ids {
+        let Some(track) = edited.tracks.get_mut(id as usize) else {
+            report.failed.push(EditFailure {
+                file: format!("track {id}"),
+                error: "it is not in the library".into(),
+            });
+            continue;
+        };
+        match write_tags(&track.path, edit) {
+            Ok(meta) => {
+                track.meta = meta;
+                report.updated += 1;
+            }
+            Err(e) => report.failed.push(EditFailure {
+                file: file_name(&track.path),
+                error: format!("{e:#}"),
+            }),
+        }
+    }
+    (edited, report)
+}
+
+/// Save tag edits and show them without interrupting playback.
+pub fn edit_tracks(app: &AppHandle, ids: &[TrackId], edit: &TagEdit) -> Result<EditReport, String> {
+    let state = app.state::<AppState>();
+    if state.scanning.load(Ordering::SeqCst) {
+        return Err("Wait for the scan to finish before editing".into());
+    }
+    let generation = state.library_generation.load(Ordering::SeqCst);
+    let (edited, report) = apply_edits(&loaded_library(&state), ids, edit);
+
+    // A scan that finished meanwhile has newer track ids; keep its library.
+    if state.library_generation.load(Ordering::SeqCst) == generation {
+        let edited = Arc::new(edited);
+        *state.library.write().unwrap_or_else(PoisonError::into_inner) = edited.clone();
+        if let Some(engine) = lock(&state.engine).as_mut() {
+            engine.swap_library(edited);
+            // Rewriting tags can move the audio data inside the playing file.
+            if engine.current().is_some_and(|current| ids.contains(&current)) {
+                engine.reload_current();
+            }
+        }
+    }
+    let _ = app.emit("library-changed", ());
+    emit_state(app);
+    Ok(report)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
@@ -338,8 +410,8 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
 mod tests {
     use std::fs;
 
-    use music_core::scan;
     use music_core::testutil::{TestTags, solid_png, tag, write_wav};
+    use music_core::{read_meta, scan};
 
     use super::*;
 
@@ -364,6 +436,78 @@ mod tests {
         assert_eq!(v["albumArtist"], "Various");
         assert_eq!(v["folder"], "Album");
         assert!(v["durationMs"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn track_dto_includes_genre() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        write_wav(&wav, 0.2, 440.0);
+        tag(
+            &wav,
+            &TestTags {
+                genre: Some("Piano"),
+                ..Default::default()
+            },
+        );
+        let library = scan(dir.path(), None, |_, _| {});
+        let v = serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap();
+        assert_eq!(v["genre"], "Piano");
+    }
+
+    #[test]
+    fn apply_edits_updates_only_the_given_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.wav", "b.wav", "c.wav"] {
+            write_wav(&dir.path().join(name), 0.2, 440.0);
+        }
+        let library = scan(dir.path(), None, |_, _| {});
+        let rock = TagEdit {
+            genre: Some("Rock".into()),
+            ..Default::default()
+        };
+
+        let (edited, report) = apply_edits(&library, &[0, 2], &rock);
+
+        assert_eq!(report, EditReport { updated: 2, failed: vec![] });
+        let genres: Vec<_> = edited.tracks.iter().map(|t| t.meta.genre.clone()).collect();
+        assert_eq!(genres, [Some("Rock".to_string()), None, Some("Rock".to_string())]);
+        assert!(
+            edited
+                .tracks
+                .iter()
+                .zip(&library.tracks)
+                .all(|(a, b)| a.id == b.id && a.path == b.path)
+        );
+        assert_eq!(read_meta(&library.tracks[2].path).genre.as_deref(), Some("Rock"));
+    }
+
+    #[test]
+    fn apply_edits_reports_failures_and_keeps_going() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        write_wav(&a, 0.2, 440.0);
+        write_wav(&b, 0.2, 440.0);
+        let library = scan(dir.path(), None, |_, _| {});
+        let mut permissions = fs::metadata(&a).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&a, permissions.clone()).unwrap();
+        let rock = TagEdit {
+            genre: Some("Rock".into()),
+            ..Default::default()
+        };
+
+        let (edited, report) = apply_edits(&library, &[0, 1, 99], &rock);
+
+        assert_eq!(report.updated, 1);
+        let failed: Vec<_> = report.failed.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(failed, ["a.wav", "track 99"]);
+        assert_eq!(edited.tracks[0].meta.genre, None);
+        assert_eq!(edited.tracks[1].meta.genre.as_deref(), Some("Rock"));
+
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&a, permissions).unwrap();
     }
 
     #[test]
