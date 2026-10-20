@@ -169,6 +169,24 @@
       </footer>
     </div>
 
+    <div class="dialog-backdrop" id="edit-dialog" hidden>
+      <form class="dialog" id="edit-form" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
+        <h2 class="dialog-title" id="edit-heading">Edit song</h2>
+        <label class="field"><span>Title</span><input id="edit-title" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span>Artist</span><input id="edit-artist" list="edit-artist-options" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span>Album</span><input id="edit-album" list="edit-album-options" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span>Genre</span><input id="edit-genre" list="edit-genre-options" autocomplete="off" spellcheck="false" /></label>
+        <datalist id="edit-artist-options"></datalist>
+        <datalist id="edit-album-options"></datalist>
+        <datalist id="edit-genre-options"></datalist>
+        <p class="dialog-note">Changes are saved into the music files.</p>
+        <div class="dialog-actions">
+          <button class="button-secondary" id="edit-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="edit-save" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   </body>
 </html>

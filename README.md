@@ -21,13 +21,24 @@ different folder, pick it with the folder button at the top left; the app rememb
 | Space | Play or pause |
 | Enter | Play the selected song |
 | ↑ / ↓ | Move the selection |
+| Shift+↑ / Shift+↓ | Select more songs |
+| Ctrl+A (⌘A) | Select every song shown |
 | ← / → | Skip back / forward 5 seconds |
 | Ctrl+← / Ctrl+→ (⌘ on a Mac) | Previous / next song |
 | Ctrl+F (⌘F) | Search |
-| Esc | Clear the search |
+| Esc | Clear the search, or go back from an album, artist or genre |
 
 Double-click a song to play it. Playback continues through the list as it was shown, so searching
 for an album and playing its first song plays that album.
+
+Use the tabs at the top to browse by **Songs**, **Albums**, **Artists** or **Genres**. Click an album,
+artist or genre to open its page, which has **Play** and **Shuffle** buttons. A song credited to
+several artists ("Tak, Hatsune Miku") is listed under each of them.
+
+To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
+right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
+into the music files, so other players see them too. When editing several songs, only the fields you
+fill in change. There's no undo, so to revert a change, edit the songs again.
 
 ## Building
 

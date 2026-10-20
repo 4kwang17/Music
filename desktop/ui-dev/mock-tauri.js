@@ -2,7 +2,8 @@
 // Dev only; not shipped. Inject it before the page loads, e.g. with Playwright:
 //   await page.addInitScript({ path: "<abs>/desktop/ui-dev/mock-tauri.js" });
 //   await page.goto("http://localhost:5173/?tracks=10000");
-// Query parameters: tracks=<n> (default 200), audioError=<message>.
+// Query parameters: tracks=<n> (default 200), audioError=<message>,
+// editDelay=<ms> (how long edit_tracks takes).
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
 // payload) simulates a backend event.
@@ -120,6 +121,15 @@
     },
     jump_to_queue: ({ index }) => {
       play(player.queue.splice(0, index + 1).at(-1));
+    },
+    edit_tracks: async ({ trackIds, edit }) => {
+      const delay = Number(params.get("editDelay") ?? 0);
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      for (const id of trackIds) {
+        for (const [field, value] of Object.entries(edit)) tracks[id][field] = value.trim() || null;
+      }
+      queueMicrotask(() => emit("library-changed", null));
+      return { updated: trackIds.length, failed: [] };
     },
     jump_to_context: ({ orderIndex }) => {
       pos = orderIndex;

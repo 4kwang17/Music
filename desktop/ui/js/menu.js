@@ -13,6 +13,7 @@ export function showMenu(x, y, items) {
     button.className = "menu-item";
     button.setAttribute("role", "menuitem");
     button.textContent = item.label;
+    button.disabled = Boolean(item.disabled);
     button.addEventListener("click", () => {
       hideMenu();
       item.action();
@@ -25,7 +26,7 @@ export function showMenu(x, y, items) {
   const { width, height } = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - height - 8))}px`;
-  menu.querySelector("button")?.focus();
+  menu.querySelector("button:not(:disabled)")?.focus();
 }
 
 export function hideMenu() {
@@ -38,7 +39,7 @@ export function isMenuOpen() {
 }
 
 function onKeydown(e) {
-  const items = [...menu.querySelectorAll("button")];
+  const items = [...menu.querySelectorAll("button:not(:disabled)")];
   const index = items.indexOf(document.activeElement);
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();

@@ -2,8 +2,9 @@
 
 import { coverUrl, invoke, listen } from "./api.js";
 import { createBrowser, songsAndAlbums } from "./browse.js";
+import { createEditor } from "./editor.js";
 import { formatCount, formatDuration } from "./format.js";
-import { groupAlbums, groupArtists, groupGenres } from "./groups.js";
+import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { createPlayer } from "./player.js";
 import { createTrackList } from "./tracklist.js";
@@ -31,6 +32,7 @@ const state = {
   player: null,
   scan: null, // { done, total } while scanning
   contextLabel: "Next from Library",
+  saving: false, // an edit is being written
 };
 
 const search = $("search");
@@ -96,8 +98,29 @@ function songMenu(list, track, index, x, y, label) {
     { label: "Play", action: () => playFrom(list.visibleIds(), index, label) },
     { label: "Play next", action: queue("play_next", `Playing next: ${songs}`) },
     { label: "Add to queue", action: queue("add_to_queue", `Added to queue: ${songs}`) },
+    {
+      label: ids.length === 1 ? "Edit…" : `Edit ${ids.length.toLocaleString()} songs…`,
+      disabled: Boolean(state.library?.scanning),
+      action: () => editor.open(ids.map((id) => state.tracksById.get(id)).filter(Boolean)),
+    },
   ]);
 }
+
+const editor = createEditor(document, {
+  run,
+  toast,
+  suggestions: () => ({
+    artist: state.groups.artists.map((g) => g.name).filter((name) => name !== UNKNOWN_ARTIST),
+    album: [...new Set(state.groups.albums.map((g) => g.title))].filter((title) => title !== UNKNOWN_ALBUM),
+    genre: state.groups.genres.map((g) => g.name).filter((name) => name !== NO_GENRE),
+  }),
+  // While songs are being written, don't start a scan that could race the edit.
+  onSaving: (on) => {
+    state.saving = on;
+    $("rescan-button").disabled = on || !state.library?.root;
+    $("folder-button").disabled = on;
+  },
+});
 
 const tracklist = createTrackList($("songs-view"), {
   onPlay: (ids, index) => playFrom(ids, index),
@@ -151,7 +174,7 @@ async function loadLibrary() {
   const folder = $("folder-button");
   $("folder-name").textContent = library.rootName ?? "Choose folder";
   folder.title = library.root ? `${library.root}\nClick to choose another folder` : "Choose your music folder";
-  $("rescan-button").disabled = !library.root;
+  $("rescan-button").disabled = !library.root || state.saving;
   player.showNoAudio(
     library.audioError
       ? "Music Player can't find a sound output. Connect speakers or headphones, then restart Music Player."
@@ -388,6 +411,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (editor.isOpen()) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
@@ -462,16 +486,20 @@ document.addEventListener("contextmenu", (e) => {
   if (!e.target.closest("input, textarea")) e.preventDefault();
 });
 
-listen("library-scan", (progress) => {
-  state.scan = progress;
-  if (state.library) state.library.scanning = true;
-  renderStatus();
-  renderEmpty();
-});
-listen("library-changed", loadLibrary);
-listen("player-state", setPlayer);
-listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs));
-listen("player-error", ({ message }) => toast(message));
+// Listen before the first load, so a scan finishing in between isn't missed
+// (that would leave the app thinking it's still scanning).
+await Promise.all([
+  listen("library-scan", (progress) => {
+    state.scan = progress;
+    if (state.library) state.library.scanning = true;
+    renderStatus();
+    renderEmpty();
+  }),
+  listen("library-changed", loadLibrary),
+  listen("player-state", setPlayer),
+  listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
+  listen("player-error", ({ message }) => toast(message)),
+]);
 
 showView();
 loadLibrary();

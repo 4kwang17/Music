@@ -168,7 +168,12 @@ button {
   max-width: 280px;
 }
 
-.folder-button:hover,
+.folder-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.folder-button:not(:disabled):hover,
 .icon-button:hover {
   background: var(--raised);
 }
@@ -1085,6 +1090,83 @@ img:not([hidden]) + .cover-placeholder {
   visibility: hidden;
 }
 
+/* Edit dialog */
+
+.dialog-backdrop {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 6, 20, 0.45);
+}
+
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 22px 24px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--menu-shadow);
+}
+
+.dialog-title {
+  margin: 0 0 16px;
+  font: 600 22px/1.2 var(--font-record);
+  font-variant-numeric: lining-nums;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.field span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.field input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+  background: var(--bg);
+}
+
+.field input:focus {
+  border-color: var(--accent);
+}
+
+.field input:disabled {
+  opacity: 0.55;
+}
+
+.field input::placeholder {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.dialog-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.dialog-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Context menu */
 
 .menu {
@@ -1107,7 +1189,12 @@ img:not([hidden]) + .cover-placeholder {
   text-align: left;
 }
 
-.menu-item:hover,
+.menu-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menu-item:not(:disabled):hover,
 .menu-item:focus-visible {
   background: var(--raised);
   outline: none;
