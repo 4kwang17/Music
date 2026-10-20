@@ -1,0 +1,366 @@
+//! App state shared by the commands, the scan thread and the ticker thread.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use music_core::{AudioOutput, Engine, Library, Track, TrackId, find_cover};
+use serde::Serialize;
+use tauri::http::Response;
+use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub use crate::settings::Settings;
+use crate::settings;
+
+const TICK: Duration = Duration::from_millis(200);
+/// At most 10 `library-scan` events per second.
+const SCAN_EVENT_INTERVAL: Duration = Duration::from_millis(100);
+const SETTINGS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+pub struct Paths {
+    pub settings_file: PathBuf,
+    pub cache_file: PathBuf,
+}
+
+pub struct AppState {
+    /// `None` when no audio output device could be opened.
+    pub engine: Mutex<Option<Engine>>,
+    pub library: RwLock<Arc<Library>>,
+    /// Scan generation of the loaded library; changes whenever track ids do.
+    pub library_generation: AtomicU64,
+    /// Folder being shown or scanned.
+    pub root: Mutex<Option<PathBuf>>,
+    pub scanning: AtomicBool,
+    /// Latest scan started; results of older scans are dropped.
+    pub scan_generation: AtomicU64,
+    pub settings: Mutex<Settings>,
+    pub settings_dirty: AtomicBool,
+    pub audio_error: Option<String>,
+    pub paths: Paths,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackDto {
+    pub id: TrackId,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_no: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub duration_ms: Option<u64>,
+    /// File name, so search can match it.
+    pub file: String,
+    pub folder: String,
+}
+
+impl From<&Track> for TrackDto {
+    fn from(track: &Track) -> Self {
+        let meta = track.meta.clone();
+        TrackDto {
+            id: track.id,
+            title: meta.title,
+            artist: meta.artist,
+            album: meta.album,
+            album_artist: meta.album_artist,
+            track_no: meta.track_no,
+            disc_no: meta.disc_no,
+            duration_ms: meta.duration_ms,
+            file: track
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            folder: track.folder.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryDto {
+    pub root: Option<String>,
+    pub root_name: Option<String>,
+    pub scanning: bool,
+    pub generation: u64,
+    pub audio_error: Option<String>,
+    pub tracks: Vec<TrackDto>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ScanProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Position {
+    pub position_ms: u64,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlayerError {
+    pub message: String,
+}
+
+/// Lock a mutex even if a thread panicked while holding it; the data is
+/// still usable for a music player.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn loaded_library(state: &AppState) -> Arc<Library> {
+    state
+        .library
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Load settings, open the audio device, then start the ticker and the first scan.
+pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let paths = Paths {
+        settings_file: app.path().app_config_dir()?.join("settings.json"),
+        cache_file: app.path().app_cache_dir()?.join("library-cache.json"),
+    };
+    let settings = settings::load(&paths.settings_file);
+    let root = settings::resolve_library_dir(
+        std::env::args().nth(1).map(PathBuf::from),
+        settings.library_dir.clone(),
+        app.path().audio_dir().ok(),
+    );
+
+    let (engine, audio_error) = match AudioOutput::open_default() {
+        Ok(output) => {
+            let mut engine = Engine::new(Arc::new(Library::default()), output);
+            engine.set_volume(settings.volume);
+            engine.set_shuffle(settings.shuffle);
+            engine.set_repeat(settings.repeat);
+            (Some(engine), None)
+        }
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+
+    app.manage(AppState {
+        engine: Mutex::new(engine),
+        library: RwLock::new(Arc::new(Library::default())),
+        library_generation: AtomicU64::new(0),
+        root: Mutex::new(None),
+        scanning: AtomicBool::new(false),
+        scan_generation: AtomicU64::new(0),
+        settings: Mutex::new(settings),
+        settings_dirty: AtomicBool::new(false),
+        audio_error,
+        paths,
+    });
+    start_ticker(app.clone());
+    if let Some(root) = root {
+        start_scan(app, root);
+    }
+    Ok(())
+}
+
+/// Scan `root` on a background thread, then swap in the new library.
+pub fn start_scan(app: &AppHandle, root: PathBuf) {
+    let state = app.state::<AppState>();
+    let generation = state.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    *lock(&state.root) = Some(root.clone());
+    state.scanning.store(true, Ordering::SeqCst);
+    let _ = app.emit("library-scan", ScanProgress { done: 0, total: 0 });
+
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut last_event = Instant::now();
+        let library = music_core::scan(&root, Some(&state.paths.cache_file), |done, total| {
+            if done == total || last_event.elapsed() >= SCAN_EVENT_INTERVAL {
+                last_event = Instant::now();
+                let _ = app.emit("library-scan", ScanProgress { done, total });
+            }
+        });
+        if state.scan_generation.load(Ordering::SeqCst) != generation {
+            return; // a newer scan replaced this one
+        }
+
+        let library = Arc::new(library);
+        *state.library.write().unwrap_or_else(PoisonError::into_inner) = library.clone();
+        state.library_generation.store(generation, Ordering::SeqCst);
+        if let Some(engine) = lock(&state.engine).as_mut() {
+            engine.set_library(library);
+        }
+        lock(&state.settings).library_dir = Some(root);
+        state.settings_dirty.store(true, Ordering::SeqCst);
+        state.scanning.store(false, Ordering::SeqCst);
+
+        let _ = app.emit("library-changed", ());
+        emit_state(&app);
+    });
+}
+
+/// Every [`TICK`]: advance finished tracks, report the position and save
+/// changed settings. Runs independently of the window, so playback keeps
+/// moving on while it is minimized.
+pub fn start_ticker(app: AppHandle) {
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut last_save = Instant::now();
+        loop {
+            thread::sleep(TICK);
+            let (changed, position) = match lock(&state.engine).as_mut() {
+                Some(engine) => {
+                    let changed = engine.tick();
+                    let s = engine.state();
+                    let position = s.playing.then_some(Position {
+                        position_ms: s.position_ms,
+                        duration_ms: s.duration_ms,
+                    });
+                    (changed, position)
+                }
+                None => (false, None),
+            };
+            if changed {
+                emit_state(&app);
+            }
+            if let Some(position) = position {
+                let _ = app.emit("player-position", position);
+            }
+            if last_save.elapsed() >= SETTINGS_SAVE_INTERVAL {
+                last_save = Instant::now();
+                save_settings_if_dirty(&state);
+            }
+        }
+    });
+}
+
+pub fn save_settings_if_dirty(state: &AppState) {
+    if state.settings_dirty.swap(false, Ordering::SeqCst) {
+        let settings = lock(&state.settings).clone();
+        let _ = settings::save(&state.paths.settings_file, &settings);
+    }
+}
+
+/// Send the player state (and any playback error) to the UI.
+pub fn emit_state(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (snapshot, error) = match lock(&state.engine).as_mut() {
+        Some(engine) => (engine.state(), engine.take_error()),
+        None => return,
+    };
+    if let Some(message) = error {
+        let _ = app.emit("player-error", PlayerError { message });
+    }
+    let _ = app.emit("player-state", &snapshot);
+}
+
+/// Run `f` on the engine, then report the new state. The engine lock is
+/// released before anything is emitted.
+pub fn with_engine<T>(app: &AppHandle, f: impl FnOnce(&mut Engine) -> T) -> Result<T, String> {
+    let state = app.state::<AppState>();
+    let result = match lock(&state.engine).as_mut() {
+        Some(engine) => f(engine),
+        None => return Err(no_audio_message(&state)),
+    };
+    emit_state(app);
+    Ok(result)
+}
+
+pub fn no_audio_message(state: &AppState) -> String {
+    match &state.audio_error {
+        Some(e) => format!("No audio output device: {e}"),
+        None => "No audio output device".into(),
+    }
+}
+
+pub fn library_dto(state: &AppState) -> LibraryDto {
+    let library = loaded_library(state);
+    let root = lock(&state.root).clone();
+    LibraryDto {
+        root: root.as_ref().map(|r| r.display().to_string()),
+        root_name: root
+            .as_ref()
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
+        scanning: state.scanning.load(Ordering::SeqCst),
+        generation: state.library_generation.load(Ordering::SeqCst),
+        audio_error: state.audio_error.clone(),
+        tracks: library.tracks.iter().map(TrackDto::from).collect(),
+    }
+}
+
+/// Serve `cover://localhost/<track id>` from the loaded library.
+pub fn cover_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
+    cover_response(&loaded_library(&app.state::<AppState>()), request_path)
+}
+
+/// The cover of the track whose id is the request path (`/<id>`), or 404.
+/// URLs carry the library generation, so caching them for long is safe.
+pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>> {
+    let cover = request_path
+        .trim_start_matches('/')
+        .parse::<TrackId>()
+        .ok()
+        .and_then(|id| library.get(id))
+        .and_then(|track| find_cover(&track.path));
+    let response = match cover {
+        Some(cover) => Response::builder()
+            .header(CONTENT_TYPE, cover.mime)
+            .header(CACHE_CONTROL, "max-age=31536000, immutable")
+            .body(cover.data),
+        None => Response::builder().status(404).body(Vec::new()),
+    };
+    response.expect("static response parts are valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use music_core::scan;
+    use music_core::testutil::{TestTags, solid_png, tag, write_wav};
+
+    use super::*;
+
+    #[test]
+    fn track_dto_is_camel_case_with_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Album/one.wav");
+        write_wav(&wav, 0.2, 440.0);
+        tag(
+            &wav,
+            &TestTags {
+                title: Some("One"),
+                album_artist: Some("Various"),
+                ..Default::default()
+            },
+        );
+        let library = scan(dir.path(), None, |_, _| {});
+
+        let v = serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap();
+        assert_eq!(v["file"], "one.wav");
+        assert_eq!(v["title"], "One");
+        assert_eq!(v["albumArtist"], "Various");
+        assert_eq!(v["folder"], "Album");
+        assert!(v["durationMs"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn cover_response_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
+        let library = scan(dir.path(), None, |_, _| {});
+
+        assert_eq!(cover_response(&library, "/999").status(), 404);
+        assert_eq!(cover_response(&library, "/abc").status(), 404);
+        let response = cover_response(&library, "/0");
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "image/png");
+        assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
+    }
+}

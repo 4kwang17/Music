@@ -1,0 +1,152 @@
+//! Commands the UI calls through `invoke`. They are `async` so they run off
+//! the main thread; engine operations go through [`with_engine`], which also
+//! reports the new state.
+
+use std::time::Duration;
+
+use music_core::{Jump, PlayerState, Repeat, TrackId};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::backend::{self, AppState, LibraryDto, lock, with_engine};
+
+#[tauri::command]
+pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
+    Ok(backend::library_dto(&state))
+}
+
+/// Ask for a music folder and scan it. Returns `false` if the dialog was cancelled.
+#[tauri::command]
+pub async fn choose_folder(app: AppHandle) -> Result<bool, String> {
+    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(false);
+    };
+    let folder = picked.into_path().map_err(|e| e.to_string())?;
+    backend::start_scan(&app, folder);
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let root = lock(&state.root).clone();
+    match root {
+        Some(root) => {
+            backend::start_scan(&app, root);
+            Ok(())
+        }
+        None => Err("Choose a music folder first".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn get_state(state: State<'_, AppState>) -> Result<PlayerState, String> {
+    match lock(&state.engine).as_ref() {
+        Some(engine) => Ok(engine.state()),
+        None => Err(backend::no_audio_message(&state)),
+    }
+}
+
+#[tauri::command]
+pub async fn play_context(
+    app: AppHandle,
+    track_ids: Vec<TrackId>,
+    start_index: usize,
+) -> Result<(), String> {
+    with_engine(&app, |e| e.play_context(track_ids, start_index))
+}
+
+#[tauri::command]
+pub async fn toggle_play(app: AppHandle) -> Result<(), String> {
+    with_engine(&app, |e| {
+        e.toggle_play();
+    })
+}
+
+#[tauri::command]
+pub async fn next_track(app: AppHandle) -> Result<(), String> {
+    with_engine(&app, |e| e.next())
+}
+
+#[tauri::command]
+pub async fn previous_track(app: AppHandle) -> Result<(), String> {
+    with_engine(&app, |e| e.previous())
+}
+
+#[tauri::command]
+pub async fn stop(app: AppHandle) -> Result<(), String> {
+    with_engine(&app, |e| e.stop())
+}
+
+#[tauri::command]
+pub async fn seek(app: AppHandle, position_ms: u64) -> Result<(), String> {
+    with_engine(&app, |e| e.seek(Duration::from_millis(position_ms)))
+}
+
+#[tauri::command]
+pub async fn set_volume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    volume: f32,
+) -> Result<(), String> {
+    let volume = with_engine(&app, |e| {
+        e.set_volume(volume);
+        e.volume()
+    })?;
+    update_settings(&state, |s| s.volume = volume);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_shuffle(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    with_engine(&app, |e| e.set_shuffle(on))?;
+    update_settings(&state, |s| s.shuffle = on);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_repeat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: Repeat,
+) -> Result<(), String> {
+    with_engine(&app, |e| e.set_repeat(mode))?;
+    update_settings(&state, |s| s.repeat = mode);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn play_next(app: AppHandle, track_ids: Vec<TrackId>) -> Result<(), String> {
+    with_engine(&app, |e| e.play_next(&track_ids))
+}
+
+#[tauri::command]
+pub async fn add_to_queue(app: AppHandle, track_ids: Vec<TrackId>) -> Result<(), String> {
+    with_engine(&app, |e| e.add_to_queue(&track_ids))
+}
+
+#[tauri::command]
+pub async fn remove_from_queue(app: AppHandle, index: usize) -> Result<(), String> {
+    with_engine(&app, |e| e.remove_from_queue(index))
+}
+
+#[tauri::command]
+pub async fn clear_queue(app: AppHandle) -> Result<(), String> {
+    with_engine(&app, |e| e.clear_queue())
+}
+
+#[tauri::command]
+pub async fn jump_to_queue(app: AppHandle, index: usize) -> Result<(), String> {
+    with_engine(&app, |e| e.jump(Jump::Queue(index)))
+}
+
+#[tauri::command]
+pub async fn jump_to_context(app: AppHandle, order_index: usize) -> Result<(), String> {
+    with_engine(&app, |e| e.jump(Jump::Context(order_index)))
+}
+
+fn update_settings(state: &AppState, change: impl FnOnce(&mut backend::Settings)) {
+    change(&mut lock(&state.settings));
+    state
+        .settings_dirty
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}

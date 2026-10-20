@@ -1,0 +1,61 @@
+// No console window in release builds on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod backend;
+mod commands;
+mod settings;
+
+use tauri::{Manager, RunEvent};
+
+fn main() {
+    let app = tauri::Builder::default()
+        // Must be first: a second launch focuses this window instead of starting another player.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            // Reading tags can take a moment; keep it off the webview's thread.
+            std::thread::spawn(move || responder.respond(backend::cover_response_for(&app, &path)));
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_library,
+            commands::choose_folder,
+            commands::rescan,
+            commands::get_state,
+            commands::play_context,
+            commands::toggle_play,
+            commands::next_track,
+            commands::previous_track,
+            commands::stop,
+            commands::seek,
+            commands::set_volume,
+            commands::set_shuffle,
+            commands::set_repeat,
+            commands::play_next,
+            commands::add_to_queue,
+            commands::remove_from_queue,
+            commands::clear_queue,
+            commands::jump_to_queue,
+            commands::jump_to_context,
+        ])
+        .setup(|app| {
+            backend::setup(app.handle())?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start Music Player");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            backend::save_settings_if_dirty(&app.state::<backend::AppState>());
+        }
+    });
+}
