@@ -47,6 +47,7 @@ fn main() {
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
+            commands::set_lossless,
             commands::get_playlists,
             commands::create_playlist,
             commands::add_to_playlist,

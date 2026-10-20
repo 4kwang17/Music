@@ -214,9 +214,13 @@ pub async fn check_playlist_name(
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
     pub views: Views,
     pub appearance: Appearance,
+    pub lossless: bool,
+    /// Exclusive output exists only on Windows for now.
+    pub lossless_available: bool,
 }
 
 fn settings_dto(state: &AppState) -> SettingsDto {
@@ -224,6 +228,8 @@ fn settings_dto(state: &AppState) -> SettingsDto {
     SettingsDto {
         views: settings.views.clone(),
         appearance: settings.appearance,
+        lossless: settings.lossless,
+        lossless_available: cfg!(windows),
     }
 }
 
@@ -245,6 +251,18 @@ pub async fn set_appearance(
     update_settings(&state, |settings| settings.appearance = appearance);
     backend::apply_color_mode(&app, appearance.color_mode);
     backend::save_settings_now(&state).map_err(|e| format!("Couldn't save the appearance: {e}"))?;
+    Ok(settings_dto(&state))
+}
+
+/// Play exclusively and bit-perfect, or through the system mixer. Saved at once.
+#[tauri::command]
+pub async fn set_lossless(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.lossless = on);
+    // Without a sound output there is nothing to switch, but the choice is kept.
+    let _ = with_engine(&app, |e| e.set_lossless(on));
+    let saved = backend::save_settings_now(&state);
+    saved.map_err(|_| "Couldn't save the Lossless setting".to_string())?;
     Ok(settings_dto(&state))
 }
 
@@ -372,4 +390,21 @@ fn update_settings(state: &AppState, change: impl FnOnce(&mut backend::Settings)
     state
         .settings_dirty
         .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use music_core::Library;
+
+    use super::*;
+
+    #[test]
+    fn settings_dto_reports_lossless() {
+        let state = backend::test_state(Library::default(), 1);
+        lock(&state.settings).lossless = true;
+        let v = serde_json::to_value(settings_dto(&state)).unwrap();
+        assert_eq!(v["lossless"], true);
+        assert_eq!(v["losslessAvailable"], cfg!(windows));
+        assert!(v["appearance"].is_object());
+    }
 }

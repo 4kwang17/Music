@@ -284,7 +284,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
     let (engine, audio_error) = match AudioOutput::open_default() {
         Ok(output) => {
-            let mut engine = Engine::new(Arc::new(Library::default()), output);
+            let mut engine = with_exclusive(Engine::new(Arc::new(Library::default()), output));
+            engine.set_lossless(settings.lossless);
             engine.set_volume(settings.volume);
             engine.set_shuffle(settings.shuffle);
             engine.set_repeat(settings.repeat);
@@ -416,6 +417,21 @@ pub fn start_ticker(app: AppHandle) {
             }
         }
     });
+}
+
+/// Let the engine play exclusively when Lossless is on (Windows only).
+#[cfg(windows)]
+fn with_exclusive(engine: Engine) -> Engine {
+    use music_core::ExclusiveOutput;
+    use music_core::exclusive::wasapi_opener;
+
+    let exclusive = ExclusiveOutput::new(wasapi_opener());
+    engine.with_exclusive(exclusive, Box::new(AudioOutput::open_default))
+}
+
+#[cfg(not(windows))]
+fn with_exclusive(engine: Engine) -> Engine {
+    engine
 }
 
 pub fn save_settings_if_dirty(state: &AppState) {

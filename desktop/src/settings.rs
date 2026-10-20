@@ -17,6 +17,9 @@ pub struct Settings {
     pub repeat: Repeat,
     pub views: Views,
     pub appearance: Appearance,
+    /// Play through the sound device exclusively, bit-perfect (Windows).
+    #[serde(deserialize_with = "or_default")]
+    pub lossless: bool,
 }
 
 impl Default for Settings {
@@ -28,6 +31,7 @@ impl Default for Settings {
             repeat: Repeat::Off,
             views: Views::default(),
             appearance: Appearance::default(),
+            lossless: false,
         }
     }
 }
@@ -231,6 +235,24 @@ mod tests {
     }
 
     #[test]
+    fn lossless_round_trips() {
+        assert!(!Settings::default().lossless);
+        let settings = Settings { lossless: true, ..Settings::default() };
+        let text = serde_json::to_string(&settings).unwrap();
+        assert!(text.contains(r#""lossless": true"#) || text.contains(r#""lossless":true"#));
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_bad_lossless_value_reads_as_off() {
+        let json = r#"{"libraryDir":"D:\\Music","lossless":"yes","views":{"albums":"list"}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(!settings.lossless);
+        assert_eq!(settings.library_dir, Some(PathBuf::from(r"D:\Music")));
+        assert_eq!(settings.views.albums, View::List);
+    }
+
+    #[test]
     fn parse_appearance_refuses_unknown_ids() {
         let parsed = parse_appearance("light", "violet", "dj").unwrap();
         let ids = (parsed.color_mode, parsed.accent, parsed.look);
@@ -300,6 +322,7 @@ mod tests {
                 look: Look::Vinyl,
                 ..Appearance::default()
             },
+            lossless: true,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
