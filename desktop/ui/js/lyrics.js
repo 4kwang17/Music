@@ -50,6 +50,8 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const $ = (id) => root.getElementById(id);
   const view = $("lyrics-view");
   const stage = view.querySelector(".lv-stage");
+  const backdrop = view.querySelector(".lv-backdrop");
+  const closeButton = view.querySelector(".lv-close");
   const boxes = [$("lyrics-panel").querySelector(".lyrics-lines"), view.querySelector(".lyrics-lines")];
   const pausedUntil = new Map(boxes.map((box) => [box, 0]));
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -144,7 +146,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       if (SCROLL_KEYS.has(e.key)) pause();
     });
   }
-  view.querySelector(".lv-close").addEventListener("click", () => closeView());
+  closeButton.addEventListener("click", () => closeView());
 
   /** Where the full view grows from: the lyrics in the panel, else the panel's tabs, else nowhere. */
   function source() {
@@ -178,11 +180,17 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     const fade = opening
       ? [{ opacity: 0 }, { opacity: 1, offset: 0.6 }, { opacity: 1 }]
       : [{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }];
+    // The window starts out the panel's own color, and the cover's colors come in as it grows.
+    const panelColor = { backgroundColor: getComputedStyle($("panel")).backgroundColor };
+    const viewColor = { backgroundColor: getComputedStyle(view).backgroundColor };
+    const blend = { ...timing, easing: opening ? "ease-in-out" : "ease-out" };
     morphs = [
       view.animate([{ clipPath: a.clipPath }, { clipPath: b.clipPath }], timing),
+      view.animate(opening ? [panelColor, viewColor] : [viewColor, panelColor], blend),
+      backdrop.animate(opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], blend),
       // The lyrics and cover grow with the window.
       stage.animate([{ transform: a.transform }, { transform: b.transform }], timing),
-      ...[...stage.children].map((part) => part.animate(fade, timing)),
+      ...[...stage.children, closeButton].map((part) => part.animate(fade, timing)),
     ];
     morphs[0].onfinish = () => {
       if (!opening) view.hidden = true;
@@ -256,7 +264,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       returnFocus = document.activeElement;
       view.hidden = false;
       update(true);
-      view.querySelector(".lv-close").focus({ preventScroll: true });
+      closeButton.focus({ preventScroll: true });
       morph(true);
     },
     closeView,
