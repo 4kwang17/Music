@@ -51,6 +51,7 @@ const state = {
   appearance: normalizeAppearance(null), // color mode, accent and look (from the settings)
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
+  sound: { lossless: false, losslessAvailable: false },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
 };
@@ -203,7 +204,19 @@ const settings = createSettings(document, {
     run("set_view", { tab, view });
   },
   onAppearance: chooseAppearance,
+  onLossless: chooseLossless,
 });
+
+/** Lossless switched in Settings: lock the volume at once, then save. */
+async function chooseLossless(on) {
+  state.sound = { ...state.sound, lossless: on };
+  player.setLossless(on);
+  try {
+    await invoke("set_lossless", { on });
+  } catch {
+    toast("Couldn't save the Lossless setting");
+  }
+}
 
 /** A choice in Settings: show it at once, then save it. */
 async function chooseAppearance(appearance) {
@@ -299,6 +312,8 @@ async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
   state.views = loaded.views;
+  state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
+  player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
   await setAppearance(loaded.appearance);
 }
@@ -778,7 +793,7 @@ function clearSearch() {
 }
 
 $("folder-button").addEventListener("click", chooseFolder);
-$("settings-button").addEventListener("click", () => settings.open(state.views, state.appearance));
+$("settings-button").addEventListener("click", () => settings.open(state.views, state.appearance, state.sound));
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();

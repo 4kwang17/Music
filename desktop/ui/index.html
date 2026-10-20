@@ -180,7 +180,7 @@
               <svg class="icon"><use id="repeat-icon" href="#i-repeat" /></svg>
             </button>
           </div>
-          <div class="times"><span id="elapsed">0:00</span><span class="times-sep">/</span><span id="duration">--:--</span></div>
+          <div class="times"><span id="elapsed">0:00</span><span class="times-sep">/</span><span id="duration">--:--</span><span class="output-badge" id="output-badge" hidden></span></div>
         </div>
         <div class="player-volume">
           <button class="icon-button" id="mute-button" type="button" title="Mute">
@@ -232,6 +232,14 @@
           <div class="setting-row look-row">
             <span id="look-label">Look</span>
             <div class="look-tiles" id="look-tiles" role="radiogroup" aria-labelledby="look-label"></div>
+          </div>
+        </section>
+        <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>
+          <h3 class="settings-heading" id="sound-heading">Sound</h3>
+          <div class="setting-row switch-row">
+            <label for="lossless">Lossless (exclusive)</label>
+            <input class="switch" id="lossless" type="checkbox" role="switch" aria-describedby="lossless-help" />
+            <p class="setting-help" id="lossless-help">Plays songs exactly as they're stored, at their own sample rate and bit depth. Other apps can't play sound while Music Player has the speakers. Set the loudness on your speakers or DAC.</p>
           </div>
         </section>
         <section class="settings-section" aria-labelledby="views-heading">

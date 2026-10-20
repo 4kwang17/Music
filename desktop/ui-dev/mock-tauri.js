@@ -58,6 +58,7 @@
     repeat: "off",
     queue: [],
     upNext: [],
+    output: null,
   };
   let context = [];
   let pos = -1;
@@ -66,6 +67,20 @@
   // ?appearance=<json> (e.g. {"look":"dj","accent":"teal"}) is the saved appearance;
   // ?saveFails makes set_appearance fail.
   const appearance = { colorMode: "system", accent: "own", look: "dusk", ...JSON.parse(params.get("appearance") ?? "{}") };
+  // ?lossless starts with Lossless on; ?losslessFallback makes every song fall back to the shared
+  // output; ?noLossless is a system without exclusive output (a Mac).
+  let lossless = params.has("lossless");
+  const losslessAvailable = !params.has("noLossless");
+  const BUSY = "Lossless is off for this song: another app is using the speakers exclusively.";
+  const settingsDto = () => ({ views: { ...views }, appearance: { ...appearance }, lossless, losslessAvailable });
+  const showOutput = () => {
+    player.output =
+      !lossless || !losslessAvailable || player.current == null
+        ? null
+        : params.has("losslessFallback")
+          ? { mode: "shared", format: "44.1 kHz", reason: BUSY }
+          : { mode: "bitPerfect", format: "24-bit / 96 kHz", reason: null };
+  };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
   const photos = {
@@ -133,6 +148,8 @@
     player.playing = id != null;
     player.positionMs = 0;
     player.durationMs = id == null ? null : tracks[id]?.durationMs ?? null;
+    showOutput();
+    if (player.output?.mode === "shared") queueMicrotask(() => emit("player-error", { message: BUSY }));
   }
 
   const handlers = {
@@ -145,15 +162,20 @@
       tracks,
     }),
     get_state: () => structuredClone(player),
-    get_settings: () => ({ views: { ...views }, appearance: { ...appearance } }),
+    get_settings: settingsDto,
     set_view: ({ tab, view }) => {
       views[tab] = view;
-      return { views: { ...views }, appearance: { ...appearance } };
+      return settingsDto();
+    },
+    set_lossless: ({ on }) => {
+      lossless = on;
+      showOutput();
+      return settingsDto();
     },
     set_appearance: ({ colorMode, accent, look }) => {
       if (params.has("saveFails")) throw "Couldn't save the settings: Access is denied. (os error 5)";
       Object.assign(appearance, { colorMode, accent, look });
-      return { views: { ...views }, appearance: { ...appearance } };
+      return settingsDto();
     },
     pick_image: async () => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));

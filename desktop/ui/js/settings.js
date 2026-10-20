@@ -49,7 +49,7 @@ function buildChoices(root) {
   if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
 }
 
-export function createSettings(root, { onChange, onAppearance }) {
+export function createSettings(root, { onChange, onAppearance, onLossless }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
@@ -64,6 +64,10 @@ export function createSettings(root, { onChange, onAppearance }) {
   }
 
   backdrop.addEventListener("change", (e) => {
+    if (e.target.id === "lossless") {
+      onLossless(e.target.checked);
+      return;
+    }
     const input = e.target.closest("input[type=radio]");
     if (!input) return;
     if (input.name.startsWith("view-")) {
@@ -98,14 +102,17 @@ export function createSettings(root, { onChange, onAppearance }) {
   return {
     isOpen: () => !backdrop.hidden,
     showAppearance,
-    /** Open showing `views` ("cards" or "list" for each tab) and `appearance`. */
-    open(views, appearance) {
+    /** Open showing `views` ("cards" or "list" for each tab), `appearance` and
+     *  `sound` ({ lossless, losslessAvailable }). */
+    open(views, appearance, sound) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
         }
       }
       showAppearance(appearance);
+      $("sound").hidden = !sound.losslessAvailable;
+      $("lossless").checked = sound.lossless;
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;

@@ -5,6 +5,14 @@ import { formatTime } from "./format.js";
 
 const NEXT_REPEAT = { off: "all", all: "one", one: "off" };
 const SEEK_STEP_MS = 5000;
+const FULL_VOLUME = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
+
+/** The output badge's text for the player state's `output`. */
+function badgeText(output) {
+  if (output.mode === "bitPerfect") return `Bit-perfect · ${output.format}`;
+  if (output.mode === "exclusive") return `Exclusive · ${output.format}`;
+  return "Shared";
+}
 
 export function createPlayer(root, { run, onReveal }) {
   const $ = (id) => root.getElementById(id);
@@ -16,6 +24,7 @@ export function createPlayer(root, { run, onReveal }) {
   let state = null;
   let dragging = false;
   let volumeBeforeMute = 0.7;
+  let lossless = false;
   let coverKey; // undefined until the first render, so "nothing playing" is drawn too
 
   $("prev-button").title = `Previous (${mod}←)`;
@@ -123,10 +132,16 @@ export function createPlayer(root, { run, onReveal }) {
       $("repeat-button").title = `Repeat: ${repeat}`;
       $("repeat-icon").setAttribute("href", repeat === "one" ? "#i-repeat-one" : "#i-repeat");
 
-      if (player && document.activeElement !== volume) {
+      if (player && document.activeElement !== volume && !lossless) {
         volume.value = String(player.volume);
         showVolume(player.volume);
       }
+
+      const output = current == null ? null : player?.output;
+      const badge = $("output-badge");
+      badge.hidden = !output;
+      badge.textContent = output ? badgeText(output) : "";
+      badge.title = output?.reason ?? "";
 
       const duration = current == null ? null : player.durationMs;
       seek.disabled = !(duration > 0);
@@ -135,6 +150,17 @@ export function createPlayer(root, { run, onReveal }) {
         seek.value = String(player?.positionMs ?? 0);
         showPosition(player?.positionMs ?? 0, duration);
       }
+    },
+
+    /** Lossless plays at full volume: the slider shows 100% and is locked. */
+    setLossless(on) {
+      lossless = on;
+      volume.disabled = on;
+      $("mute-button").disabled = on;
+      volume.title = on ? FULL_VOLUME : "";
+      const shown = on ? 1 : (state?.volume ?? Number(volume.value));
+      volume.value = String(shown);
+      showVolume(shown);
     },
 
     renderPosition(positionMs, durationMs) {

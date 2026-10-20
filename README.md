@@ -51,6 +51,11 @@ Settings also changes how the app looks, at once and remembered:
   song's cover glows behind frosted panels), Studio, Vinyl, Neon, Future, DJ, Material Grey,
   Japanese Anime and Blue Archive.
 
+**Lossless:** on Windows, Settings → Sound → Lossless (exclusive) plays songs exactly as they're stored,
+at their own sample rate and bit depth. Other apps can't play sound meanwhile, and the volume is set on
+your speakers or DAC. The badge in the player shows Bit-perfect, Exclusive (MP3 and AAC), or Shared when
+a song couldn't take the speakers.
+
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
 into the music files, so other players see them too. When editing several songs, only the fields you
