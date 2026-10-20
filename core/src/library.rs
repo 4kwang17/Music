@@ -6,7 +6,7 @@ use lofty::prelude::*;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
-use crate::TrackId;
+use crate::{TrackId, cache};
 
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
 
@@ -45,8 +45,10 @@ impl Library {
 
 /// Recursively collect every supported audio file under `root` and read its tags.
 ///
-/// `progress(done, total)` is called after each file is read.
-pub fn scan(root: &Path, _cache: Option<&Path>, mut progress: impl FnMut(usize, usize)) -> Library {
+/// With a `cache` file, tags of files whose modification time and size are
+/// unchanged are reused, and the cache is rewritten afterwards.
+/// `progress(done, total)` is called after each file.
+pub fn scan(root: &Path, cache: Option<&Path>, mut progress: impl FnMut(usize, usize)) -> Library {
     let paths: Vec<PathBuf> = WalkDir::new(root)
         .follow_links(true)
         .into_iter()
@@ -55,12 +57,29 @@ pub fn scan(root: &Path, _cache: Option<&Path>, mut progress: impl FnMut(usize, 
         .map(|e| e.into_path())
         .collect();
 
+    let cached = cache.map(|c| cache::load(c, root)).unwrap_or_default();
+    let mut entries = Vec::new();
+
     let total = paths.len();
     let mut tracks: Vec<Track> = paths
         .into_iter()
         .enumerate()
         .map(|(i, path)| {
-            let meta = read_meta(&path);
+            let stamp = cache.and_then(|_| cache::stamp(&path));
+            let meta = match (stamp, cached.get(&path)) {
+                (Some((mtime_ms, size)), Some(e)) if e.mtime_ms == mtime_ms && e.size == size => {
+                    e.meta.clone()
+                }
+                _ => read_meta(&path),
+            };
+            if let Some((mtime_ms, size)) = stamp {
+                entries.push(cache::Entry {
+                    path: path.clone(),
+                    mtime_ms,
+                    size,
+                    meta: meta.clone(),
+                });
+            }
             progress(i + 1, total);
             let folder = path
                 .parent()
@@ -70,6 +89,11 @@ pub fn scan(root: &Path, _cache: Option<&Path>, mut progress: impl FnMut(usize, 
             Track { id: 0, path, folder, meta }
         })
         .collect();
+
+    if let Some(cache_path) = cache {
+        // Best effort: the next scan just reads every file again.
+        let _ = cache::save(cache_path, root, entries);
+    }
 
     tracks.sort_by_cached_key(sort_key);
     for (i, track) in tracks.iter_mut().enumerate() {

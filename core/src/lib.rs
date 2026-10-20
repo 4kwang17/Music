@@ -1,5 +1,6 @@
 //! Library scanning and playback logic shared by the terminal and desktop players.
 
+mod cache;
 pub mod library;
 pub mod queue;
 #[cfg(any(test, feature = "test-util"))]
