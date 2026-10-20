@@ -175,6 +175,23 @@
       playlistsChanged();
       return playlistsDto();
     },
+    move_in_playlist: ({ name, positions, to, revision }) => {
+      const playlist = playlistNamed(name);
+      // ?moveStale: someone else changed the playlist first (here, reversed it).
+      if (params.has("moveStale")) {
+        playlist.entries.reverse();
+        playlist.revision = revise();
+      }
+      if (playlist.revision !== revision) throw "The playlist changed. Try again";
+      const moved = playlist.entries.filter((_, i) => positions.includes(i));
+      const rest = playlist.entries.filter((_, i) => !positions.includes(i));
+      if (to > rest.length) throw "The playlist changed. Try again";
+      rest.splice(to, 0, ...moved);
+      playlist.entries = rest;
+      playlist.revision = revise();
+      playlistsChanged();
+      return playlistsDto();
+    },
     rename_playlist: ({ name, newName }) => {
       const playlist = playlistNamed(name);
       const renamed = checkName(newName, name);

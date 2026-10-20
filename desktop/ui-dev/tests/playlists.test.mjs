@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { addedMessage, playlistGroups } from "../../ui/js/playlists.js";
+import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "../../ui/js/playlists.js";
 
 const song = (id, album, durationMs) => ({
   id,
@@ -66,4 +66,24 @@ test("addedMessage covers added, partly skipped and all skipped", () => {
   );
   assert.equal(addedMessage("Rainy days", { added: 0, skipped: 3 }), "Rainy days already has these songs");
   assert.equal(addedMessage("Rainy days", { added: 0, skipped: 1 }), "Rainy days already has this song");
+});
+
+test("moveTarget turns a drop gap into the index in the list without the moved songs", () => {
+  assert.equal(moveTarget([1, 3], 0), 0);
+  assert.equal(moveTarget([1, 3], 2), 1);
+  assert.equal(moveTarget([1, 3], 5), 3);
+});
+
+test("nudgeTarget moves the selection one place and stops at the ends", () => {
+  assert.equal(nudgeTarget([2], -1, 5), 1);
+  assert.equal(nudgeTarget([0], -1, 5), null);
+  assert.equal(nudgeTarget([1, 2], 1, 5), 2);
+  assert.equal(nudgeTarget([3, 4], 1, 5), null);
+});
+
+test("keepsOrder tells a move that changes nothing", () => {
+  assert.equal(keepsOrder([1, 2], 1), true); // dropped just above or below itself
+  assert.equal(keepsOrder([0], 0), true);
+  assert.equal(keepsOrder([1, 2], 2), false);
+  assert.equal(keepsOrder([1, 3], 1), false); // gathering rows apart changes the order
 });

@@ -338,6 +338,26 @@ button {
   background: var(--select);
 }
 
+/* Dragging a playlist's rows: the line marks where they'll go. */
+.tl-scroll.dragging {
+  cursor: grabbing;
+}
+
+.tl-scroll.dragging .row:not(.selected):hover {
+  background: none;
+}
+
+.drop-line {
+  position: absolute;
+  right: 8px;
+  left: 8px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .tl-scroll:focus-visible .row.focused {
   box-shadow: inset 2px 0 0 var(--accent);
 }

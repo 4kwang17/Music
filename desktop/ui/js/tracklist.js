@@ -3,11 +3,15 @@
 // Several songs can be selected: Ctrl/⌘-click toggles, Shift-click selects a range.
 // Rows are told apart by `key` (the song id unless given), so a playlist can
 // list a song twice; a row whose `id` is null is a song that wasn't found.
+// With `onMove`, rows given as movable can be dragged into another order.
 
 import { formatTime } from "./format.js";
 
 export const ROW_HEIGHT = 32;
 const OVERSCAN = 6;
+const DRAG_START = 4; // px a press moves before it's a drag rather than a click
+const DRAG_EDGE = ROW_HEIGHT; // dragging this near the top or bottom scrolls
+const DRAG_SCROLL = 12; // px per frame
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -32,7 +36,7 @@ function compareBy(key, dir) {
   };
 }
 
-export function createTrackList(root, { onPlay, onMenu }) {
+export function createTrackList(root, { onPlay, onMenu, onMove }) {
   const head = root.querySelector(".tl-head");
   const scroller = root.querySelector(".tl-scroll");
   const spacer = root.querySelector(".tl-spacer");
@@ -50,6 +54,13 @@ export function createTrackList(root, { onPlay, onMenu }) {
   let playing = false;
   let frame = 0;
   const pool = [];
+  let movable = false; // the rows can be dragged into another order
+  let drag = null; // a press on a row, until it's released: maybe a drag
+  let justDragged = false; // the click that ends a drag isn't a click on a row
+  const dropLine = document.createElement("div");
+  dropLine.className = "drop-line";
+  dropLine.hidden = true;
+  spacer.append(dropLine);
 
   function rebuild() {
     const focusKey = view[focus]?.key;
@@ -168,9 +179,81 @@ export function createTrackList(root, { onPlay, onMenu }) {
     }
   }
 
+  /** Rows move only in their own order: not sorted, not searched. */
+  const canMove = () => Boolean(onMove) && movable && !sortKey && !query;
+
+  // Dragging rows: a press becomes a drag once it moves DRAG_START px; the
+  // selected rows (or the pressed one, if it isn't selected) then go where a
+  // line shows, a gap from 0 (above the first row) to the row count.
+  rowsEl.addEventListener("pointerdown", (e) => {
+    const index = rowIndex(e);
+    if (index < 0 || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || !canMove()) return;
+    drag = { startX: e.clientX, startY: e.clientY, y: e.clientY, index, active: false, gap: 0, frame: 0 };
+    addEventListener("pointermove", onDragMove);
+    addEventListener("pointerup", endDrag);
+    addEventListener("pointercancel", endDrag);
+    addEventListener("blur", endDrag);
+    addEventListener("keydown", onDragKey, true);
+  });
+
+  function onDragMove(e) {
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_START) return;
+      drag.active = true;
+      if (!selection.has(view[drag.index].key)) selectOnly(drag.index);
+      scroller.classList.add("dragging");
+      render();
+      drag.frame = requestAnimationFrame(scrollNearEdges);
+    }
+    drag.y = e.clientY;
+    showGap();
+  }
+
+  function showGap() {
+    const y = drag.y - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    drag.gap = Math.max(0, Math.min(view.length, Math.round(y / ROW_HEIGHT)));
+    dropLine.style.top = `${drag.gap * ROW_HEIGHT}px`;
+    dropLine.hidden = false;
+  }
+
+  function scrollNearEdges() {
+    const box = scroller.getBoundingClientRect();
+    if (drag.y < box.top + DRAG_EDGE) scroller.scrollTop -= DRAG_SCROLL;
+    else if (drag.y > box.bottom - DRAG_EDGE) scroller.scrollTop += DRAG_SCROLL;
+    showGap();
+    drag.frame = requestAnimationFrame(scrollNearEdges);
+  }
+
+  // Esc drops nothing.
+  function onDragKey(e) {
+    if (e.key !== "Escape" || !drag.active) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endDrag(e);
+  }
+
+  function endDrag(e) {
+    removeEventListener("pointermove", onDragMove);
+    removeEventListener("pointerup", endDrag);
+    removeEventListener("pointercancel", endDrag);
+    removeEventListener("blur", endDrag);
+    removeEventListener("keydown", onDragKey, true);
+    const { active, gap } = drag;
+    cancelAnimationFrame(drag.frame);
+    drag = null;
+    if (!active) return; // a click
+    dropLine.hidden = true;
+    scroller.classList.remove("dragging");
+    justDragged = true;
+    setTimeout(() => {
+      justDragged = false;
+    });
+    if (e.type === "pointerup") onMove(api.selectedKeys(), gap);
+  }
+
   rowsEl.addEventListener("click", (e) => {
     const index = rowIndex(e);
-    if (index < 0) return;
+    if (index < 0 || justDragged) return;
     const toggle = e.ctrlKey || e.metaKey;
     if (e.shiftKey) {
       selectRange(anchor >= 0 ? anchor : index, index, toggle);
@@ -204,8 +287,12 @@ export function createTrackList(root, { onPlay, onMenu }) {
   new ResizeObserver(scheduleRender).observe(scroller);
 
   const api = {
-    /** Replace the songs; keeps the search, sort and scroll position. */
-    setTracks(list) {
+    /**
+     * Replace the songs; keeps the search, sort and scroll position. With
+     * `movable`, they can be dragged into another order (see onMove).
+     */
+    setTracks(list, { movable: canBeMoved = false } = {}) {
+      movable = canBeMoved;
       // NFC, because macOS file names (and so untagged titles) are decomposed.
       tracks = list.map((t) => ({
         ...t,
@@ -267,12 +354,23 @@ export function createTrackList(root, { onPlay, onMenu }) {
       anchor = 0;
       render();
     },
-    /** Select the rows with `keys` that are in view (after a reload, for instance). */
-    setSelection(keys) {
+    /**
+     * Select the rows with `keys` that are in view (after a reload, for
+     * instance); with `reveal`, scroll them into view.
+     */
+    setSelection(keys, { reveal = false } = {}) {
       const wanted = new Set(keys);
       selection = new Set(view.filter((t) => wanted.has(t.key)).map((t) => t.key));
       focus = anchor = view.findIndex((t) => selection.has(t.key));
+      if (reveal && focus >= 0) {
+        ensureVisible(view.findLastIndex((t) => selection.has(t.key)));
+        ensureVisible(focus);
+      }
       render();
+    },
+    /** Whether the rows show in their own order: not sorted, not searched. */
+    inOrder() {
+      return !sortKey && !query;
     },
     /** Move the focus and select only that song. */
     moveSelection(delta) {

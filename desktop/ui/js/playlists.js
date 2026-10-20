@@ -39,3 +39,22 @@ export function addedMessage(name, { added, skipped }) {
   if (!skipped) return message;
   return `${message} (${skipped.toLocaleString()} ${skipped === 1 ? "was" : "were"} already in it)`;
 }
+
+/**
+ * Dropping the rows at `positions` into `gap` (0 to the row count): the `to`
+ * of move_in_playlist, an index in the list without the moved rows.
+ */
+export function moveTarget(positions, gap) {
+  return gap - positions.filter((p) => p < gap).length;
+}
+
+/** Alt+↑/↓: the `to` that moves the rows at `positions` one place, or null at the ends. */
+export function nudgeTarget(positions, delta, count) {
+  const to = Math.min(...positions) + delta;
+  return to < 0 || to > count - positions.length ? null : to;
+}
+
+/** Whether moving the rows at `positions` (ascending) to `to` leaves the order as it is. */
+export function keepsOrder(positions, to) {
+  return positions.every((p, i) => p === to + i);
+}

@@ -9,7 +9,7 @@ import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, gro
 import { hideMenu, showMenu } from "./menu.js";
 import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
-import { addedMessage, playlistGroups } from "./playlists.js";
+import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
 import { createSettings } from "./settings.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
@@ -45,6 +45,7 @@ const state = {
   scan: null, // { done, total } while scanning
   contextLabel: "Next from Library",
   saving: false, // an edit is being written
+  moving: false, // a playlist's songs are being moved
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   // Keys of the photos that exist, per kind.
@@ -195,6 +196,7 @@ const tracklist = createTrackList($("songs-view"), {
 const pageList = createTrackList($("detail"), {
   onPlay: (ids, index) => playFrom(ids, index, pageLabel()),
   onMenu: (track, index, x, y) => songMenu(pageList, track, index, x, y, pageLabel()),
+  onMove: (keys, gap) => moveRows(keys, moveTarget(keys, gap)),
 });
 
 const browser = createBrowser($("browse"), {
@@ -416,7 +418,7 @@ function showPage() {
   // A playlist lists its entries, songs not found included.
   const songs =
     kind === "playlists" ? group.rows : group.trackIds.map((id) => state.tracksById.get(id)).filter(Boolean);
-  pageList.setTracks(songs);
+  pageList.setTracks(songs, { movable: kind === "playlists" });
   $("detail-title").textContent = pageTitle();
   $("detail-subtitle").textContent = kind === "albums" ? group.artist : "";
   $("detail-subtitle").hidden = kind !== "albums";
@@ -537,6 +539,32 @@ async function removeFromPlaylist() {
   // When it changed meanwhile, show what's saved.
   if (playlists) setPlaylists(playlists);
   else loadPlaylists();
+}
+
+/** Move the open playlist's rows at `positions` to `to`, an index in the list without them. */
+async function moveRows(positions, to) {
+  if (state.moving || to == null || keepsOrder(positions, to)) return;
+  const { group } = state.page;
+  state.moving = true;
+  try {
+    const playlists = await run("move_in_playlist", {
+      name: group.name,
+      positions,
+      to,
+      revision: group.revision,
+    });
+    if (!playlists) {
+      loadPlaylists();
+      return;
+    }
+    setPlaylists(playlists);
+    // The moved songs stay selected, at their new places.
+    if (state.page?.kind === "playlists" && state.page.group.name === group.name) {
+      pageList.setSelection(positions.map((_, i) => to + i), { reveal: true });
+    }
+  } finally {
+    state.moving = false;
+  }
 }
 
 async function changePhoto(kind, group) {
@@ -740,6 +768,15 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Delete" && state.page?.kind === "playlists") {
     e.preventDefault();
     removeFromPlaylist();
+    return;
+  }
+  // Alt+↑/↓ moves them one place, while the songs show in playlist order.
+  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && state.page?.kind === "playlists") {
+    e.preventDefault();
+    const keys = pageList.selectedKeys();
+    if (keys.length && pageList.inOrder()) {
+      moveRows(keys, nudgeTarget(keys, e.key === "ArrowDown" ? 1 : -1, pageList.total()));
+    }
     return;
   }
   // Space always plays or pauses, even right after clicking a button
