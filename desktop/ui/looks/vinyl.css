@@ -1,0 +1,122 @@
+/* Vinyl: record-store warmth. A bookish serif for titles, paper and
+   espresso, near-square corners, and album covers as sleeves with the
+   record peeking out. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: Constantia, Georgia, "Iowan Old Style", Palatino, "Batang", "Yu Mincho",
+    "AppleMyungjo", "Hiragino Mincho ProN", serif;
+  --font-numbers: var(--font-ui);
+
+  --bg: #f2ebe0;
+  --surface: #faf6ef;
+  --raised: #e8dfd1;
+  --line: #dccfbb;
+  --text: #2a1f17;
+  --muted: #6b5a4a;
+  --look-accent: #8c2a2a;
+  --look-on-accent: #fff6ea;
+  --select: color-mix(in srgb, var(--accent) 11%, transparent);
+  --menu-shadow: 0 8px 24px rgba(60, 40, 20, 0.18);
+  --backdrop: rgba(40, 26, 14, 0.4);
+  --thumb: #fffaf2;
+  --thumb-ring: color-mix(in srgb, var(--accent) 35%, transparent);
+  --horizon: linear-gradient(90deg, #c9a46a, var(--accent));
+
+  --radius-small: 2px;
+  --radius: 2px;
+  --radius-large: 2px;
+  --radius-dialog: 3px;
+
+  --grain: rgba(80, 50, 20, 0.05);
+  --label: var(--accent);
+  --disc-rim: 0 0 0 0 transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18120e;
+    --surface: #211912;
+    --raised: #2b2118;
+    --line: #3a2c20;
+    --text: #f3e9da;
+    --muted: #b9a58c;
+    --look-accent: #e0b04a;
+    --look-on-accent: #1e1508;
+    --select: color-mix(in srgb, var(--accent) 14%, transparent);
+    --menu-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    --backdrop: rgba(0, 0, 0, 0.5);
+    --thumb: #f3e9da;
+    --horizon: linear-gradient(90deg, #8a6a3a, var(--accent));
+    --grain: rgba(255, 230, 190, 0.03);
+    /* A record on espresso needs its edge picked out. */
+    --disc-rim: 0 0 0 1px rgba(255, 240, 220, 0.14);
+  }
+}
+
+/* A faint paper grain */
+body {
+  background-image: radial-gradient(var(--grain) 1px, transparent 1.2px);
+  background-size: 3px 3px;
+}
+
+.page-title,
+.np-title,
+.card-title,
+.group-name,
+.folder-name {
+  font-family: var(--font-record);
+  letter-spacing: 0.005em;
+}
+
+/* Sleeves: the record sits behind the cover and peeks out on the right. */
+.album-card .card-picture {
+  width: 88%;
+  overflow: visible;
+}
+
+.album-card .card-picture::after,
+.page-cover:not(.round)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 3%;
+  left: 12%;
+  width: 94%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #1a1410 0 3%, var(--label) 3.5% 17%, #0c0c0c 17.5% 19%, transparent 19.5%),
+    repeating-radial-gradient(circle, #131313 0 1.5px, #1f1f1f 1.5px 3px);
+  box-shadow: var(--disc-rim), 0 4px 12px rgba(0, 0, 0, 0.25);
+  transition: transform 0.25s ease;
+}
+
+.page-cover:not(.round) {
+  overflow: visible;
+}
+
+/* The page's record slides further out, into the gap before the title. */
+.page-cover:not(.round)::after {
+  left: 24%;
+}
+
+.page-head {
+  gap: 52px;
+}
+
+.album-card:hover .card-picture::after {
+  transform: translateX(7%);
+}
+
+.card-picture,
+.page-cover {
+  box-shadow: 0 2px 6px rgba(40, 26, 14, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-card .card-picture::after {
+    transition: none;
+  }
+}

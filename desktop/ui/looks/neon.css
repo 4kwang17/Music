@@ -1,0 +1,87 @@
+/* Neon: night-club contrast. Bold condensed type, and one vivid accent that
+   glows: the playing song, the playback line, the main buttons. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", "Avenir Next Condensed",
+    "Bahnschrift", "Segoe UI", "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans",
+    sans-serif;
+  --font-numbers: "Bahnschrift", "Avenir Next", var(--font-ui);
+
+  --bg: #ffffff;
+  --surface: #f6f4fb;
+  --raised: #ece8f7;
+  --line: #dcd5ee;
+  --text: #0d0a14;
+  --muted: #5a5370;
+  --look-accent: #c8006f;
+  --look-on-accent: #ffffff;
+  --select: color-mix(in srgb, var(--accent) 10%, transparent);
+  --menu-shadow: 0 10px 30px rgba(13, 10, 20, 0.16);
+  --backdrop: rgba(13, 10, 20, 0.4);
+  --thumb: #ffffff;
+  --thumb-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --horizon: linear-gradient(var(--accent), var(--accent));
+
+  --radius-small: 6px;
+  --radius: 8px;
+  --radius-large: 8px;
+  --radius-dialog: 10px;
+
+  --glow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
+  --glow-text: 0 0 8px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #07060b;
+    --surface: #0f0d16;
+    --raised: #18152a;
+    --line: #2a2540;
+    --text: #f7f3ff;
+    --muted: #a59cc0;
+    --look-accent: #ff2e97;
+    --look-on-accent: #14000b;
+    --select: color-mix(in srgb, var(--accent) 16%, transparent);
+    --menu-shadow: 0 10px 34px rgba(0, 0, 0, 0.7);
+    --backdrop: rgba(0, 0, 0, 0.6);
+    --thumb: #ffffff;
+    --glow: 0 0 18px color-mix(in srgb, var(--accent) 65%, transparent);
+    --glow-text: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+}
+
+.page-title,
+.np-title,
+.folder-name,
+.card-title {
+  font-family: var(--font-record);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.button-primary,
+.horizon::-webkit-slider-runnable-track {
+  box-shadow: var(--glow);
+}
+
+.row.current .title,
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--accent);
+  text-shadow: var(--glow-text);
+}
+
+.row.current .bars i {
+  box-shadow: var(--glow);
+}
+
+.play-button {
+  box-shadow: var(--glow);
+}
+
+.cell.time,
+.times {
+  font-family: var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
