@@ -14,6 +14,8 @@ const MIN_INTERVAL: Duration = Duration::from_millis(1000);
 /// How far a match's length may be from the song's.
 const LENGTH_TOLERANCE_S: f64 = 3.0;
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// LRCLIB answers "busy, retry in a moment" now and then.
+const BUSY_RETRY: Duration = Duration::from_secs(2);
 
 /// What a lookup needs to know about a song.
 #[derive(Clone, Debug, PartialEq)]
@@ -156,7 +158,17 @@ impl Lrclib {
         }
     }
 
+    /// A request; a "busy" answer (503, 429) is tried once more after a short wait.
     fn request(&self, path: &str, query: &[(&str, String)]) -> Result<(u16, String), LookupError> {
+        let answer = self.send(path, query)?;
+        if matches!(answer.0, 429 | 503) {
+            self.clock.sleep(BUSY_RETRY);
+            return self.send(path, query);
+        }
+        Ok(answer)
+    }
+
+    fn send(&self, path: &str, query: &[(&str, String)]) -> Result<(u16, String), LookupError> {
         {
             let mut last = self.last_request_ms.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(previous) = *last {
@@ -308,6 +320,22 @@ mod tests {
         assert_eq!(client.get(&track("Song", Some(1000))), Err(LookupError::Server(500)));
         let nowhere = Lrclib::new("http://127.0.0.1:9", FakeClock::new());
         assert!(matches!(nowhere.get(&track("Song", Some(1000))), Err(LookupError::Network(_))));
+    }
+
+    #[test]
+    fn a_busy_answer_is_retried_once_after_two_seconds() {
+        let busy = r#"{"message":"The server is busy, please retry in a moment","statusCode":503}"#;
+        let (url, requests) = fake_server(vec![(503, busy.into()), (200, hit(7, 200.0, true))]);
+        let clock = FakeClock::new();
+        let client = Lrclib::new(&url, clock.clone());
+        assert_eq!(client.get(&track("Song", Some(200_000))).unwrap().map(|f| f.id), Some(7));
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        assert!(clock.sleeps().contains(&Duration::from_secs(2)), "{:?}", clock.sleeps());
+
+        let (url, requests) = fake_server(vec![(429, "{}".into()), (429, "{}".into())]);
+        let client = Lrclib::new(&url, FakeClock::new());
+        assert_eq!(client.get(&track("Song", Some(200_000))), Err(LookupError::Server(429)));
+        assert_eq!(requests.lock().unwrap().len(), 2, "only one retry");
     }
 
     #[test]
