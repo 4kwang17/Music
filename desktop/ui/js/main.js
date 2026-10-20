@@ -1,6 +1,6 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { invoke, listen, setPhotoVersion } from "./api.js";
+import { coverUrl, invoke, listen, photoVersion, setPhotoVersion } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
@@ -8,7 +8,7 @@ import { createEditor, problemLines } from "./editor.js";
 import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
-import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
+import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
@@ -39,6 +39,7 @@ const state = {
   library: null,
   lyricsTrack: undefined, // the song whose lyrics are shown; undefined until the first render
   lyricsKey: undefined, // that song and its tags
+  lyricsCoverKey: undefined, // that song, scan and photo version, for the full view's cover
   tracksById: new Map(),
   groups: { albums: [], artists: [], genres: [], playlists: [] },
   playlists: { playlists: [], unreadable: [] }, // as the backend last gave them
@@ -485,6 +486,14 @@ try {
   // Up next stays.
 }
 
+/** The song, then up to three more from its album, whose covers can stand in for its own. */
+function coverIdsFor(id, track) {
+  if (!track?.album?.trim() || !state.library) return [id];
+  const album = albumKeyOf(track);
+  const others = state.library.tracks.filter((t) => t.id !== id && albumKeyOf(t) === album);
+  return [id, ...others.slice(0, 3).map((t) => t.id)];
+}
+
 function renderPlayer() {
   const current = state.player?.current ?? null;
   const playing = Boolean(state.player?.playing);
@@ -494,6 +503,11 @@ function renderPlayer() {
   upNext.render(state.player, state.tracksById, state.contextLabel);
   const track = state.tracksById.get(current);
   lyrics.setTrack(track);
+  const coverKey = current == null ? null : `${current}:${generation()}:${photoVersion()}`;
+  if (coverKey !== state.lyricsCoverKey) {
+    state.lyricsCoverKey = coverKey;
+    lyrics.setCover(current == null ? [] : coverIdsFor(current, track).map((id) => coverUrl(id, generation())));
+  }
   // Another song, or new tags for this one (lyrics are found by title, artist and album).
   const key = current == null ? null : [current, track?.title, track?.artist, track?.album].join(" ");
   if (key !== state.lyricsKey) {

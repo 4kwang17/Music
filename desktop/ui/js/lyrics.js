@@ -10,8 +10,10 @@ const MESSAGES = {
 };
 /** A hand scroll stops the lines following the song for this long. */
 const FOLLOW_PAUSE_MS = 5000;
-/** How long the full view takes to fade in or out (matches styles.css). */
-const VIEW_FADE_MS = 220;
+/** How long the full view takes to grow out of the panel, and to shrink back. */
+const VIEW_OPEN_MS = 420;
+const VIEW_CLOSE_MS = 320;
+const VIEW_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 
 function el(tag, className, text) {
@@ -47,6 +49,7 @@ export function sungIndex(lines, ms) {
 export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const $ = (id) => root.getElementById(id);
   const view = $("lyrics-view");
+  const stage = view.querySelector(".lv-stage");
   const boxes = [$("lyrics-panel").querySelector(".lyrics-lines"), view.querySelector(".lyrics-lines")];
   const pausedUntil = new Map(boxes.map((box) => [box, 0]));
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -60,7 +63,8 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   let frame = 0;
   let returnFocus = null;
   let viewOpen = false;
-  let hideTimer = 0;
+  let morphs = [];
+  let coverToken = 0;
 
   function content() {
     const parts = [];
@@ -142,11 +146,55 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   }
   view.querySelector(".lv-close").addEventListener("click", () => closeView());
 
+  /** Where the full view grows from: the lyrics in the panel, else the panel's tabs, else nowhere. */
+  function source() {
+    const from = [$("lyrics-panel"), $("panel")?.querySelector(".upnext")].find((n) => n && n.offsetParent !== null);
+    const box = from?.getBoundingClientRect();
+    return box?.width && box.height ? box : null;
+  }
+
+  /** Grow the full view out of the panel, or shrink it back there and hide it. */
+  function morph(opening) {
+    for (const animation of morphs) animation.cancel();
+    morphs = [];
+    if (reduceMotion?.matches || !view.animate) {
+      view.hidden = !opening;
+      return;
+    }
+    const to = view.getBoundingClientRect();
+    const from = source();
+    const clip = from
+      ? `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round 14px)`
+      : "inset(10% round 28px)";
+    const dx = from ? from.left + from.width / 2 - (to.left + to.width / 2) : 0;
+    const dy = from ? from.top + from.height / 2 - (to.top + to.height / 2) : 0;
+    const scale = from ? Math.max(from.width / to.width, from.height / to.height) : 0.9;
+    const small = { clipPath: clip, transform: `translate(${dx}px, ${dy}px) scale(${scale})` };
+    const large = { clipPath: "inset(0px round 0px)", transform: "none" };
+    const [a, b] = opening ? [small, large] : [large, small];
+    const timing = { duration: opening ? VIEW_OPEN_MS : VIEW_CLOSE_MS, easing: VIEW_EASING, fill: "forwards" };
+    // The cover and the glass show up as the window opens and are gone before it closes. They fade
+    // themselves: a fading stage would keep the glass from blurring what's behind it until the end.
+    const fade = opening
+      ? [{ opacity: 0 }, { opacity: 1, offset: 0.6 }, { opacity: 1 }]
+      : [{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }];
+    morphs = [
+      view.animate([{ clipPath: a.clipPath }, { clipPath: b.clipPath }], timing),
+      // The lyrics and cover grow with the window.
+      stage.animate([{ transform: a.transform }, { transform: b.transform }], timing),
+      ...[...stage.children].map((part) => part.animate(fade, timing)),
+    ];
+    morphs[0].onfinish = () => {
+      if (!opening) view.hidden = true;
+      for (const animation of morphs) animation.cancel();
+      morphs = [];
+    };
+  }
+
   function closeView() {
     if (!viewOpen) return;
     viewOpen = false;
-    view.classList.add("closed");
-    hideTimer = setTimeout(() => (view.hidden = true), reduceMotion?.matches ? 0 : VIEW_FADE_MS);
+    morph(false);
     returnFocus?.focus?.();
     returnFocus = null;
   }
@@ -164,6 +212,32 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       $("lv-title").textContent = track?.title ?? "";
       $("lv-artist").textContent = track ? (track.artist ?? "Unknown artist") : "";
     },
+    /** The full view's picture: the first of `urls` that loads (the song's cover, then its album's), else none. */
+    setCover(urls) {
+      const token = ++coverToken;
+      const img = $("lv-cover");
+      const tryCover = (i) => {
+        if (token !== coverToken) return;
+        if (i >= urls.length) {
+          img.hidden = true;
+          img.removeAttribute("src");
+          view.style.removeProperty("--lv-cover");
+          view.classList.remove("has-cover");
+          return;
+        }
+        const probe = new Image();
+        probe.onload = () => {
+          if (token !== coverToken) return;
+          img.src = urls[i];
+          img.hidden = false;
+          view.style.setProperty("--lv-cover", `url("${urls[i]}")`);
+          view.classList.add("has-cover");
+        };
+        probe.onerror = () => tryCover(i + 1);
+        probe.src = urls[i];
+      };
+      tryCover(0);
+    },
     /** Where the song is; between calls the sung line moves on by itself while playing. */
     position(ms, isPlaying) {
       positionMs = ms;
@@ -179,13 +253,11 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     openView() {
       if (viewOpen) return;
       viewOpen = true;
-      clearTimeout(hideTimer);
       returnFocus = document.activeElement;
       view.hidden = false;
-      void view.offsetWidth; // start the fade from the closed look
-      view.classList.remove("closed");
       update(true);
-      view.querySelector(".lv-close").focus();
+      view.querySelector(".lv-close").focus({ preventScroll: true });
+      morph(true);
     },
     closeView,
     isViewOpen: () => viewOpen,

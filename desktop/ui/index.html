@@ -207,17 +207,26 @@
       </footer>
     </div>
 
-    <div class="lyrics-view closed" id="lyrics-view" role="dialog" aria-label="Lyrics" hidden>
-      <div class="lv-head">
-        <div class="lv-names">
-          <h2 class="lv-title" id="lv-title"></h2>
-          <p class="lv-artist" id="lv-artist"></p>
+    <div class="lyrics-view" id="lyrics-view" role="dialog" aria-label="Lyrics" hidden>
+      <div class="lv-backdrop" aria-hidden="true"></div>
+      <div class="lv-stage">
+        <div class="lv-side">
+          <div class="lv-cover">
+            <img id="lv-cover" alt="" hidden />
+            <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
+          </div>
+          <div class="lv-names">
+            <h2 class="lv-title" id="lv-title"></h2>
+            <p class="lv-artist" id="lv-artist"></p>
+          </div>
         </div>
-        <button class="icon-button lv-close" type="button" aria-label="Close lyrics" title="Close (Esc)">
-          <svg class="icon"><use href="#i-x" /></svg>
-        </button>
+        <div class="lv-glass">
+          <div class="lyrics-lines lv-lines" tabindex="0"></div>
+        </div>
       </div>
-      <div class="lyrics-lines lv-lines" tabindex="0"></div>
+      <button class="icon-button lv-close" type="button" aria-label="Close lyrics" title="Close (Esc)">
+        <svg class="icon"><use href="#i-x" /></svg>
+      </button>
     </div>
 
     <div class="dialog-backdrop" id="find-lyrics-dialog" hidden>
