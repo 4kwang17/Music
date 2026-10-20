@@ -1001,6 +1001,18 @@ img:not([hidden]) + .cover-placeholder {
   display: none;
 }
 
+.lyrics-view {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+}
+
+.lyrics-view.closed {
+  opacity: 0;
+  transform: translateY(24px);
+  pointer-events: none;
+}
+
 .lv-head {
   display: flex;
   align-items: flex-start;
@@ -1033,7 +1045,8 @@ img:not([hidden]) + .cover-placeholder {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lyric {
+  .lyric,
+  .lyrics-view {
     transition: none;
   }
 }

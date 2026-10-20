@@ -10,6 +10,8 @@ const MESSAGES = {
 };
 /** A hand scroll stops the lines following the song for this long. */
 const FOLLOW_PAUSE_MS = 5000;
+/** How long the full view takes to fade in or out (matches styles.css). */
+const VIEW_FADE_MS = 220;
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 
 function el(tag, className, text) {
@@ -57,6 +59,8 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   let playing = false;
   let frame = 0;
   let returnFocus = null;
+  let viewOpen = false;
+  let hideTimer = 0;
 
   function content() {
     const parts = [];
@@ -139,8 +143,10 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   view.querySelector(".lv-close").addEventListener("click", () => closeView());
 
   function closeView() {
-    if (view.hidden) return;
-    view.hidden = true;
+    if (!viewOpen) return;
+    viewOpen = false;
+    view.classList.add("closed");
+    hideTimer = setTimeout(() => (view.hidden = true), reduceMotion?.matches ? 0 : VIEW_FADE_MS);
     returnFocus?.focus?.();
     returnFocus = null;
   }
@@ -171,13 +177,17 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       update(true);
     },
     openView() {
-      if (!view.hidden) return;
+      if (viewOpen) return;
+      viewOpen = true;
+      clearTimeout(hideTimer);
       returnFocus = document.activeElement;
       view.hidden = false;
+      void view.offsetWidth; // start the fade from the closed look
+      view.classList.remove("closed");
       update(true);
       view.querySelector(".lv-close").focus();
     },
     closeView,
-    isViewOpen: () => !view.hidden,
+    isViewOpen: () => viewOpen,
   };
 }
