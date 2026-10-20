@@ -500,21 +500,25 @@ document.addEventListener("contextmenu", (e) => {
   if (!e.target.closest("input, textarea")) e.preventDefault();
 });
 
-// Listen before the first load, so a scan finishing in between isn't missed
-// (that would leave the app thinking it's still scanning).
-await Promise.all([
-  listen("library-scan", (progress) => {
-    state.scan = progress;
-    if (state.library) state.library.scanning = true;
-    renderStatus();
-    renderEmpty();
-  }),
-  listen("library-changed", loadLibrary),
-  listen("player-state", setPlayer),
-  listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
-  listen("player-error", ({ message }) => toast(message)),
-]);
+async function start() {
+  // Listen before the first load, so a scan finishing in between isn't missed
+  // (that would leave the app thinking it's still scanning).
+  await Promise.all([
+    listen("library-scan", (progress) => {
+      state.scan = progress;
+      if (state.library) state.library.scanning = true;
+      renderStatus();
+      renderEmpty();
+    }),
+    listen("library-changed", loadLibrary),
+    listen("player-state", setPlayer),
+    listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
+    listen("player-error", ({ message }) => toast(message)),
+  ]);
+  showView();
+  loadLibrary();
+  loadState();
+}
 
-showView();
-loadLibrary();
-loadState();
+// Not awaited at the top level: macOS 11's WebKit can't load a module that does.
+start();
