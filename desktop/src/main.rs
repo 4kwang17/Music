@@ -3,6 +3,8 @@
 
 mod backend;
 mod commands;
+#[allow(dead_code, unused_imports)] // wired into the app in a later step
+mod lyrics;
 mod media;
 mod photos;
 mod playlists;
