@@ -70,7 +70,8 @@ fn synced_vorbis(path: &Path) -> Option<Lyrics> {
         return None;
     }
     let mut file = std::fs::File::open(path).ok()?;
-    let flac = lofty::flac::FlacFile::read_from(&mut file, lofty::config::ParseOptions::new()).ok()?;
+    let options = lofty::config::ParseOptions::new();
+    let flac = lofty::flac::FlacFile::read_from(&mut file, options).ok()?;
     match parse_lrc(flac.vorbis_comments()?.get("SYNCEDLYRICS")?) {
         Lyrics::None => None,
         lyrics => Some(lyrics),
@@ -102,7 +103,7 @@ pub fn read_embedded(path: &Path) -> Option<Lyrics> {
     let file = lofty::read_from_path(path).ok()?;
     for key in [ItemKey::Lyrics, ItemKey::UnsyncLyrics] {
         for tag in file.tags() {
-            if let Some(text) = tag.get_string(key.clone()) {
+            if let Some(text) = tag.get_string(key) {
                 match parse_lrc(text) {
                     Lyrics::None => {}
                     lyrics => return Some(lyrics),
@@ -119,7 +120,8 @@ mod tests {
     use crate::testutil::{TestTags, tag, tag_vorbis, write_flac, write_wav};
 
     fn synced(lines: &[(u64, &str)]) -> Lyrics {
-        let lines = lines.iter().map(|&(at_ms, text)| LyricLine { at_ms, text: text.into() }).collect();
+        let line = |&(at_ms, text): &(u64, &str)| LyricLine { at_ms, text: text.into() };
+        let lines = lines.iter().map(line).collect();
         Lyrics::Synced { lines }
     }
 
@@ -148,7 +150,8 @@ mod tests {
 
     #[test]
     fn plain_and_empty() {
-        assert_eq!(parse_lrc("  first\nsecond  \n"), Lyrics::Plain { text: "first\nsecond".into() });
+        let plain = Lyrics::Plain { text: "first\nsecond".into() };
+        assert_eq!(parse_lrc("  first\nsecond  \n"), plain);
         assert_eq!(parse_lrc("  \n "), Lyrics::None);
     }
 
