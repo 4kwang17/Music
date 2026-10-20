@@ -69,6 +69,29 @@ pub fn write_wav(path: &Path, secs: f32, freq_hz: f32) {
     fs::write(path, bytes).unwrap();
 }
 
+/// Write a 44.1 kHz mono FLAC file whose audio is zero bytes, not real
+/// frames: enough for reading and writing tags, not for playing. (The bytes
+/// matter: lofty 0.25 truncates a file whose tags reach its very end.)
+pub fn write_flac(path: &Path, secs: f32) {
+    let rate = 44_100u64;
+    let samples = (secs * rate as f32) as u64;
+    let mut bytes = b"fLaC".to_vec();
+    bytes.push(0x80); // the last metadata block; type 0 is STREAMINFO
+    bytes.extend_from_slice(&34u32.to_be_bytes()[1..]);
+    bytes.extend_from_slice(&4096u16.to_be_bytes()); // min block size
+    bytes.extend_from_slice(&4096u16.to_be_bytes()); // max block size
+    bytes.extend_from_slice(&[0; 6]); // min and max frame size: unknown
+    // Sample rate (20 bits), channels - 1 (3), bits per sample - 1 (5), samples (36).
+    let packed = (rate << 44) | (15 << 36) | samples;
+    bytes.extend_from_slice(&packed.to_be_bytes());
+    bytes.extend_from_slice(&[0; 16]); // MD5 of the audio: unknown
+    bytes.extend_from_slice(&[0; 4096]);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+}
+
 #[derive(Default)]
 pub struct TestTags {
     pub title: Option<&'static str>,
