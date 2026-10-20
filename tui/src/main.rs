@@ -14,10 +14,12 @@ fn main() -> Result<()> {
     let root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .or_else(default_music_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
+        .unwrap_or_else(music_core::project_music_dir);
     if !root.is_dir() {
-        bail!("not a directory: {}", root.display());
+        bail!(
+            "not a directory: {}\nusage: music-player [MUSIC_DIR]",
+            root.display()
+        );
     }
 
     println!("Scanning {} ...", root.display());
@@ -34,12 +36,6 @@ fn main() -> Result<()> {
     let result = run(terminal, &mut app);
     ratatui::restore();
     result
-}
-
-fn default_music_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let dir = PathBuf::from(home).join("Music");
-    dir.is_dir().then_some(dir)
 }
 
 fn run(mut terminal: DefaultTerminal, app: &mut App) -> Result<()> {

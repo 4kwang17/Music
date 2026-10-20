@@ -11,7 +11,7 @@ pub mod testutil;
 
 pub use cover::{Cover, find_cover};
 pub use engine::{Engine, MAX_VOLUME, PlayerState, RESTART_THRESHOLD, UP_NEXT_LIMIT};
-pub use library::{Library, Track, TrackMeta, read_meta, scan};
+pub use library::{Library, Track, TrackMeta, project_music_dir, read_meta, scan};
 pub use output::AudioOutput;
 pub use queue::{Jump, PlayQueue, Repeat, UpNext};
 

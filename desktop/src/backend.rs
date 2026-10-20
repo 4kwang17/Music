@@ -137,7 +137,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let root = settings::resolve_library_dir(
         std::env::args().nth(1).map(PathBuf::from),
         settings.library_dir.clone(),
-        app.path().audio_dir().ok(),
+        Some(music_core::project_music_dir()),
     );
 
     let (engine, audio_error) = match AudioOutput::open_default() {

@@ -13,8 +13,8 @@ M4A files from a folder on your computer. A terminal version shares the same pla
 
 ## Using the desktop app
 
-The first time, choose your music folder with the folder button at the top left. The app starts
-with your **Music** folder if you have one.
+The app opens the project's `music` folder (next to `core/`, `tui/` and `desktop/`). To use a
+different folder, pick it with the folder button at the top left; the app remembers your choice.
 
 | Key | Action |
 |---|---|
@@ -84,8 +84,8 @@ The app isn't signed with a paid developer certificate, so your computer warns y
 
 | Task | Command |
 |---|---|
-| Run the desktop app on a folder | `cargo run -p music-desktop -- <music folder>` |
-| Run the terminal player | `cargo run -p music-player -- <music folder>` |
+| Run the desktop app | `cargo run -p music-desktop`, or add `-- <music folder>` for another folder |
+| Run the terminal player | `cargo run -p music-player`, or add `-- <music folder>` for another folder |
 | Run all tests | `cargo test --workspace` |
 | Play through the real sound device in a test | `cargo test -p music-core -- --ignored` |
 | Make a small tagged test library | `cargo run -p music-core --example make_test_library --features test-util -- <folder>` |
@@ -98,6 +98,8 @@ The project is a Cargo workspace:
   JavaScript in `ui/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so
   `ui/` can be opened in a normal browser.
+- `music/`: the music library both players open by default. Git ignores it, so audio files are
+  never committed.
 
 The app keeps its settings and tag cache in `%APPDATA%` and `%LOCALAPPDATA%` under
 `com.musicplayer.desktop` on Windows, and in `~/Library/Application Support` and `~/Library/Caches`

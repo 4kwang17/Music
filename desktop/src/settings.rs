@@ -46,13 +46,13 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 }
 
 /// The folder to open at startup: the command-line argument, else the saved
-/// folder, else the user's Music folder, whichever exists first.
+/// folder, else the default (the project's `music` folder), whichever exists first.
 pub fn resolve_library_dir(
     cli: Option<PathBuf>,
     saved: Option<PathBuf>,
-    music_dir: Option<PathBuf>,
+    default_dir: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    [cli, saved, music_dir].into_iter().flatten().find(|dir| dir.is_dir())
+    [cli, saved, default_dir].into_iter().flatten().find(|dir| dir.is_dir())
 }
 
 #[cfg(test)]

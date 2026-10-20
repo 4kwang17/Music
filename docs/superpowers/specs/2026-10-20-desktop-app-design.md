@@ -216,7 +216,9 @@ pub struct PlayQueue { /* context, order, pos, queue, current, shuffle, repeat, 
 - Startup:
   1. Load settings.
   2. Pick the library dir: the CLI argument, else the saved `libraryDir`,
-     else `~/Music` if it exists, else none (the UI shows "Choose your music folder").
+     else the project's `music/` folder if it exists, else none (the UI shows
+     "Choose your music folder"). The terminal player also defaults to `music/`.
+     (Changed later on 2026-10-20 from `~/Music`, which is the Apple Music library.)
   3. Open the engine and apply the saved volume, shuffle and repeat.
   4. Start the background scan and the ticker.
 - **Ticker thread** (every 200 ms):

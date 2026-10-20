@@ -43,6 +43,14 @@ impl Library {
     }
 }
 
+/// The `music` folder at the root of this project, where both players look
+/// for music by default. It is fixed when the crate is built, so it points
+/// at this checkout; on another computer it usually doesn't exist.
+pub fn project_music_dir() -> PathBuf {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    crate_dir.parent().unwrap_or(crate_dir).join("music")
+}
+
 /// Recursively collect every supported audio file under `root` and read its tags.
 ///
 /// With a `cache` file, tags of files whose modification time and size are
@@ -255,6 +263,14 @@ mod tests {
         let lib = scan(dir.path(), None, |done, total| last = (done, total));
         assert!(lib.tracks.iter().enumerate().all(|(i, t)| t.id as usize == i));
         assert_eq!(last, (3, 3));
+    }
+
+    #[test]
+    fn project_music_dir_is_music_next_to_the_workspace_manifest() {
+        let dir = project_music_dir();
+        assert_eq!(dir.file_name().unwrap(), "music");
+        let manifest = fs::read_to_string(dir.parent().unwrap().join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("[workspace]"));
     }
 
     #[test]
