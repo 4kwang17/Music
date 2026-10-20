@@ -41,6 +41,7 @@
       <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6" /></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><circle fill="currentColor" stroke="none" cx="5.5" cy="12" r="1.6" /><circle fill="currentColor" stroke="none" cx="12" cy="12" r="1.6" /><circle fill="currentColor" stroke="none" cx="18.5" cy="12" r="1.6" /></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6" /></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.5V7l10-2v10.5" /><circle cx="6.8" cy="17.5" r="2.2" /><circle cx="16.8" cy="15.5" r="2.2" /></symbol>
     </svg>
 
@@ -144,9 +145,23 @@
           <p class="np-artist" id="np-artist"></p>
           <p class="np-album" id="np-album"></p>
         </div>
-        <section class="upnext" aria-labelledby="upnext-heading">
-          <h3 class="upnext-heading" id="upnext-heading">Up next</h3>
-          <div class="upnext-list" id="upnext-list"></div>
+        <section class="upnext">
+          <div class="panel-tabs" role="tablist" aria-label="Up next or lyrics">
+            <button class="panel-tab" id="tab-upnext" type="button" role="tab" aria-selected="true" aria-controls="upnext-list">Up next</button>
+            <button class="panel-tab" id="tab-lyrics" type="button" role="tab" aria-selected="false" aria-controls="lyrics-panel" tabindex="-1">Lyrics</button>
+          </div>
+          <div class="upnext-list" id="upnext-list" role="tabpanel" aria-labelledby="tab-upnext"></div>
+          <div class="lyrics-panel" id="lyrics-panel" role="tabpanel" aria-labelledby="tab-lyrics" hidden>
+            <div class="lyrics-tools">
+              <button class="icon-button" id="lyrics-more" type="button" aria-label="More" title="More">
+                <svg class="icon"><use href="#i-more" /></svg>
+              </button>
+              <button class="icon-button" id="lyrics-expand" type="button" aria-label="Full-window lyrics" title="Full-window lyrics (L)">
+                <svg class="icon"><use href="#i-expand" /></svg>
+              </button>
+            </div>
+            <div class="lyrics-lines" tabindex="0"></div>
+          </div>
         </section>
       </aside>
 
@@ -190,6 +205,19 @@
         </div>
         <p class="player-message" id="player-message" hidden></p>
       </footer>
+    </div>
+
+    <div class="lyrics-view" id="lyrics-view" role="dialog" aria-label="Lyrics" hidden>
+      <div class="lv-head">
+        <div class="lv-names">
+          <h2 class="lv-title" id="lv-title"></h2>
+          <p class="lv-artist" id="lv-artist"></p>
+        </div>
+        <button class="icon-button lv-close" type="button" aria-label="Close lyrics" title="Close (Esc)">
+          <svg class="icon"><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <div class="lyrics-lines lv-lines" tabindex="0"></div>
     </div>
 
     <div class="dialog-backdrop" id="edit-dialog" hidden>

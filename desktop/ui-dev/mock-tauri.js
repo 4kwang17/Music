@@ -72,6 +72,32 @@
   let lossless = params.has("lossless");
   const losslessAvailable = !params.has("noLossless");
   const BUSY = "Lossless is off for this song: another app is using the speakers exclusively.";
+  // Lyrics: song 0 synced (a line every 4 s), 1 plain, 2 instrumental, the rest none.
+  // ?lyricsDelay=ms delays answers; ?lyricsOffline can't reach LRCLIB; ?lyricsOff has lookups off.
+  const SYNCED = [
+    "Hello, hello",
+    "사랑해 사랑해 오늘 밤에도",
+    "夜に駆ける 夜に駆ける 二人だけの世界で 夜に駆ける 夜に駆ける 二人だけの世界で 夜に駆ける",
+    "Into the night",
+    "Paper lights, paper lights",
+    "아직도 너를",
+    "まだ見ぬ明日へ",
+    "",
+    "One more time",
+    "The end",
+    "끝",
+  ];
+  const lyricsOf = (trackId) => {
+    if (params.has("lyricsOffline")) return { trackId, state: "unreachable", lines: [], text: "", source: null };
+    if (params.has("lyricsOff")) return { trackId, state: "off", lines: [], text: "", source: null };
+    if (trackId === 0) {
+      const lines = SYNCED.map((text, i) => ({ atMs: i * 4000, text }));
+      return { trackId, state: "synced", lines, text: "", source: "lrclib" };
+    }
+    if (trackId === 1) return { trackId, state: "plain", lines: [], text: "Plain words\nNo timing here", source: "file" };
+    if (trackId === 2) return { trackId, state: "instrumental", lines: [], text: "", source: "lrclib" };
+    return { trackId, state: "none", lines: [], text: "", source: null };
+  };
   const settingsDto = () => ({ views: { ...views }, appearance: { ...appearance }, lossless, losslessAvailable });
   const showOutput = () => {
     player.output =
@@ -166,6 +192,10 @@
     set_view: ({ tab, view }) => {
       views[tab] = view;
       return settingsDto();
+    },
+    get_lyrics: async ({ trackId }) => {
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("lyricsDelay") ?? 0)));
+      return lyricsOf(trackId);
     },
     set_lossless: ({ on }) => {
       lossless = on;

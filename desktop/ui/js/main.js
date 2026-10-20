@@ -5,6 +5,7 @@ import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } 
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
+import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
@@ -35,6 +36,7 @@ const PLACEHOLDERS = {
 
 const state = {
   library: null,
+  lyricsTrack: undefined, // the song whose lyrics are shown; undefined until the first render
   tracksById: new Map(),
   groups: { albums: [], artists: [], genres: [], playlists: [] },
   playlists: { playlists: [], unreadable: [] }, // as the backend last gave them
@@ -385,6 +387,71 @@ function setPlayer(next) {
   renderPlayer();
 }
 
+// Lyrics
+
+const lyrics = createLyrics(document, {
+  onSeek: (ms) => {
+    lyrics.position(ms, Boolean(state.player?.playing));
+    run("seek", { positionMs: ms });
+  },
+  onFind: () => {},
+  onSettings: () => openSettings(),
+  onRetry: () => loadLyrics(state.player?.current ?? null),
+});
+
+/** Show the song's lyrics; an answer for a song that's no longer playing is dropped. */
+async function loadLyrics(trackId) {
+  state.lyricsTrack = trackId;
+  if (trackId == null) {
+    lyrics.show(null);
+    return;
+  }
+  lyrics.show({ state: "loading", trackId });
+  let answer;
+  try {
+    answer = await invoke("get_lyrics", { trackId });
+  } catch {
+    answer = { state: "unreachable", trackId };
+  }
+  if (state.lyricsTrack === trackId) lyrics.show(answer);
+}
+
+const PANEL_TAB_KEY = "music-player.panel-tab";
+
+function setPanelTab(tab, focus = false) {
+  for (const [name, button, panel] of [
+    ["upnext", $("tab-upnext"), $("upnext-list")],
+    ["lyrics", $("tab-lyrics"), $("lyrics-panel")],
+  ]) {
+    const on = name === tab;
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+    panel.hidden = !on;
+    if (on && focus) button.focus();
+  }
+  if (tab === "lyrics") lyrics.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
+  try {
+    windowStorage()?.setItem(PANEL_TAB_KEY, tab);
+  } catch {
+    // The choice just isn't remembered.
+  }
+}
+
+$("tab-upnext").addEventListener("click", () => setPanelTab("upnext"));
+$("tab-lyrics").addEventListener("click", () => setPanelTab("lyrics"));
+$("tab-upnext").parentElement.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    setPanelTab($("tab-upnext").getAttribute("aria-selected") === "true" ? "lyrics" : "upnext", true);
+  }
+});
+$("lyrics-expand").addEventListener("click", () => lyrics.openView());
+try {
+  if (windowStorage()?.getItem(PANEL_TAB_KEY) === "lyrics") setPanelTab("lyrics");
+} catch {
+  // Up next stays.
+}
+
 function renderPlayer() {
   const current = state.player?.current ?? null;
   const playing = Boolean(state.player?.playing);
@@ -392,6 +459,9 @@ function renderPlayer() {
   pageList.setCurrent(current, playing);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
+  lyrics.setTrack(state.tracksById.get(current));
+  if (current !== state.lyricsTrack) loadLyrics(current);
+  lyrics.position(state.player?.positionMs ?? 0, playing);
 }
 
 // Tabs, the browse lists and group pages
@@ -418,7 +488,7 @@ function showView() {
   $("browse-view").hidden = page || state.tab === "songs";
   $("page-view").hidden = !page;
   $("playlists-bar").hidden = page || state.tab !== "playlists";
-  for (const tab of document.querySelectorAll("[role=tab]")) {
+  for (const tab of document.querySelectorAll(".tabs [role=tab]")) {
     tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab));
   }
   search.placeholder = page ? "Search these songs" : PLACEHOLDERS[state.tab];
@@ -793,7 +863,11 @@ function clearSearch() {
 }
 
 $("folder-button").addEventListener("click", chooseFolder);
-$("settings-button").addEventListener("click", () => settings.open(state.views, state.appearance, state.sound));
+function openSettings() {
+  settings.open(state.views, state.appearance, state.sound);
+}
+
+$("settings-button").addEventListener("click", openSettings);
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
@@ -821,6 +895,17 @@ document.addEventListener("keydown", (e) => {
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
+
+  if (lyrics.isViewOpen() && (e.key === "Escape" || (!typing && !mod && e.key.toLowerCase() === "l"))) {
+    e.preventDefault();
+    lyrics.closeView();
+    return;
+  }
+  if (!typing && !mod && !e.altKey && e.key.toLowerCase() === "l") {
+    e.preventDefault();
+    lyrics.openView();
+    return;
+  }
 
   if (mod && e.key.toLowerCase() === "f") {
     e.preventDefault();
@@ -919,7 +1004,13 @@ async function start() {
     }),
     listen("library-changed", loadLibrary),
     listen("player-state", setPlayer),
-    listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
+    listen("player-position", ({ positionMs, durationMs }) => {
+      player.renderPosition(positionMs, durationMs);
+      lyrics.position(positionMs, true);
+    }),
+    listen("lyrics-changed", ({ trackId }) => {
+      if (trackId === state.player?.current) loadLyrics(trackId);
+    }),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
     listen("playlists-changed", loadPlaylists),
