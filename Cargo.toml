@@ -1,10 +1,8 @@
-[package]
-name = "music-player"
+[workspace]
+resolver = "3"
+members = ["tui"]
+default-members = ["tui"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-
-[dependencies]
-anyhow = "1.0.104"
-ratatui = "0.30.2"
-rodio = "0.23.0"
-walkdir = "2.5.0"

@@ -1,0 +1,10 @@
+[package]
+name = "music-player"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+ratatui = "0.30.2"
+rodio = "0.23.0"
+walkdir = "2.5.0"
