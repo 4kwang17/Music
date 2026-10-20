@@ -3,7 +3,20 @@ name = "music-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Exposes `music_core::testutil` (generated WAVs, tags, PNGs) to other crates' tests and examples.
+test-util = []
+
 [dependencies]
 anyhow = "1"
+lofty = "0.25"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+walkdir = "2.5"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[example]]
+name = "make_test_library"
+required-features = ["test-util"]

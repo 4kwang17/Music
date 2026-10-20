@@ -1,0 +1,268 @@
+//! Finding audio files under a folder and reading their tags.
+
+use std::path::{Path, PathBuf};
+
+use lofty::prelude::*;
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::TrackId;
+
+const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrackMeta {
+    /// Tag title, else the file name without extension.
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_no: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub id: TrackId,
+    pub path: PathBuf,
+    /// Folder the track lives in, relative to the library root.
+    pub folder: String,
+    pub meta: TrackMeta,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Library {
+    pub root: PathBuf,
+    pub tracks: Vec<Track>,
+}
+
+impl Library {
+    pub fn get(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.get(id as usize)
+    }
+}
+
+/// Recursively collect every supported audio file under `root` and read its tags.
+///
+/// `progress(done, total)` is called after each file is read.
+pub fn scan(root: &Path, _cache: Option<&Path>, mut progress: impl FnMut(usize, usize)) -> Library {
+    let paths: Vec<PathBuf> = WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && is_audio(e.path()))
+        .map(|e| e.into_path())
+        .collect();
+
+    let total = paths.len();
+    let mut tracks: Vec<Track> = paths
+        .into_iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let meta = read_meta(&path);
+            progress(i + 1, total);
+            let folder = path
+                .parent()
+                .and_then(|p| p.strip_prefix(root).ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Track { id: 0, path, folder, meta }
+        })
+        .collect();
+
+    tracks.sort_by_cached_key(sort_key);
+    for (i, track) in tracks.iter_mut().enumerate() {
+        track.id = i as TrackId;
+    }
+    Library {
+        root: root.to_path_buf(),
+        tracks,
+    }
+}
+
+/// Read tags and duration. Files lofty cannot read keep their file-stem title.
+pub fn read_meta(path: &Path) -> TrackMeta {
+    let mut meta = TrackMeta {
+        title: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let Ok(file) = lofty::read_from_path(path) else {
+        return meta;
+    };
+
+    let duration = file.properties().duration();
+    meta.duration_ms = (!duration.is_zero()).then_some(duration.as_millis() as u64);
+
+    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        if let Some(title) = non_blank(tag.title().as_deref()) {
+            meta.title = title;
+        }
+        meta.artist = non_blank(tag.artist().as_deref());
+        meta.album = non_blank(tag.album().as_deref());
+        meta.album_artist = non_blank(tag.get_string(ItemKey::AlbumArtist));
+        meta.track_no = tag.track();
+        meta.disc_no = tag.disk();
+    }
+    meta
+}
+
+fn non_blank(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Album artist (else artist), album, disc, track; tracks without artist and
+/// album go last, ordered by path.
+fn sort_key(track: &Track) -> (bool, String, String, u32, u32, PathBuf) {
+    let m = &track.meta;
+    let artist = m.album_artist.as_ref().or(m.artist.as_ref());
+    (
+        artist.is_none() && m.album.is_none(),
+        artist.map(|a| a.to_lowercase()).unwrap_or_default(),
+        m.album.as_ref().map(|a| a.to_lowercase()).unwrap_or_default(),
+        m.disc_no.unwrap_or(0),
+        m.track_no.unwrap_or(0),
+        track.path.clone(),
+    )
+}
+
+fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::testutil::{TestTags, tag, write_wav};
+
+    fn tagged(path: &Path, tags: TestTags) {
+        write_wav(path, 0.2, 440.0);
+        tag(path, &tags);
+    }
+
+    fn titles(lib: &Library) -> Vec<String> {
+        lib.tracks.iter().map(|t| t.meta.title.clone()).collect()
+    }
+
+    #[test]
+    fn reads_tags_and_falls_back_to_file_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tagged(
+            &root.join("a/one.wav"),
+            TestTags {
+                title: Some("Song One"),
+                artist: Some("Artist A"),
+                album: Some("Album X"),
+                track: Some(1),
+                ..Default::default()
+            },
+        );
+        write_wav(&root.join("b/plain.wav"), 1.0, 440.0);
+
+        let lib = scan(root, None, |_, _| {});
+        let one = lib.tracks.iter().find(|t| t.meta.title == "Song One").unwrap();
+        assert_eq!(
+            (one.meta.artist.as_deref(), one.folder.as_str()),
+            (Some("Artist A"), "a")
+        );
+        let plain = lib.tracks.iter().find(|t| t.meta.title == "plain").unwrap();
+        assert_eq!(plain.meta.artist, None);
+        assert!((950..=1050).contains(&plain.meta.duration_ms.unwrap()));
+    }
+
+    #[test]
+    fn sorts_artist_album_disc_track_untagged_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let song = |title, artist, album, track| TestTags {
+            title: Some(title),
+            artist: Some(artist),
+            album: Some(album),
+            track: Some(track),
+            ..Default::default()
+        };
+        tagged(&root.join("Z/1.wav"), song("1-Z", "Zed", "B", 1));
+        tagged(&root.join("A/2.wav"), song("2-A", "abba", "A", 2));
+        tagged(&root.join("A/1.wav"), song("1-A", "Abba", "A", 1));
+        tagged(
+            &root.join("C/3.wav"),
+            TestTags {
+                album_artist: Some("abba"),
+                disc: Some(2),
+                ..song("3-C", "Zed feat. X", "A", 1)
+            },
+        );
+        write_wav(&root.join("000.wav"), 0.2, 440.0);
+
+        assert_eq!(
+            titles(&scan(root, None, |_, _| {})),
+            ["1-A", "2-A", "3-C", "1-Z", "000"]
+        );
+    }
+
+    #[test]
+    fn ignores_non_audio_and_accepts_uppercase_ext() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("cover.jpg"), b"jpeg").unwrap();
+        fs::write(root.join("notes.txt"), b"text").unwrap();
+        write_wav(&root.join("LOUD.WAV"), 0.2, 440.0);
+        assert_eq!(scan(root, None, |_, _| {}).tracks.len(), 1);
+    }
+
+    #[test]
+    fn ids_match_positions_and_progress_reaches_total() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["c.wav", "a.wav", "b.wav"] {
+            write_wav(&dir.path().join(name), 0.2, 440.0);
+        }
+        let mut last = (0, 0);
+        let lib = scan(dir.path(), None, |done, total| last = (done, total));
+        assert!(lib.tracks.iter().enumerate().all(|(i, t)| t.id as usize == i));
+        assert_eq!(last, (3, 3));
+    }
+
+    #[test]
+    fn missing_root_gives_empty_library() {
+        let lib = scan(Path::new("Z:/definitely/missing"), None, |_, _| {});
+        assert!(lib.tracks.is_empty());
+    }
+
+    #[test]
+    fn unicode_paths_and_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tagged(
+            &root.join("가수/노래 1.wav"),
+            TestTags {
+                title: Some("사랑해"),
+                ..Default::default()
+            },
+        );
+        write_wav(&root.join("한글 파일.wav"), 0.2, 440.0);
+
+        let lib = scan(root, None, |_, _| {});
+        assert!(lib.tracks.iter().any(|t| t.meta.title == "사랑해" && t.folder == "가수"));
+        assert!(lib.tracks.iter().any(|t| t.meta.title == "한글 파일"));
+    }
+
+    #[test]
+    fn unreadable_file_listed_with_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("broken.mp3"), b"not audio").unwrap();
+        let lib = scan(dir.path(), None, |_, _| {});
+        let t = &lib.tracks[0];
+        assert_eq!((t.meta.title.as_str(), t.meta.duration_ms), ("broken", None));
+    }
+}

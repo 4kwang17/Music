@@ -1,0 +1,140 @@
+//! Test helpers: generated WAV files, ID3v2 tags and small PNG images.
+
+use std::fs;
+use std::path::Path;
+
+use lofty::config::WriteOptions;
+use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::prelude::*;
+use lofty::tag::{Tag, TagType};
+
+/// Write a 44.1 kHz mono 16-bit sine wave, creating parent directories.
+pub fn write_wav(path: &Path, secs: f32, freq_hz: f32) {
+    let rate = 44_100u32;
+    let samples = (secs * rate as f32) as u32;
+    let data_len = samples * 2;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 2).to_le_bytes()); // byte rate
+    bytes.extend_from_slice(&2u16.to_le_bytes()); // block align
+    bytes.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..samples {
+        let t = i as f32 / rate as f32;
+        let v = (t * freq_hz * std::f32::consts::TAU).sin() * 0.2 * i16::MAX as f32;
+        bytes.extend_from_slice(&(v as i16).to_le_bytes());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+#[derive(Default)]
+pub struct TestTags {
+    pub title: Option<&'static str>,
+    pub artist: Option<&'static str>,
+    pub album: Option<&'static str>,
+    pub album_artist: Option<&'static str>,
+    pub track: Option<u32>,
+    pub disc: Option<u32>,
+    pub pictures: Vec<(PictureType, Vec<u8>)>,
+}
+
+/// Save `tags` into the file at `path` as an ID3v2 tag.
+pub fn tag(path: &Path, tags: &TestTags) {
+    let mut tag = Tag::new(TagType::Id3v2);
+    if let Some(v) = tags.title {
+        tag.set_title(v.to_string());
+    }
+    if let Some(v) = tags.artist {
+        tag.set_artist(v.to_string());
+    }
+    if let Some(v) = tags.album {
+        tag.set_album(v.to_string());
+    }
+    if let Some(v) = tags.album_artist {
+        tag.insert_text(ItemKey::AlbumArtist, v.to_string());
+    }
+    if let Some(n) = tags.track {
+        tag.set_track(n);
+    }
+    if let Some(n) = tags.disc {
+        tag.set_disk(n);
+    }
+    for (kind, data) in &tags.pictures {
+        let mime = if data.starts_with(b"\x89PNG") {
+            MimeType::Png
+        } else {
+            MimeType::Jpeg
+        };
+        let picture = Picture::unchecked(data.clone())
+            .pic_type(*kind)
+            .mime_type(mime)
+            .build();
+        tag.push_picture(picture);
+    }
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+/// A valid `size`×`size` single-colour PNG, encoded with stored (uncompressed) deflate blocks.
+pub fn solid_png(size: u32, rgb: [u8; 3]) -> Vec<u8> {
+    // Each scanline: filter type 0 (none), then the pixels.
+    let row: Vec<u8> = std::iter::once(0)
+        .chain(rgb.iter().copied().cycle().take(size as usize * 3))
+        .collect();
+    let raw = row.repeat(size as usize);
+
+    let mut zlib = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65_535).peekable();
+    while let Some(block) = blocks.next() {
+        zlib.push(blocks.peek().is_none() as u8); // BFINAL, BTYPE = stored
+        let len = block.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB, no interlace
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (kind, data) in [(b"IHDR", ihdr), (b"IDAT", zlib), (b"IEND", Vec::new())] {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(&data);
+        png.extend_from_slice(&body);
+        png.extend_from_slice(&crc32(&body).to_be_bytes());
+    }
+    png
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + byte as u32) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}
