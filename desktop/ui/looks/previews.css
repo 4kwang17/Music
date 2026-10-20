@@ -1,0 +1,173 @@
+/* Always on: the accent swatches and a small drawing of each look for the
+   Settings dialog. The looks' own stylesheets are off unless chosen, so each
+   drawing carries that look's colors here (spec §4 and §5), light and dark. */
+
+/* Swatches */
+.swatch-color[data-swatch="own"] {
+  background: conic-gradient(var(--look-accent) 0 50%, var(--look-on-accent) 0);
+}
+.swatch-color[data-swatch="rose"] { background: #c2185b; }
+.swatch-color[data-swatch="red"] { background: #c62828; }
+.swatch-color[data-swatch="orange"] { background: #c2410c; }
+.swatch-color[data-swatch="amber"] { background: #955200; }
+.swatch-color[data-swatch="lime"] { background: #4b7a0e; }
+.swatch-color[data-swatch="green"] { background: #1b7f3b; }
+.swatch-color[data-swatch="teal"] { background: #0f766e; }
+.swatch-color[data-swatch="sky"] { background: #0369a1; }
+.swatch-color[data-swatch="blue"] { background: #2952cc; }
+.swatch-color[data-swatch="violet"] { background: #6d3fd1; }
+
+@media (prefers-color-scheme: dark) {
+  .swatch-color[data-swatch="rose"] { background: #ff7aa8; }
+  .swatch-color[data-swatch="red"] { background: #ff6b6b; }
+  .swatch-color[data-swatch="orange"] { background: #ff8a3d; }
+  .swatch-color[data-swatch="amber"] { background: #ffb547; }
+  .swatch-color[data-swatch="lime"] { background: #a3e635; }
+  .swatch-color[data-swatch="green"] { background: #4ade80; }
+  .swatch-color[data-swatch="teal"] { background: #2dd4bf; }
+  .swatch-color[data-swatch="sky"] { background: #38bdf8; }
+  .swatch-color[data-swatch="blue"] { background: #7aa2ff; }
+  .swatch-color[data-swatch="violet"] { background: #b294ff; }
+}
+
+/* Look tiles: a window (bg) with a panel, a title, a line, a play button
+   and the playback line, in the look's colors and corners. */
+.look-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--p-bg);
+  box-shadow: inset 0 0 0 1px var(--p-line);
+}
+
+.look-preview > span {
+  position: absolute;
+}
+
+.lp-panel {
+  inset: 14% 10% 26% 10%;
+  border-radius: var(--p-r);
+  background: var(--p-surface);
+}
+
+.lp-title {
+  top: 24%;
+  left: 18%;
+  width: 44%;
+  height: 8%;
+  border-radius: 2px;
+  background: var(--p-text);
+}
+
+.lp-line {
+  top: 38%;
+  left: 18%;
+  width: 30%;
+  height: 6%;
+  border-radius: 2px;
+  background: var(--p-muted);
+}
+
+.lp-play {
+  right: 16%;
+  top: 46%;
+  width: 16%;
+  aspect-ratio: 1;
+  border-radius: var(--p-play-r, 50%);
+  background: var(--p-accent);
+}
+
+.lp-horizon {
+  left: 0;
+  right: 0;
+  bottom: 10%;
+  height: 4%;
+  background: var(--p-horizon, var(--p-accent));
+}
+
+[data-preview="dusk"] {
+  --p-bg: #f5f3f8; --p-surface: #ffffff; --p-line: #e1dce9; --p-text: #221c2e; --p-muted: #6c647d;
+  --p-accent: #c2366b; --p-r: 6px; --p-horizon: linear-gradient(90deg, #ffb25b, #f2685a 55%, #c2366b);
+}
+[data-preview="glass"] {
+  --p-bg: linear-gradient(135deg, #b8c4ff, #e9ecf4 55%, #f6d6e8); --p-surface: rgba(255, 255, 255, 0.62);
+  --p-line: #d9deea; --p-text: #14161c; --p-muted: #4b5261; --p-accent: #4a55c8; --p-r: 9px;
+}
+[data-preview="studio"] {
+  --p-bg: #ececec; --p-surface: #f7f7f7; --p-line: #d0d0d0; --p-text: #1a1a1a; --p-muted: #575757;
+  --p-accent: #9a5600; --p-r: 2px; --p-play-r: 2px;
+}
+[data-preview="vinyl"] {
+  --p-bg: #f2ebe0; --p-surface: #faf6ef; --p-line: #dccfbb; --p-text: #2a1f17; --p-muted: #6b5a4a;
+  --p-accent: #8c2a2a; --p-r: 1px;
+}
+[data-preview="neon"] {
+  --p-bg: #ffffff; --p-surface: #f6f4fb; --p-line: #dcd5ee; --p-text: #0d0a14; --p-muted: #5a5370;
+  --p-accent: #c8006f; --p-r: 5px;
+}
+[data-preview="future"] {
+  --p-bg: #f2f7fa; --p-surface: #ffffff; --p-line: #c9dbe6; --p-text: #0b1a26; --p-muted: #4d6577;
+  --p-accent: #00719f; --p-r: 0; --p-play-r: 0;
+}
+[data-preview="dj"] {
+  --p-bg: #e9ebee; --p-surface: #f6f7f9; --p-line: #c9ced6; --p-text: #121418; --p-muted: #4f5661;
+  --p-accent: #b44800; --p-r: 3px;
+  --p-horizon: repeating-linear-gradient(90deg, #b44800 0 2px, transparent 2px 4px);
+}
+[data-preview="material"] {
+  --p-bg: #f9f9f9; --p-surface: #e8e8e8; --p-line: transparent; --p-text: #1b1b1b; --p-muted: #474747;
+  --p-accent: #5d5f5f; --p-r: 10px; --p-play-r: 30%;
+}
+[data-preview="anime"] {
+  --p-bg: #f4f8ff; --p-surface: #ffffff; --p-line: #f3c9dc; --p-text: #2a1b3d; --p-muted: #6b5a80;
+  --p-accent: #cc1a74; --p-r: 10px; --p-horizon: linear-gradient(90deg, #ff8cc6, #8fd3ff);
+}
+[data-preview="bluearchive"] {
+  --p-bg: linear-gradient(180deg, #cfeaff, #eaf6ff 60%, #ffffff); --p-surface: #ffffff; --p-line: #c4def3;
+  --p-text: #1d2b45; --p-muted: #536580; --p-accent: #0a72c2; --p-r: 4px;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-preview="dusk"] {
+    --p-bg: #15121d; --p-surface: #1c1827; --p-line: #2d2740; --p-text: #f2edf5; --p-muted: #a39bb4;
+    --p-accent: #ffb25b;
+  }
+  [data-preview="glass"] {
+    --p-bg: linear-gradient(135deg, #2b2f6b, #11131a 55%, #4a2342); --p-surface: rgba(27, 30, 39, 0.6);
+    --p-line: #2e3342; --p-text: #f4f6fb; --p-muted: #b3bacb; --p-accent: #a8b1ff;
+  }
+  [data-preview="studio"] {
+    --p-bg: #161616; --p-surface: #1e1e1e; --p-line: #303030; --p-text: #e8e8e8; --p-muted: #a0a0a0;
+    --p-accent: #ffb020;
+  }
+  [data-preview="vinyl"] {
+    --p-bg: #18120e; --p-surface: #211912; --p-line: #3a2c20; --p-text: #f3e9da; --p-muted: #b9a58c;
+    --p-accent: #e0b04a;
+  }
+  [data-preview="neon"] {
+    --p-bg: #07060b; --p-surface: #0f0d16; --p-line: #2a2540; --p-text: #f7f3ff; --p-muted: #a59cc0;
+    --p-accent: #ff2e97;
+  }
+  [data-preview="future"] {
+    --p-bg: #050b14; --p-surface: #0a1422; --p-line: #17304a; --p-text: #e6f6ff; --p-muted: #8fb3c9;
+    --p-accent: #00e5ff;
+  }
+  [data-preview="dj"] {
+    --p-bg: #0d0e10; --p-surface: #15171a; --p-line: #2a2e33; --p-text: #eceff3; --p-muted: #9aa2ad;
+    --p-accent: #ff6a00; --p-horizon: repeating-linear-gradient(90deg, #ff6a00 0 2px, transparent 2px 4px);
+  }
+  [data-preview="material"] {
+    --p-bg: #131313; --p-surface: #2a2a2a; --p-text: #e3e3e3; --p-muted: #c4c7c5; --p-accent: #c6c6c7;
+  }
+  [data-preview="anime"] {
+    --p-bg: #141029; --p-surface: #1c1736; --p-line: #3a2f63; --p-text: #fbf3ff; --p-muted: #b9a9d6;
+    --p-accent: #ff8cc6;
+  }
+  [data-preview="bluearchive"] {
+    --p-bg: linear-gradient(180deg, #16294a, #0e1a2e); --p-surface: #15243b; --p-line: #27405f;
+    --p-text: #eef6ff; --p-muted: #a6bdd6; --p-accent: #4cb8ff;
+  }
+}

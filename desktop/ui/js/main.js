@@ -202,7 +202,21 @@ const settings = createSettings(document, {
     renderBrowse();
     run("set_view", { tab, view });
   },
+  onAppearance: chooseAppearance,
 });
+
+/** A choice in Settings: show it at once, then save it. */
+async function chooseAppearance(appearance) {
+  if (!(await setAppearance(appearance))) {
+    settings.showAppearance(state.appearance); // the look that's still on
+    return;
+  }
+  try {
+    await invoke("set_appearance", state.appearance);
+  } catch {
+    toast("Couldn't save the appearance");
+  }
+}
 
 const tracklist = createTrackList($("songs-view"), {
   onPlay: (ids, index) => playFrom(ids, index),
@@ -763,7 +777,7 @@ function clearSearch() {
 }
 
 $("folder-button").addEventListener("click", chooseFolder);
-$("settings-button").addEventListener("click", () => settings.open(state.views));
+$("settings-button").addEventListener("click", () => settings.open(state.views, state.appearance));
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();

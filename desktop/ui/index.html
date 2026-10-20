@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="looks/anime.css" data-look="anime" media="not all" />
     <link rel="stylesheet" href="looks/bluearchive.css" data-look="bluearchive" media="not all" />
     <link rel="stylesheet" href="looks/accents.css" />
+    <link rel="stylesheet" href="looks/previews.css" />
     <script src="js/boot.js"></script>
     <script type="module" src="js/main.js"></script>
   </head>
@@ -216,6 +217,23 @@
     <div class="dialog-backdrop" id="settings-dialog" hidden>
       <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
         <h2 class="dialog-title" id="settings-heading">Settings</h2>
+        <section class="settings-section" id="appearance" aria-labelledby="appearance-heading">
+          <h3 class="settings-heading" id="appearance-heading">Appearance</h3>
+          <div class="view-choice color-choice" role="radiogroup" aria-labelledby="color-mode-label">
+            <span id="color-mode-label">Color</span>
+            <label><input type="radio" name="color-mode" value="system" /> <span id="match-system">Match Windows</span></label>
+            <label><input type="radio" name="color-mode" value="light" /> Light</label>
+            <label><input type="radio" name="color-mode" value="dark" /> Dark</label>
+          </div>
+          <div class="setting-row">
+            <span id="accent-label">Accent</span>
+            <div class="swatches" id="swatches" role="radiogroup" aria-labelledby="accent-label"></div>
+          </div>
+          <div class="setting-row look-row">
+            <span id="look-label">Look</span>
+            <div class="look-tiles" id="look-tiles" role="radiogroup" aria-labelledby="look-label"></div>
+          </div>
+        </section>
         <section class="settings-section" aria-labelledby="views-heading">
           <h3 class="settings-heading" id="views-heading">Library views</h3>
           <div class="view-choice" role="radiogroup" aria-labelledby="view-albums-label">

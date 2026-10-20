@@ -1,11 +1,61 @@
-// The Settings dialog: whether each grouped tab shows cards or a list.
+// The Settings dialog: the appearance (color mode, accent, look) and whether
+// each grouped tab shows cards or a list. Choices apply as they're made.
+
+import { ACCENTS, LOOKS } from "./appearance.js";
 
 const TABS = ["albums", "artists", "genres", "playlists"];
 
-export function createSettings(root, { onChange }) {
+function radio(name, value) {
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = name;
+  input.value = value;
+  return input;
+}
+
+/** The accent swatches and look tiles, from the lists in appearance.js. */
+function buildChoices(root) {
+  root.getElementById("swatches").replaceChildren(
+    ...ACCENTS.map(({ id, name }) => {
+      const label = document.createElement("label");
+      label.className = "swatch";
+      label.title = name;
+      const input = radio("accent", id);
+      input.setAttribute("aria-label", name);
+      const color = document.createElement("span");
+      color.className = "swatch-color";
+      color.dataset.swatch = id;
+      label.append(input, color);
+      return label;
+    }),
+  );
+  root.getElementById("look-tiles").replaceChildren(
+    ...LOOKS.map(({ id, name }) => {
+      const label = document.createElement("label");
+      label.className = "look-tile";
+      const preview = document.createElement("span");
+      preview.className = "look-preview";
+      preview.dataset.preview = id;
+      preview.setAttribute("aria-hidden", "true");
+      preview.innerHTML = '<span class="lp-panel"></span><span class="lp-title"></span>'
+        + '<span class="lp-line"></span><span class="lp-play"></span><span class="lp-horizon"></span>';
+      const caption = document.createElement("span");
+      caption.className = "look-name";
+      caption.textContent = name;
+      label.append(radio("look", id), preview, caption);
+      return label;
+    }),
+  );
+  if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
+}
+
+export function createSettings(root, { onChange, onAppearance }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
+  buildChoices(root);
+
+  const checked = (name) => backdrop.querySelector(`input[name="${name}"]:checked`)?.value;
 
   function close() {
     backdrop.hidden = true;
@@ -15,7 +65,12 @@ export function createSettings(root, { onChange }) {
 
   backdrop.addEventListener("change", (e) => {
     const input = e.target.closest("input[type=radio]");
-    if (input) onChange(input.name.replace("view-", ""), input.value);
+    if (!input) return;
+    if (input.name.startsWith("view-")) {
+      onChange(input.name.replace("view-", ""), input.value);
+    } else {
+      onAppearance({ colorMode: checked("color-mode"), accent: checked("accent"), look: checked("look") });
+    }
   });
   $("settings-close").addEventListener("click", close);
   backdrop.addEventListener("pointerdown", (e) => {
@@ -33,15 +88,24 @@ export function createSettings(root, { onChange }) {
     if (e.key !== "Escape") e.stopPropagation();
   });
 
+  /** Check the inputs that show `appearance`. */
+  function showAppearance({ colorMode, accent, look }) {
+    for (const [name, value] of [["color-mode", colorMode], ["accent", accent], ["look", look]]) {
+      for (const input of backdrop.querySelectorAll(`input[name="${name}"]`)) input.checked = input.value === value;
+    }
+  }
+
   return {
     isOpen: () => !backdrop.hidden,
-    /** Open showing `views`: "cards" or "list" for each tab. */
-    open(views) {
+    showAppearance,
+    /** Open showing `views` ("cards" or "list" for each tab) and `appearance`. */
+    open(views, appearance) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
         }
       }
+      showAppearance(appearance);
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;
