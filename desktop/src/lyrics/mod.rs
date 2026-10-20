@@ -1,6 +1,7 @@
 //! Lyrics for the songs in the library: found in the files or on LRCLIB,
 //! kept in the app's cache, looked up in the background.
 
+pub mod cache;
 pub mod lrclib;
 
 pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find};
