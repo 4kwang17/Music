@@ -41,6 +41,16 @@ buttons. A song credited to several artists ("Tak, Hatsune Miku") is listed unde
 ⚙ button at the top right opens Settings, where the Albums, Artists, Genres and Playlists tabs can
 each show cards with pictures or a list.
 
+Settings also changes how the app looks, at once and remembered:
+
+- **Color:** Match Windows (Match system on a Mac) follows the system's light or dark mode as it
+  changes; Light or Dark keeps one.
+- **Accent:** the look's own color, or one of ten others, for buttons, the playing song and
+  selections.
+- **Look:** ten designed looks, each in light and dark: Dusk (the original), Glass (the playing
+  song's cover glows behind frosted panels), Studio, Vinyl, Neon, Future, DJ, Material Grey,
+  Japanese Anime and Blue Archive.
+
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
 into the music files, so other players see them too. When editing several songs, only the fields you
