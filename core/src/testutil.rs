@@ -136,6 +136,15 @@ pub fn write_flac(path: &Path, secs: f32) {
     fs::write(path, bytes).unwrap();
 }
 
+/// Save Vorbis comments (`key`, `value`) into the FLAC file at `path`.
+pub fn tag_vorbis(path: &Path, comments: &[(&str, &str)]) {
+    let mut vorbis = lofty::ogg::tag::VorbisComments::default();
+    for (key, value) in comments {
+        vorbis.push((*key).to_string(), (*value).to_string());
+    }
+    vorbis.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
 #[derive(Default)]
 pub struct TestTags {
     pub title: Option<&'static str>,
@@ -146,6 +155,8 @@ pub struct TestTags {
     pub disc: Option<u32>,
     pub genre: Option<&'static str>,
     pub pictures: Vec<(PictureType, Vec<u8>)>,
+    /// Unsynced lyrics (an ID3 `USLT` frame).
+    pub lyrics: Option<&'static str>,
 }
 
 /// Save `tags` into the file at `path` as an ID3v2 tag.
@@ -171,6 +182,9 @@ pub fn tag(path: &Path, tags: &TestTags) {
     }
     if let Some(v) = tags.genre {
         tag.set_genre(v.to_string());
+    }
+    if let Some(v) = tags.lyrics {
+        tag.insert_text(ItemKey::UnsyncLyrics, v.to_string());
     }
     for (i, (kind, data)) in tags.pictures.iter().enumerate() {
         let mime = if data.starts_with(b"\x89PNG") {
