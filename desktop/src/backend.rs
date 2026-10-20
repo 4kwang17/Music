@@ -42,6 +42,10 @@ pub struct AppState {
     pub settings_dirty: AtomicBool,
     pub audio_error: Option<String>,
     pub paths: Paths,
+    /// Goes up whenever a photo changes; image addresses carry it.
+    pub photo_version: AtomicU64,
+    /// Held while music files are written, so two writes never meet.
+    pub file_writes: Mutex<()>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -98,7 +102,11 @@ pub struct EditFailure {
 /// Run `write`, which rewrites the file at `path`. If that file is playing,
 /// the engine stays locked until the song is reopened (see
 /// [`Engine::rewrite_current`]), so playback can't move on from it meanwhile.
-fn write_track<T>(engine: &Mutex<Option<Engine>>, path: &Path, write: impl FnOnce() -> T) -> T {
+pub(crate) fn write_track<T>(
+    engine: &Mutex<Option<Engine>>,
+    path: &Path,
+    write: impl FnOnce() -> T,
+) -> T {
     let playing = |e: &&mut Engine| {
         let current = e.current().and_then(|id| e.library().get(id));
         current.is_some_and(|track| track.path == path)
@@ -172,7 +180,9 @@ fn edit_library(
     if state.library_generation.load(Ordering::SeqCst) != generation {
         return Err("The library was rescanned. Select the songs again".into());
     }
+    let writing = lock(&state.file_writes);
     let (edited, report) = apply_edits(&loaded_library(state), ids, edit, &state.engine);
+    drop(writing);
 
     // A scan that finished meanwhile has newer track ids; keep its library.
     if state.library_generation.load(Ordering::SeqCst) == generation {
@@ -186,7 +196,7 @@ fn edit_library(
 }
 
 /// Where `path` is inside the music folder `root`, e.g. `Yorushika\Elma\Rain.flac`.
-fn path_in(root: &Path, path: &Path) -> String {
+pub(crate) fn path_in(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).display().to_string()
 }
 
@@ -276,6 +286,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         settings_dirty: AtomicBool::new(false),
         audio_error,
         paths,
+        photo_version: AtomicU64::new(crate::photos::start_version()),
+        file_writes: Mutex::new(()),
     });
     start_ticker(app.clone());
     if let Some(root) = root {
@@ -448,6 +460,30 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
     response.expect("static response parts are valid")
 }
 
+/// App state for tests: `library` loaded as scan `generation`, from its root,
+/// and no sound output.
+#[cfg(test)]
+pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
+    AppState {
+        engine: Mutex::new(None),
+        root: Mutex::new(Some(library.root.clone())),
+        library: RwLock::new(Arc::new(library)),
+        library_generation: AtomicU64::new(generation),
+        scanning: AtomicBool::new(false),
+        scan_generation: AtomicU64::new(generation),
+        settings: Mutex::new(Settings::default()),
+        settings_dirty: AtomicBool::new(false),
+        audio_error: None,
+        photo_version: AtomicU64::new(1),
+        file_writes: Mutex::new(()),
+        paths: Paths {
+            settings_file: PathBuf::new(),
+            cache_file: PathBuf::new(),
+            cache_dir: PathBuf::new(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -554,25 +590,6 @@ mod tests {
         fs::set_permissions(&a, permissions).unwrap();
     }
 
-    fn app_state(library: Library, generation: u64) -> AppState {
-        AppState {
-            engine: Mutex::new(None),
-            library: RwLock::new(Arc::new(library)),
-            library_generation: AtomicU64::new(generation),
-            root: Mutex::new(None),
-            scanning: AtomicBool::new(false),
-            scan_generation: AtomicU64::new(generation),
-            settings: Mutex::new(Settings::default()),
-            settings_dirty: AtomicBool::new(false),
-            audio_error: None,
-            paths: Paths {
-                settings_file: PathBuf::new(),
-                cache_file: PathBuf::new(),
-                cache_dir: PathBuf::new(),
-            },
-        }
-    }
-
     fn rock() -> TagEdit {
         TagEdit {
             genre: Some("Rock".into()),
@@ -584,7 +601,7 @@ mod tests {
     fn edit_library_saves_and_shows_the_edit() {
         let dir = tempfile::tempdir().unwrap();
         write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
-        let state = app_state(scan(dir.path(), None, |_, _| {}), 3);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
 
         let report = edit_library(&state, &[0], &rock(), 3).unwrap();
 
@@ -598,12 +615,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("a.wav");
         write_wav(&wav, 0.2, 440.0);
-        let state = app_state(scan(dir.path(), None, |_, _| {}), 3);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
 
         let result = edit_library(&state, &[0], &rock(), 2);
 
         assert!(result.is_err());
         assert_eq!(read_meta(&wav).genre, None);
+    }
+
+    #[test]
+    fn music_file_writes_wait_for_each_other() {
+        // Edits and album photos write the same files, so they take turns.
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        let done = AtomicBool::new(false);
+        let writing = lock(&state.file_writes);
+
+        thread::scope(|s| {
+            let edit = s.spawn(|| {
+                let result = edit_library(&state, &[0], &rock(), 3);
+                done.store(true, Ordering::SeqCst);
+                result
+            });
+            thread::sleep(Duration::from_millis(100));
+            assert!(!done.load(Ordering::SeqCst));
+            drop(writing);
+            assert!(edit.join().unwrap().is_ok());
+        });
     }
 
     #[test]

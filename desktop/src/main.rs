@@ -4,6 +4,7 @@
 mod backend;
 mod commands;
 mod media;
+mod photos;
 mod settings;
 
 use tauri::{Manager, RunEvent};
@@ -26,11 +27,24 @@ fn main() {
             // Reading tags can take a moment; keep it off the webview's thread.
             std::thread::spawn(move || responder.respond(backend::cover_response_for(&app, &path)));
         })
+        .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            std::thread::spawn(move || {
+                responder.respond(photos::artwork_response_for(&app, &path));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
             commands::choose_folder,
             commands::rescan,
             commands::edit_tracks,
+            commands::pick_image,
+            commands::get_photos,
+            commands::set_photo,
+            commands::remove_photo,
+            commands::get_settings,
+            commands::set_view,
             commands::get_state,
             commands::play_context,
             commands::toggle_play,

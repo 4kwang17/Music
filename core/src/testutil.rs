@@ -9,7 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 use lofty::config::WriteOptions;
-use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::picture::{MimeType, Picture};
+/// The picture type `TestTags` takes, for crates that don't depend on lofty.
+pub use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::tag::{Tag, TagType};
 

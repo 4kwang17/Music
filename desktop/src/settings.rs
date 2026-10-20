@@ -14,6 +14,7 @@ pub struct Settings {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
+    pub views: Views,
 }
 
 impl Default for Settings {
@@ -23,8 +24,51 @@ impl Default for Settings {
             volume: 0.7,
             shuffle: false,
             repeat: Repeat::Off,
+            views: Views::default(),
         }
     }
+}
+
+/// How a grouped tab shows its albums, artists, genres or playlists.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    Cards,
+    List,
+}
+
+/// The view of each grouped tab.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Views {
+    pub albums: View,
+    pub artists: View,
+    pub genres: View,
+    pub playlists: View,
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        Views {
+            albums: View::Cards,
+            artists: View::Cards,
+            genres: View::List,
+            playlists: View::Cards,
+        }
+    }
+}
+
+/// Show `tab` ("albums", "artists", "genres" or "playlists") as `view`.
+pub fn set_view(views: &mut Views, tab: &str, view: View) -> Result<(), String> {
+    let slot = match tab {
+        "albums" => &mut views.albums,
+        "artists" => &mut views.artists,
+        "genres" => &mut views.genres,
+        "playlists" => &mut views.playlists,
+        _ => return Err("Unknown tab".into()),
+    };
+    *slot = view;
+    Ok(())
 }
 
 /// Saved settings, or the defaults when the file is missing or unreadable.
@@ -62,6 +106,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn views_default_to_cards_except_genres() {
+        assert_eq!(
+            Settings::default().views,
+            Views {
+                albums: View::Cards,
+                artists: View::Cards,
+                genres: View::List,
+                playlists: View::Cards,
+            }
+        );
+    }
+
+    #[test]
+    fn old_settings_files_get_default_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::write(&file, r#"{"volume": 0.5}"#).unwrap();
+        let settings = load(&file);
+        assert_eq!((settings.volume, settings.views), (0.5, Views::default()));
+    }
+
+    #[test]
+    fn set_view_changes_one_tab_and_rejects_unknown_tabs() {
+        let mut views = Views::default();
+        set_view(&mut views, "artists", View::List).unwrap();
+        assert_eq!(
+            views,
+            Views {
+                artists: View::List,
+                ..Views::default()
+            }
+        );
+        assert_eq!(set_view(&mut views, "songs", View::List), Err("Unknown tab".into()));
+    }
+
+    #[test]
     fn missing_or_corrupt_gives_defaults() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(&dir.path().join("nope.json")), Settings::default());
@@ -79,6 +159,10 @@ mod tests {
             volume: 0.3,
             shuffle: true,
             repeat: Repeat::One,
+            views: Views {
+                artists: View::List,
+                ..Views::default()
+            },
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);

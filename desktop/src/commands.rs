@@ -2,13 +2,19 @@
 //! the main thread; engine operations go through [`with_engine`], which also
 //! reports the new state.
 
+use std::path::Path;
 use std::time::Duration;
 
 use music_core::{Jump, PlayerState, Repeat, TagEdit, TrackId};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use serde::Serialize;
+use tauri::{Emitter, Manager};
+
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::photos::{self, PhotoTarget, PhotosDto};
+use crate::settings::{self, View, Views};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -48,6 +54,68 @@ pub async fn edit_tracks(
     generation: u64,
 ) -> Result<EditReport, String> {
     backend::edit_tracks(&app, &track_ids, &edit, generation)
+}
+
+/// Ask for an image file. Returns its path, or `None` if the dialog was cancelled.
+#[tauri::command]
+pub async fn pick_image(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+        .blocking_pick_file();
+    Ok(picked
+        .and_then(|file| file.into_path().ok())
+        .map(|path| path.display().to_string()))
+}
+
+#[tauri::command]
+pub async fn get_photos(state: State<'_, AppState>) -> Result<PhotosDto, String> {
+    Ok(photos::photos_dto(&state))
+}
+
+/// Set the photo of `target` from the image file at `image_path`.
+#[tauri::command]
+pub async fn set_photo(
+    app: AppHandle,
+    target: PhotoTarget,
+    image_path: String,
+) -> Result<EditReport, String> {
+    let image = Path::new(&image_path);
+    let report = photos::change_photo(&app.state::<AppState>(), &target, Some(image))?;
+    let _ = app.emit("photos-changed", ());
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn remove_photo(app: AppHandle, target: PhotoTarget) -> Result<EditReport, String> {
+    let report = photos::change_photo(&app.state::<AppState>(), &target, None)?;
+    let _ = app.emit("photos-changed", ());
+    Ok(report)
+}
+
+#[derive(Serialize)]
+pub struct SettingsDto {
+    pub views: Views,
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, String> {
+    let views = lock(&state.settings).views.clone();
+    Ok(SettingsDto { views })
+}
+
+/// Show `tab` ("albums", "artists", "genres" or "playlists") as cards or a list.
+#[tauri::command]
+pub async fn set_view(
+    state: State<'_, AppState>,
+    tab: String,
+    view: View,
+) -> Result<SettingsDto, String> {
+    let mut views = lock(&state.settings).views.clone();
+    settings::set_view(&mut views, &tab, view)?;
+    update_settings(&state, |settings| settings.views = views.clone());
+    Ok(SettingsDto { views })
 }
 
 #[tauri::command]
