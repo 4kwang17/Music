@@ -3,9 +3,11 @@
 //! reports the new state.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use music_core::artwork::photo_key;
+use music_core::lyrics::{LyricLine, Lyrics};
 use music_core::{Jump, PlayerState, Repeat, TagEdit, TrackId};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -14,6 +16,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
@@ -221,15 +224,23 @@ pub struct SettingsDto {
     pub lossless: bool,
     /// Exclusive output exists only on Windows for now.
     pub lossless_available: bool,
+    pub lyrics_online: bool,
+    /// Songs whose lyrics have been looked up, of all songs.
+    pub lyrics_checked: usize,
+    pub lyrics_total: usize,
 }
 
 fn settings_dto(state: &AppState) -> SettingsDto {
+    let progress = state.lyrics.pass.progress();
     let settings = lock(&state.settings);
     SettingsDto {
         views: settings.views.clone(),
         appearance: settings.appearance,
         lossless: settings.lossless,
         lossless_available: cfg!(windows),
+        lyrics_online: settings.lyrics_online,
+        lyrics_checked: progress.checked,
+        lyrics_total: progress.total,
     }
 }
 
@@ -263,6 +274,203 @@ pub async fn set_lossless(app: AppHandle, on: bool) -> Result<SettingsDto, Strin
     let _ = with_engine(&app, |e| e.set_lossless(on));
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lossless setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+const UNREACHABLE: &str = "Couldn't reach the lyrics service";
+const GONE: &str = "That song is no longer in the library";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineDto {
+    pub at_ms: u64,
+    pub text: String,
+}
+
+/// A song's lyrics as the UI shows them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsDto {
+    pub track_id: TrackId,
+    /// "synced", "plain", "instrumental", "none", "unreachable" or "off".
+    pub state: &'static str,
+    pub lines: Vec<LineDto>,
+    pub text: String,
+    /// "file" or "lrclib".
+    pub source: Option<&'static str>,
+}
+
+pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -> LyricsDto {
+    let mut dto = state_dto(track_id, "none");
+    dto.source = source.map(|s| match s {
+        Source::File => "file",
+        Source::Lrclib(_) => "lrclib",
+    });
+    match lyrics {
+        Lyrics::Synced { lines } => {
+            dto.state = "synced";
+            let line = |l: &LyricLine| LineDto { at_ms: l.at_ms, text: l.text.clone() };
+            dto.lines = lines.iter().map(line).collect();
+        }
+        Lyrics::Plain { text } => {
+            dto.state = "plain";
+            dto.text = text.clone();
+        }
+        Lyrics::Instrumental => dto.state = "instrumental",
+        Lyrics::None => dto.source = None,
+    }
+    dto
+}
+
+/// Lyrics that couldn't be shown: `state` is "unreachable" or "off".
+pub fn state_dto(track_id: TrackId, state: &'static str) -> LyricsDto {
+    LyricsDto { track_id, state, lines: Vec::new(), text: String::new(), source: None }
+}
+
+/// An LRCLIB search result for Find lyrics.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundDto {
+    pub id: u64,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub synced: bool,
+    /// The first lines, without times.
+    pub preview: Vec<String>,
+}
+
+pub fn found_dto(found: &Found) -> FoundDto {
+    let lyrics = to_lyrics(found);
+    let preview = match &lyrics {
+        Lyrics::Synced { lines } => lines.iter().map(|l| l.text.clone()).take(6).collect(),
+        Lyrics::Plain { text } => text.lines().map(str::to_string).take(6).collect(),
+        Lyrics::Instrumental => vec!["Instrumental".to_string()],
+        Lyrics::None => Vec::new(),
+    };
+    FoundDto {
+        id: found.id,
+        title: found.title.clone(),
+        artist: found.artist.clone(),
+        album: found.album.clone(),
+        duration_ms: found.duration_s.map(|s| (s * 1000.0).round() as u64),
+        synced: matches!(lyrics, Lyrics::Synced { .. }),
+        preview,
+    }
+}
+
+/// Results closest to the song's length first (those without a length last).
+pub fn closest_first(results: &mut [FoundDto], duration_ms: Option<u64>) {
+    let Some(want) = duration_ms else { return };
+    results.sort_by_key(|r| r.duration_ms.map_or(u64::MAX, |have| have.abs_diff(want)));
+}
+
+/// The song's lyrics: from the cache, else looked up now (unless lookups are off).
+#[tauri::command]
+pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, String> {
+    let state = app.state::<AppState>();
+    let track = backend::track_info(&state, track_id).ok_or(GONE)?;
+    let stamp = file_stamp(&track.path);
+    let (cached, needs_check) = {
+        let cache = lock(&state.lyrics.cache);
+        let now = SystemClock.now_ms();
+        (cache.current(&track.path, stamp).cloned(), cache.needs_check(&track.path, stamp, now))
+    };
+    let shown = |entry: Option<&lyrics::cache::Entry>, otherwise| match entry {
+        Some(e) => lyrics_dto(track_id, &e.lyrics, e.source.as_ref()),
+        None => state_dto(track_id, otherwise),
+    };
+    if cached.is_some() && !needs_check {
+        return Ok(shown(cached.as_ref(), "none"));
+    }
+    if !lock(&state.settings).lyrics_online {
+        return Ok(shown(cached.as_ref(), "off"));
+    }
+    let client = Arc::clone(&state.lyrics.client);
+    let lookup = track.clone();
+    let found = tauri::async_runtime::spawn_blocking(move || lyrics::find(&client, &lookup))
+        .await
+        .map_err(|e| e.to_string())?;
+    match found {
+        Ok((found, source)) => {
+            let mut cache = lock(&state.lyrics.cache);
+            cache.record(&track.path, found, source, SystemClock.now_ms(), false);
+            let _ = cache.save();
+            Ok(shown(cache.current(&track.path, file_stamp(&track.path)), "none"))
+        }
+        Err(_) => Ok(shown(cached.as_ref(), "unreachable")),
+    }
+}
+
+/// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
+#[tauri::command]
+pub async fn search_lyrics(
+    state: State<'_, AppState>,
+    title: String,
+    artist: Option<String>,
+    duration_ms: Option<u64>,
+) -> Result<Vec<FoundDto>, String> {
+    if !lock(&state.settings).lyrics_online {
+        return Err("Lyrics lookup is off".into());
+    }
+    let client = Arc::clone(&state.lyrics.client);
+    let search = move || client.search(&title, artist.as_deref());
+    let results = tauri::async_runtime::spawn_blocking(search)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| UNREACHABLE.to_string())?;
+    let mut results: Vec<FoundDto> = results.iter().map(found_dto).collect();
+    closest_first(&mut results, duration_ms);
+    Ok(results)
+}
+
+/// Keep these lyrics for the song (or none, with `lrclib_id` null); never
+/// replaced by automatic lookups.
+#[tauri::command]
+pub async fn choose_lyrics(
+    app: AppHandle,
+    track_id: TrackId,
+    lrclib_id: Option<u64>,
+) -> Result<LyricsDto, String> {
+    let state = app.state::<AppState>();
+    let track = backend::track_info(&state, track_id).ok_or(GONE)?;
+    let (chosen, source) = match lrclib_id {
+        None => (Lyrics::None, None),
+        Some(id) => {
+            let client = Arc::clone(&state.lyrics.client);
+            let found = tauri::async_runtime::spawn_blocking(move || client.get_by_id(id))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|_| UNREACHABLE.to_string())?
+                .ok_or("Those lyrics are no longer on LRCLIB")?;
+            (to_lyrics(&found), Some(Source::Lrclib(id)))
+        }
+    };
+    let dto = lyrics_dto(track_id, &chosen, source.as_ref());
+    {
+        let mut cache = lock(&state.lyrics.cache);
+        cache.record(&track.path, chosen, source, SystemClock.now_ms(), true);
+        let _ = cache.save();
+    }
+    let _ = app.emit("lyrics-changed", LyricsChanged { track_id });
+    Ok(dto)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsChanged {
+    pub track_id: TrackId,
+}
+
+/// Look lyrics up online, or not. Saved at once.
+#[tauri::command]
+pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.lyrics_online = on);
+    state.lyrics.pass.set_enabled(on);
+    let saved = backend::save_settings_now(&state);
+    saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
     Ok(settings_dto(&state))
 }
 
@@ -397,6 +605,62 @@ mod tests {
     use music_core::Library;
 
     use super::*;
+
+    use crate::lyrics::{Found, Source};
+
+    #[test]
+    fn lyrics_dto_maps_each_state() {
+        let lines = vec![LyricLine { at_ms: 1500, text: "사랑".into() }];
+        let dto = lyrics_dto(3, &Lyrics::Synced { lines }, Some(&Source::Lrclib(9)));
+        let v = serde_json::to_value(dto).unwrap();
+        assert_eq!(v["trackId"], 3);
+        assert_eq!(v["state"], "synced");
+        assert_eq!(v["lines"][0]["atMs"], 1500);
+        assert_eq!(v["lines"][0]["text"], "사랑");
+        assert_eq!(v["source"], "lrclib");
+
+        let plain = lyrics_dto(3, &Lyrics::Plain { text: "la".into() }, Some(&Source::File));
+        assert_eq!((plain.state, plain.text.as_str(), plain.source), ("plain", "la", Some("file")));
+        assert_eq!(lyrics_dto(3, &Lyrics::Instrumental, None).state, "instrumental");
+        let none = lyrics_dto(3, &Lyrics::None, None);
+        assert_eq!((none.state, none.source), ("none", None));
+        assert_eq!(state_dto(3, "unreachable").state, "unreachable");
+    }
+
+    #[test]
+    fn found_dto_previews_six_lines() {
+        let synced: String = (0..9).map(|i| format!("[00:0{i}.00]line {i}\n")).collect();
+        let found = Found {
+            id: 5,
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: None,
+            duration_s: Some(201.4),
+            synced: Some(synced),
+            plain: None,
+            instrumental: false,
+        };
+        let dto = found_dto(&found);
+        assert_eq!((dto.id, dto.duration_ms, dto.synced), (5, Some(201_400), true));
+        assert_eq!(dto.preview, (0..6).map(|i| format!("line {i}")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn search_results_closest_length_first() {
+        let at = |id, duration_s: Option<u64>| FoundDto {
+            id,
+            title: String::new(),
+            artist: String::new(),
+            album: None,
+            duration_ms: duration_s.map(|s| s * 1000),
+            synced: false,
+            preview: Vec::new(),
+        };
+        let mut results = vec![at(1, Some(300)), at(2, None), at(3, Some(201)), at(4, Some(199))];
+        closest_first(&mut results, Some(200_000));
+        let ids: Vec<u64> = results.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [3, 4, 1, 2]);
+    }
 
     #[test]
     fn settings_dto_reports_lossless() {

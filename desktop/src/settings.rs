@@ -20,6 +20,9 @@ pub struct Settings {
     /// Play through the sound device exclusively, bit-perfect (Windows).
     #[serde(deserialize_with = "or_default")]
     pub lossless: bool,
+    /// Look lyrics up on LRCLIB.
+    #[serde(deserialize_with = "or_true")]
+    pub lyrics_online: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +35,7 @@ impl Default for Settings {
             views: Views::default(),
             appearance: Appearance::default(),
             lossless: false,
+            lyrics_online: true,
         }
     }
 }
@@ -151,6 +155,12 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// A flag that is on unless the file says `false`.
+fn or_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_bool().unwrap_or(true))
+}
+
 /// The appearance these ids name, or "Unknown appearance".
 pub fn parse_appearance(color_mode: &str, accent: &str, look: &str) -> Result<Appearance, String> {
     fn id<T: DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -232,6 +242,19 @@ mod tests {
         let appearance = &settings.appearance;
         assert_eq!((appearance.accent, appearance.look), (Accent::Own, Look::Dusk));
         assert_eq!((settings.views.albums, settings.views.genres), (View::Cards, View::Cards));
+    }
+
+    #[test]
+    fn lyrics_online_defaults_on() {
+        assert!(Settings::default().lyrics_online);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.lyrics_online);
+        let bad: Settings = serde_json::from_str(r#"{"lyricsOnline":"yes","volume":0.4}"#).unwrap();
+        assert!(bad.lyrics_online);
+        assert_eq!(bad.volume, 0.4);
+        let off = Settings { lyrics_online: false, ..Settings::default() };
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!again.lyrics_online);
     }
 
     #[test]
@@ -323,6 +346,7 @@ mod tests {
                 ..Appearance::default()
             },
             lossless: true,
+            lyrics_online: false,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);

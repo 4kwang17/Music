@@ -6,12 +6,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use music_core::{AudioOutput, Engine, Library, TagEdit, Track, TrackId, find_cover, write_tags};
+use music_core::{
+    AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, find_cover, write_tags,
+};
 use serde::Serialize;
 use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
+use crate::lyrics::{self, Lyricist, Progress, TrackInfo};
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
 use crate::settings::{self, ColorMode};
@@ -20,6 +23,7 @@ const TICK: Duration = Duration::from_millis(200);
 /// At most 10 `library-scan` events per second.
 const SCAN_EVENT_INTERVAL: Duration = Duration::from_millis(100);
 const SETTINGS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
+const LYRICS_EVENT_INTERVAL: Duration = Duration::from_millis(500);
 
 pub struct Paths {
     pub settings_file: PathBuf,
@@ -49,6 +53,7 @@ pub struct AppState {
     pub file_writes: Mutex<()>,
     /// The playlists in the music folder, matched to `library`.
     pub playlists: RwLock<Playlists>,
+    pub lyrics: Lyricist,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -275,6 +280,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cache_dir,
     };
     let settings = settings::load(&paths.settings_file);
+    let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
         std::env::args().nth(1).map(PathBuf::from),
@@ -308,12 +314,51 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         photo_version: AtomicU64::new(crate::photos::start_version()),
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
+        lyrics: start_lyrics(app, &lyrics_cache),
     });
+    let state = app.state::<AppState>();
+    state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
     }
     Ok(())
+}
+
+#[derive(Clone, Serialize)]
+struct LyricsProgress {
+    checked: usize,
+    total: usize,
+}
+
+/// The lyrics pass, reporting its progress (at most every 500 ms) and each
+/// song whose lyrics it found.
+fn start_lyrics(app: &AppHandle, cache_file: &Path) -> Lyricist {
+    let (progress_app, found_app) = (app.clone(), app.clone());
+    let last = Mutex::new(None::<Instant>);
+    let on_progress = Box::new(move |p: Progress| {
+        let mut last = lock(&last);
+        if p.checked == p.total || last.is_none_or(|at| at.elapsed() >= LYRICS_EVENT_INTERVAL) {
+            *last = Some(Instant::now());
+            let progress = LyricsProgress { checked: p.checked, total: p.total };
+            let _ = progress_app.emit("lyrics-progress", progress);
+        }
+    });
+    let on_found = Box::new(move |path: &Path| {
+        let state = found_app.state::<AppState>();
+        let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(track) = library.tracks.iter().find(|t| t.path == path) {
+            let changed = crate::commands::LyricsChanged { track_id: track.id };
+            let _ = found_app.emit("lyrics-changed", changed);
+        }
+    });
+    Lyricist::start(cache_file, lyrics::LRCLIB, on_progress, on_found)
+}
+
+/// A library song as a lyrics lookup sees it.
+pub fn track_info(state: &AppState, id: TrackId) -> Option<TrackInfo> {
+    let library = state.library.read().unwrap_or_else(PoisonError::into_inner);
+    library.get(id).map(lyrics::track_info)
 }
 
 /// Why a folder is scanned. Only a folder the user picked is remembered: a
@@ -361,6 +406,8 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         }
         // A scan numbers the songs anew; match the playlists to them again.
         crate::playlists::reload(&state);
+        let tracks = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
+        state.lyrics.pass.set_library(tracks.tracks.iter().map(lyrics::track_info).collect());
         state.scanning.store(false, Ordering::SeqCst);
 
         let _ = app.emit("library-changed", ());
@@ -464,6 +511,21 @@ pub fn emit_state(app: &AppHandle) {
     }
     let _ = app.emit("player-state", &snapshot);
     crate::media::update(app, &snapshot);
+    prioritize_lyrics(&state, &snapshot);
+}
+
+/// Look up the playing song's lyrics and the next ten's first.
+fn prioritize_lyrics(state: &AppState, snapshot: &PlayerState) {
+    let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
+    let upcoming = snapshot.queue.iter().copied().chain(snapshot.up_next.iter().map(|u| u.track));
+    let paths = snapshot
+        .current
+        .into_iter()
+        .chain(upcoming)
+        .take(11)
+        .filter_map(|id| library.get(id).map(|t| t.path.clone()))
+        .collect();
+    state.lyrics.pass.prioritize(paths);
 }
 
 /// Run `f` on the engine, then report the new state. The engine lock is
@@ -542,6 +604,13 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         photo_version: AtomicU64::new(1),
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
+        // Nothing listens there; the pass stays off in tests.
+        lyrics: Lyricist::start(
+            &PathBuf::new(),
+            "http://127.0.0.1:9",
+            Box::new(|_| {}),
+            Box::new(|_| {}),
+        ),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

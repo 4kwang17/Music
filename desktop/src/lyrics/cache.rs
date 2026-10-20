@@ -70,10 +70,12 @@ impl LyricsCache {
         fs::rename(&tmp, &self.file)
     }
 
+    #[cfg(test)]
     pub fn get(&self, path: &Path) -> Option<&Entry> {
         self.entries.get(path)
     }
 
+    #[cfg(test)]
     pub fn put(&mut self, path: PathBuf, entry: Entry) {
         self.entries.insert(path, entry);
     }
@@ -84,6 +86,25 @@ impl LyricsCache {
         self.entries
             .get(path)
             .filter(|e| e.pinned || Some((e.mtime_ms, e.size)) == stamp)
+    }
+
+    /// Store `lyrics` for the file at `path` as it is now. A lookup (not
+    /// `pinned`) never replaces the person's choice; returns whether it was stored.
+    pub fn record(
+        &mut self,
+        path: &Path,
+        lyrics: Lyrics,
+        source: Option<Source>,
+        now_ms: u64,
+        pinned: bool,
+    ) -> bool {
+        if !pinned && self.entries.get(path).is_some_and(|e| e.pinned) {
+            return false;
+        }
+        let (mtime_ms, size) = file_stamp(path).unwrap_or((0, 0));
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms };
+        self.entries.insert(path.to_path_buf(), entry);
+        true
     }
 
     /// Whether the song should be looked up (again).
@@ -164,6 +185,21 @@ mod tests {
         cache.put(song.clone(), entry(Lyrics::None, (1, 2), DAY_MS));
         assert!(!cache.needs_check(&song, Some((1, 2)), 30 * DAY_MS - 1));
         assert!(cache.needs_check(&song, Some((1, 2)), 31 * DAY_MS));
+    }
+
+    #[test]
+    fn record_keeps_a_pinned_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.flac");
+        fs::write(&song, b"abc").unwrap();
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        assert!(cache.record(&song, plain(), Some(Source::Lrclib(1)), 5, false));
+        let entry = cache.get(&song).unwrap().clone();
+        assert_eq!((entry.size, entry.checked_at_ms, entry.pinned), (3, 5, false));
+        assert!(cache.record(&song, Lyrics::None, None, 6, true), "a choice replaces anything");
+        assert!(!cache.record(&song, plain(), None, 7, false), "a lookup never replaces a choice");
+        let kept = cache.get(&song).map(|e| (e.lyrics.clone(), e.pinned));
+        assert_eq!(kept, Some((Lyrics::None, true)));
     }
 
     #[test]

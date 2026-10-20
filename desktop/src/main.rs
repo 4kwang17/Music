@@ -3,7 +3,6 @@
 
 mod backend;
 mod commands;
-#[allow(dead_code, unused_imports)] // wired into the app in a later step
 mod lyrics;
 mod media;
 mod photos;
@@ -50,6 +49,10 @@ fn main() {
             commands::set_view,
             commands::set_appearance,
             commands::set_lossless,
+            commands::get_lyrics,
+            commands::search_lyrics,
+            commands::choose_lyrics,
+            commands::set_lyrics_online,
             commands::get_playlists,
             commands::create_playlist,
             commands::add_to_playlist,

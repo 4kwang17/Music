@@ -136,6 +136,15 @@ impl Lrclib {
         }
     }
 
+    /// One entry by its LRCLIB id.
+    pub fn get_by_id(&self, id: u64) -> Result<Option<Found>, LookupError> {
+        match self.request(&format!("/api/get/{id}"), &[])? {
+            (404, _) => Ok(None),
+            (200, body) => Ok(Some(parse(&body)?)),
+            (status, _) => Err(LookupError::Server(status)),
+        }
+    }
+
     pub fn search(&self, title: &str, artist: Option<&str>) -> Result<Vec<Found>, LookupError> {
         let mut query = vec![("track_name", title.to_string())];
         if let Some(artist) = artist {
@@ -360,6 +369,15 @@ mod tests {
         assert_eq!(clean_title("Song [Remastered 2011]").as_deref(), Some("Song"));
         assert_eq!(clean_title("Song - Live").as_deref(), Some("Song"));
         assert_eq!(clean_title("Song"), None);
+    }
+
+    #[test]
+    fn get_by_id_fetches_one_entry() {
+        let (url, requests) = fake_server(vec![(200, hit(42, 180.0, true)), (404, "{}".into())]);
+        let client = Lrclib::new(&url, FakeClock::new());
+        assert_eq!(client.get_by_id(42).unwrap().map(|f| f.id), Some(42));
+        assert!(requests.lock().unwrap()[0].starts_with("GET /api/get/42 "));
+        assert_eq!(client.get_by_id(43), Ok(None));
     }
 
     #[test]

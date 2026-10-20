@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use music_core::lyrics::Lyrics;
 
-use super::cache::{Entry, LyricsCache, file_stamp};
+use super::cache::{LyricsCache, file_stamp};
 use super::lrclib::{self, Clock, LookupError, Lrclib, Source, TrackInfo};
 
 const BACKOFF_START: Duration = Duration::from_secs(30);
@@ -190,21 +190,9 @@ fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
 
 /// Store a lookup's result unless the person chose lyrics meanwhile.
 fn store(shared: &Shared, path: &Path, lyrics: Lyrics, source: Option<Source>) -> bool {
-    let stamp = file_stamp(path).unwrap_or((0, 0));
-    {
-        let mut cache = shared.cache();
-        if cache.get(path).is_some_and(|e| e.pinned) {
-            return false;
-        }
-        let entry = Entry {
-            mtime_ms: stamp.0,
-            size: stamp.1,
-            lyrics,
-            source,
-            pinned: false,
-            checked_at_ms: shared.clock.now_ms(),
-        };
-        cache.put(path.to_path_buf(), entry);
+    let now = shared.clock.now_ms();
+    if !shared.cache().record(path, lyrics, source, now, false) {
+        return false;
     }
     let mut state = shared.state();
     state.pending = state.pending.saturating_sub(1);
@@ -219,6 +207,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+    use crate::lyrics::cache::Entry;
     use crate::lyrics::testing::FakeClock;
 
     type Answer = Result<(Lyrics, Option<Source>), LookupError>;

@@ -5,7 +5,55 @@ pub mod cache;
 pub mod lrclib;
 pub mod pass;
 
-pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use music_core::Track;
+
+pub use cache::{LyricsCache, file_stamp};
+pub use lrclib::{Clock, Found, Lrclib, Source, SystemClock, TrackInfo, find, to_lyrics};
+pub use pass::{LyricsPass, Progress};
+
+/// Where lyrics are looked up.
+pub const LRCLIB: &str = "https://lrclib.net";
+
+/// The app's lyrics: the cache, the LRCLIB client and the background pass.
+pub struct Lyricist {
+    pub cache: Arc<Mutex<LyricsCache>>,
+    pub client: Arc<Lrclib>,
+    pub pass: LyricsPass,
+}
+
+impl Lyricist {
+    pub fn start(
+        cache_file: &Path,
+        base_url: &str,
+        on_progress: Box<dyn Fn(Progress) + Send + Sync>,
+        on_found: Box<dyn Fn(&Path) + Send>,
+    ) -> Lyricist {
+        let cache = Arc::new(Mutex::new(LyricsCache::load(cache_file)));
+        let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
+        let pass = LyricsPass::start(
+            Arc::clone(&cache),
+            client.clone(),
+            Arc::new(SystemClock),
+            on_progress,
+            on_found,
+        );
+        Lyricist { cache, client, pass }
+    }
+}
+
+/// What a lookup needs from a library track.
+pub fn track_info(track: &Track) -> TrackInfo {
+    TrackInfo {
+        path: track.path.clone(),
+        title: track.meta.title.clone(),
+        artist: track.meta.artist.clone(),
+        album: track.meta.album.clone(),
+        duration_ms: track.meta.duration_ms,
+    }
+}
 
 /// Test helpers: a clock that doesn't wait and a scripted HTTP server.
 #[cfg(test)]
