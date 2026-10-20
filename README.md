@@ -7,6 +7,8 @@ M4A files from a folder on your computer. A terminal version shares the same pla
   from the files' tags (or a `cover.jpg` / `folder.jpg` next to them).
 - Search, sortable columns, shuffle, repeat (all or one) and a play queue: right-click a song and
   choose **Play next** or **Add to queue**.
+- Playlists that other players can open, and your own photos for albums, artists, genres and
+  playlists.
 - Keyboard media keys and headset buttons work, and the song shows up in the Windows media flyout
   and the macOS Now Playing / Control Center.
 - Remembers your music folder, volume, shuffle, repeat and window size.
@@ -26,14 +28,18 @@ different folder, pick it with the folder button at the top left; the app rememb
 | ← / → | Skip back / forward 5 seconds |
 | Ctrl+← / Ctrl+→ (⌘ on a Mac) | Previous / next song |
 | Ctrl+F (⌘F) | Search |
-| Esc | Clear the search, or go back from an album, artist or genre |
+| Esc | Clear the search, or go back from an album, artist, genre or playlist |
+| Alt+↑ / Alt+↓ (⌥ on a Mac) | On a playlist's page, move the selected songs up or down |
+| Delete | On a playlist's page, remove the selected songs from the playlist |
 
 Double-click a song to play it. Playback continues through the list as it was shown, so searching
 for an album and playing its first song plays that album.
 
-Use the tabs at the top to browse by **Songs**, **Albums**, **Artists** or **Genres**. Click an album,
-artist or genre to open its page, which has **Play** and **Shuffle** buttons. A song credited to
-several artists ("Tak, Hatsune Miku") is listed under each of them.
+Use the tabs at the top to browse by **Songs**, **Albums**, **Artists**, **Genres** or **Playlists**.
+Click an album, artist, genre or playlist to open its page, which has **Play** and **Shuffle**
+buttons. A song credited to several artists ("Tak, Hatsune Miku") is listed under each of them. The
+⚙ button at the top right opens Settings, where the Albums, Artists, Genres and Playlists tabs can
+each show cards with pictures or a list.
 
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
@@ -41,6 +47,36 @@ into the music files, so other players see them too. When editing several songs,
 fill in change. Everything else in the files (covers, track numbers, other apps' fields) stays as it
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
 saved. There's no undo, so to revert a change, edit the songs again.
+
+### Playlists
+
+To make a playlist, select songs, right-click and choose **Add to playlist ▸ New playlist…**, or use
+**New playlist** on the Playlists tab. **Add to playlist ▸** adds songs to an existing one, skipping
+songs it already has. Right-click a playlist, or use **⋯** on its page, to rename or delete it;
+deleting a playlist keeps its songs in your library.
+
+On a playlist's page, drag songs to put them in another order, or press Alt+↑ / Alt+↓. Remove songs
+with **Remove from playlist** or the Delete key. Moving works while the songs show in playlist
+order, not while they're searched or sorted by a column (a third click on the column's header turns
+sorting off).
+
+Playlists are `.m3u8` files in the `My Playlists` folder inside your music folder, so other players
+can open them too, and playlists copied there show up after a rescan. If a song's file is moved or
+renamed, the playlist still lists it, greyed out as **Not found**; it plays again once the file is
+back where it was and the folder is rescanned.
+
+### Photos
+
+Right-click an album, artist, genre or playlist and choose **Change photo…**, or drop an image file
+on the big picture at the top of its page. Photos are scaled down to 1200 pixels at most.
+
+- **Albums:** the photo is saved into each of the album's music files as its cover, so other
+  players show it too. The files' other details stay as they are. **Remove photo** takes the
+  covers out of the files.
+- **Artists, genres and playlists:** the photo is saved as a JPEG in the `.artwork` folder inside
+  your music folder (in its `artists`, `genres` or `playlists` folder). Without a photo, an artist
+  shows a cover from their songs, and a playlist shows the covers of four of its albums, or its
+  first song's cover when it has songs from fewer albums.
 
 ## Building
 
