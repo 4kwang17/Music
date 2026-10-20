@@ -5,7 +5,8 @@
 // Query parameters: tracks=<n> (default 200), audioError=<message>,
 // editDelay=<ms> (how long edit_tracks takes), editFails=<n> (the first n
 // songs of each edit fail), rescanShifts (a rescan adds a song at the top, so
-// every id moves on by one, as when new music arrives).
+// every id moves on by one, as when new music arrives), artistPhoto=<name>
+// (that artist has a photo).
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
 // payload) simulates a backend event.
@@ -56,6 +57,14 @@
   let context = [];
   let pos = -1;
   let generation = 1; // of the library; edits must name the one they were made in
+  const views = { albums: "cards", artists: "cards", genres: "list", playlists: "cards" };
+  const photoKey = (name) => name.normalize("NFC").toLowerCase();
+  let photoVersion = 1;
+  const photos = {
+    artists: new Set(params.has("artistPhoto") ? [photoKey(params.get("artistPhoto"))] : []),
+    genres: new Set(),
+    playlists: new Set(),
+  };
 
   const listeners = new Map();
   const emit = (event, payload) => {
@@ -79,6 +88,17 @@
       tracks,
     }),
     get_state: () => structuredClone(player),
+    get_settings: () => ({ views: { ...views } }),
+    set_view: ({ tab, view }) => {
+      views[tab] = view;
+      return { views: { ...views } };
+    },
+    get_photos: () => ({
+      version: photoVersion,
+      artists: [...photos.artists],
+      genres: [...photos.genres],
+      playlists: [...photos.playlists],
+    }),
     choose_folder: () => false,
     rescan: () => {
       generation += 1;
@@ -165,6 +185,14 @@
     return `data:image/svg+xml,${encodeURIComponent(svg)}#`;
   }
 
+  // A photo: a flat colour from its key, with the key's first letter.
+  function artworkUrl(path) {
+    const key = path.slice(path.indexOf("/") + 1);
+    const hue = [...key].reduce((sum, c) => sum + c.codePointAt(0), 0) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="hsl(${hue} 55% 45%)"/><text x="5" y="6.8" font-size="5" text-anchor="middle" fill="white" font-family="sans-serif">${key[0]?.toUpperCase() ?? ""}</text></svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}#artwork`;
+  }
+
   window.__mockCalls = [];
   window.__mockEmit = emit;
   window.__mockPlayer = player;
@@ -181,7 +209,7 @@
         }
         return result ?? null;
       },
-      convertFileSrc: (path) => coverUrl(Number(path)),
+      convertFileSrc: (path, protocol) => (protocol === "artwork" ? artworkUrl(path) : coverUrl(Number(path))),
     },
     event: {
       async listen(event, handler) {

@@ -1,12 +1,14 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen } from "./api.js";
-import { createBrowser, songsAndAlbums } from "./browse.js";
+import { invoke, listen, setPhotoVersion } from "./api.js";
+import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createEditor } from "./editor.js";
 import { formatCount, formatDuration } from "./format.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
+import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
+import { createSettings } from "./settings.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
 
@@ -33,6 +35,10 @@ const state = {
   scan: null, // { done, total } while scanning
   contextLabel: "Next from Library",
   saving: false, // an edit is being written
+  // How each grouped tab shows its groups: "cards" or "list" (from the settings).
+  views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
+  // Keys of the photos that exist, per kind.
+  photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
 };
 
 const search = $("search");
@@ -130,6 +136,14 @@ const editor = createEditor(document, {
   },
 });
 
+const settings = createSettings(document, {
+  onChange: (tab, view) => {
+    state.views = { ...state.views, [tab]: view };
+    renderBrowse();
+    run("set_view", { tab, view });
+  },
+});
+
 const tracklist = createTrackList($("songs-view"), {
   onPlay: (ids, index) => playFrom(ids, index),
   onMenu: (track, index, x, y) => songMenu(tracklist, track, index, x, y),
@@ -203,6 +217,28 @@ async function loadLibrary() {
   renderEmpty();
 }
 
+async function loadSettings() {
+  const loaded = await run("get_settings");
+  if (!loaded) return;
+  state.views = loaded.views;
+  renderBrowse();
+}
+
+/** Which photos exist; image addresses change with their version. */
+async function loadPhotos() {
+  const photos = await run("get_photos");
+  if (!photos) return;
+  setPhotoVersion(photos.version);
+  state.photos = {
+    artists: new Set(photos.artists.map((key) => key.normalize("NFC"))),
+    genres: new Set(photos.genres.map((key) => key.normalize("NFC"))),
+    playlists: new Set(photos.playlists.map((key) => key.normalize("NFC"))),
+  };
+  renderBrowse();
+  if (state.page) showPage();
+  renderPlayer();
+}
+
 async function loadState() {
   try {
     setPlayer(await invoke("get_state"));
@@ -265,7 +301,12 @@ function renderBrowse() {
   const empty = query
     ? `Nothing matches “${search.value.trim()}”.`
     : `No ${NOUNS[state.tab][1]} yet. They appear here once your music folder has songs.`;
-  browser.show(state.tab, state.shown, generation(), empty);
+  browser.show(state.tab, state.shown, {
+    generation: generation(),
+    view: state.views[state.tab],
+    photos: state.photos,
+    empty,
+  });
 }
 
 function openPage(kind, group) {
@@ -310,16 +351,9 @@ function showPage() {
   const duration = songs.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
   $("detail-meta").textContent = `${counts}, ${formatDuration(duration)}`;
 
-  const img = $("detail-cover");
-  img.hidden = true;
-  img.onload = () => {
-    img.hidden = false;
-  };
-  img.onerror = () => {
-    img.hidden = true;
-  };
-  if (kind === "genres") img.removeAttribute("src");
-  else img.src = coverUrl(group.coverId, generation());
+  const cover = picture("page-cover", kind, pictureOf(kind, group, state.photos), generation());
+  cover.id = "detail-picture";
+  $("detail-picture").replaceWith(cover);
 }
 
 function closePage() {
@@ -409,6 +443,7 @@ function clearSearch() {
 }
 
 $("folder-button").addEventListener("click", chooseFolder);
+$("settings-button").addEventListener("click", () => settings.open(state.views));
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
 document.querySelector(".tabs").addEventListener("click", (e) => {
@@ -425,7 +460,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (editor.isOpen()) return;
+  if (editor.isOpen() || settings.isOpen()) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
@@ -514,8 +549,11 @@ async function start() {
     listen("player-state", setPlayer),
     listen("player-position", ({ positionMs, durationMs }) => player.renderPosition(positionMs, durationMs)),
     listen("player-error", ({ message }) => toast(message)),
+    listen("photos-changed", loadPhotos),
   ]);
   showView();
+  loadSettings();
+  loadPhotos();
   loadLibrary();
   loadState();
 }

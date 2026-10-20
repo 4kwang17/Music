@@ -11,7 +11,23 @@ export function listen(event, handler) {
   return tauri.event.listen(event, (e) => handler(e.payload));
 }
 
+let version = 0;
+
+/** The photo version image addresses carry; it changes whenever a photo does. */
+export function setPhotoVersion(next) {
+  version = next;
+}
+
+export function photoVersion() {
+  return version;
+}
+
 /** URL of a track's cover art. `generation` changes whenever track ids do. */
 export function coverUrl(trackId, generation) {
-  return `${tauri.core.convertFileSrc(String(trackId), "cover")}?g=${generation}`;
+  return `${tauri.core.convertFileSrc(String(trackId), "cover")}?g=${generation}&v=${version}`;
+}
+
+/** URL of an artist, genre or playlist photo (`kind`: "artist", "genre" or "playlist"). */
+export function artworkUrl(kind, key) {
+  return `${tauri.core.convertFileSrc(`${kind}/${key}`, "artwork")}?v=${version}`;
 }

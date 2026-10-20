@@ -8,7 +8,7 @@ export const NO_GENRE = "No genre";
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 /** Names that differ only in case or Unicode form (NFD from macOS) group together. */
-const keyOf = (text) => text.normalize("NFC").toLowerCase();
+export const nameKey = (text) => text.normalize("NFC").toLowerCase();
 
 const nonBlank = (text) => (text == null || !text.trim() ? null : text.trim());
 
@@ -42,7 +42,7 @@ export function splitArtists(credit) {
   return parts
     .map((part) => part.trim())
     .filter((part) => {
-      const key = keyOf(part);
+      const key = nameKey(part);
       if (!part || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -50,7 +50,8 @@ export function splitArtists(credit) {
 }
 
 const albumArtistOf = (t) => nonBlank(t.albumArtist) ?? nonBlank(t.artist);
-const albumKeyOf = (t) => `${keyOf(nonBlank(t.album) ?? "")}\u0000${keyOf(albumArtistOf(t) ?? "")}`;
+/** What makes songs one album: the album and its album artist (else artist). */
+export const albumKeyOf = (t) => `${nameKey(nonBlank(t.album) ?? "")}\u0000${nameKey(albumArtistOf(t) ?? "")}`;
 
 const byDiscTrackTitle = (a, b) =>
   (a.discNo ?? 1) - (b.discNo ?? 1) || (a.trackNo ?? 0) - (b.trackNo ?? 0) || collator.compare(a.title, b.title);
@@ -96,7 +97,7 @@ export function groupArtists(tracks) {
   for (const t of tracks) {
     const names = splitArtists(nonBlank(t.artist) ?? nonBlank(t.albumArtist));
     for (const name of names.length ? names : [UNKNOWN_ARTIST]) {
-      const key = keyOf(name);
+      const key = nameKey(name);
       if (!groups.has(key)) groups.set(key, { name, trackIds: [], albums: new Set() });
       const group = groups.get(key);
       group.trackIds.push(t.id);
@@ -113,7 +114,7 @@ export function groupGenres(tracks) {
   const groups = new Map();
   for (const t of tracks) {
     const name = nonBlank(t.genre) ?? NO_GENRE;
-    const key = keyOf(name);
+    const key = nameKey(name);
     if (!groups.has(key)) groups.set(key, { name, trackIds: [] });
     groups.get(key).trackIds.push(t.id);
   }

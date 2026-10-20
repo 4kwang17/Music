@@ -1,26 +1,41 @@
-// The Albums, Artists and Genres tabs: a cover grid or a list of rows.
+// The Albums, Artists, Genres and Playlists tabs: cards or a list of rows.
 // Clicking an entry calls onOpen(index) with its position in `groups`.
 
-import { coverUrl } from "./api.js";
-import { formatCount } from "./format.js";
+import { artworkUrl, coverUrl } from "./api.js";
+import { formatCount, formatDuration } from "./format.js";
+import { pictureOf } from "./pictures.js";
 
 const NOTE = '<svg class="icon cover-placeholder"><use href="#i-note" /></svg>';
+/** Whose photo a tab's pictures show, for artworkUrl. */
+const PHOTO_KIND = { artists: "artist", genres: "genre", playlists: "playlist" };
 
-/** A cover image over a note glyph; the glyph shows if there's no image. */
-function cover(className, trackId, generation) {
+function image(src) {
+  const img = document.createElement("img");
+  img.alt = "";
+  // Lazy images only load while displayed, so hide one only once it fails.
+  img.loading = "lazy";
+  img.onerror = () => {
+    img.hidden = true;
+  };
+  img.src = src;
+  return img;
+}
+
+/**
+ * A picture for a group of `kind`, from pictureOf (`pic`): its own photo, a
+ * 2×2 mosaic of four covers, one cover, or the note symbol.
+ */
+export function picture(className, kind, pic, generation) {
   const box = document.createElement("span");
-  box.className = className;
+  box.className = `${className} picture${pic.round ? " round" : ""}`;
   box.innerHTML = NOTE;
-  if (trackId != null) {
-    const img = document.createElement("img");
-    img.alt = "";
-    // Lazy images only load while displayed, so hide it only once it fails.
-    img.loading = "lazy";
-    img.onerror = () => {
-      img.hidden = true;
-    };
-    img.src = coverUrl(trackId, generation);
-    box.prepend(img);
+  if (pic.photo != null) {
+    box.prepend(image(artworkUrl(PHOTO_KIND[kind], pic.photo)));
+  } else if (pic.covers.length === 4) {
+    box.classList.add("mosaic");
+    box.prepend(...pic.covers.map((id) => image(coverUrl(id, generation))));
+  } else if (pic.covers.length) {
+    box.prepend(image(coverUrl(pic.covers[0], generation)));
   }
   return box;
 }
@@ -38,57 +53,66 @@ export function songsAndAlbums(songs, albums) {
   return parts.join(", ");
 }
 
+const titleOf = (kind, group) => (kind === "albums" ? group.title : group.name);
+
+/** The line under a group's name: who, how many songs, how long. */
+function details(kind, group, view) {
+  const songs = formatCount(group.songCount ?? group.trackIds.length, "song", "songs");
+  if (kind === "albums") return view === "list" ? `${group.artist}, ${songs}` : group.artist;
+  if (kind === "artists") return songsAndAlbums(group.trackIds.length, group.albumCount);
+  if (kind === "playlists") return `${songs}, ${formatDuration(group.durationMs)}`;
+  return songs;
+}
+
 export function createBrowser(root, { onOpen }) {
   root.addEventListener("click", (e) => {
     const entry = e.target.closest("[data-index]");
     if (entry) onOpen(Number(entry.dataset.index));
   });
 
-  function albumCard(album, index, generation) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "album-card";
-    card.dataset.index = index;
-    card.dataset.key = album.key;
-    card.append(
-      cover("album-cover", album.coverId, generation),
-      text("span", "album-title", album.title),
-      text("span", "album-artist", album.artist),
-    );
-    return card;
-  }
-
-  function groupRow(kind, group, index, generation) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "group-row";
-    row.dataset.index = index;
-    row.dataset.name = group.name;
-    const details = document.createElement("span");
-    details.className = "group-text";
-    const meta =
-      kind === "artists"
-        ? songsAndAlbums(group.trackIds.length, group.albumCount)
-        : formatCount(group.trackIds.length, "song", "songs");
-    details.append(text("span", "group-name", group.name), text("span", "group-meta", meta));
-    row.append(cover("group-avatar", kind === "artists" ? group.coverId : null, generation), details);
-    return row;
+  /** A card or row button for `group`, at `index` in the list shown. */
+  function entry(kind, group, index, { generation, view, photos }) {
+    const pic = pictureOf(kind, group, photos);
+    const el = document.createElement("button");
+    el.type = "button";
+    el.dataset.index = index;
+    if (kind === "albums") el.dataset.key = group.key;
+    else el.dataset.name = group.name;
+    const round = pic.round ? " round" : "";
+    if (view === "list") {
+      el.className = `group-row${round}`;
+      const words = document.createElement("span");
+      words.className = "group-text";
+      words.append(
+        text("span", "group-name", titleOf(kind, group)),
+        text("span", "group-meta", details(kind, group, view)),
+      );
+      el.append(picture("group-avatar", kind, pic, generation), words);
+    } else {
+      el.className = `card${round} ${kind.slice(0, -1)}-card`;
+      el.append(
+        picture("card-picture", kind, pic, generation),
+        text("span", "card-title", titleOf(kind, group)),
+        text("span", "card-meta", details(kind, group, view)),
+      );
+    }
+    return el;
   }
 
   return {
-    /** Show `groups` (already filtered) for `kind`: "albums", "artists" or "genres". */
-    show(kind, groups, generation, emptyMessage) {
+    /**
+     * Show `groups` (already filtered) of `kind`: "albums", "artists", "genres"
+     * or "playlists", as cards or a list (`view`).
+     */
+    show(kind, groups, { generation, view, photos, empty }) {
       if (!groups.length) {
-        root.replaceChildren(text("p", "browse-empty", emptyMessage));
+        root.replaceChildren(text("p", "browse-empty", empty));
         return;
       }
       const container = document.createElement("div");
-      container.className = kind === "albums" ? "album-grid" : "group-list";
-      container.append(
-        ...groups.map((group, index) =>
-          kind === "albums" ? albumCard(group, index, generation) : groupRow(kind, group, index, generation),
-        ),
-      );
+      container.className = view === "list" ? "group-list" : "card-grid";
+      const context = { generation, view, photos };
+      container.append(...groups.map((group, index) => entry(kind, group, index, context)));
       root.replaceChildren(container);
     },
   };

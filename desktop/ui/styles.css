@@ -492,15 +492,15 @@ button {
   color: var(--muted);
 }
 
-/* Albums: a grid of covers */
+/* Cards: albums, artists (round), genres and playlists */
 
-.album-grid {
+.card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 22px 18px;
 }
 
-.album-card {
+.card {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -508,24 +508,32 @@ button {
   text-align: left;
 }
 
-.album-cover {
+.card.round {
+  text-align: center;
+}
+
+.card-picture {
   width: 100%;
   aspect-ratio: 1;
   margin-bottom: 8px;
   border-radius: 8px;
 }
 
-.album-cover .cover-placeholder {
+.card-picture.round {
+  border-radius: 50%;
+}
+
+.card-picture .cover-placeholder {
   width: 40px;
   height: 40px;
 }
 
-.album-card:hover .album-cover {
+.card:hover .card-picture {
   outline: 2px solid var(--line);
   outline-offset: 2px;
 }
 
-.album-title {
+.card-title {
   font-weight: 600;
   font-size: 13.5px;
   line-height: 1.3;
@@ -535,7 +543,7 @@ button {
   overflow: hidden;
 }
 
-.album-artist,
+.card-meta,
 .group-meta {
   color: var(--muted);
   font-size: 12.5px;
@@ -544,7 +552,7 @@ button {
   text-overflow: ellipsis;
 }
 
-/* Artists and genres: rows */
+/* Rows: the list view of every grouped tab */
 
 .group-list {
   display: flex;
@@ -570,6 +578,10 @@ button {
   flex: none;
   width: 44px;
   height: 44px;
+  border-radius: 6px;
+}
+
+.group-avatar.round {
   border-radius: 50%;
 }
 
@@ -669,9 +681,7 @@ button {
 
 .np-cover,
 .pt-cover,
-.album-cover,
-.group-avatar,
-.page-cover {
+.picture {
   position: relative;
   display: grid;
   place-items: center;
@@ -681,14 +691,27 @@ button {
 
 .np-cover img,
 .pt-cover img,
-.album-cover img,
-.group-avatar img,
-.page-cover img {
+.picture img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* Four covers, for a playlist without a photo of its own. */
+.picture.mosaic {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  place-items: stretch;
+}
+
+.picture.mosaic img {
+  position: static;
+}
+
+.picture.mosaic .cover-placeholder {
+  display: none;
 }
 
 .cover-placeholder {
@@ -1178,6 +1201,32 @@ img:not([hidden]) + .cover-placeholder {
 
 .dialog-problem li {
   overflow-wrap: anywhere;
+}
+
+.settings-heading {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.view-choice {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.view-choice label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.view-choice input {
+  accent-color: var(--accent);
 }
 
 .dialog-actions {

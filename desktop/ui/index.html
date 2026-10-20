@@ -25,6 +25,7 @@
       <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path d="m16 9.5 5 5" /><path d="m21 9.5-5 5" /></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" /></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.5V7l10-2v10.5" /><circle cx="6.8" cy="17.5" r="2.2" /><circle cx="16.8" cy="15.5" r="2.2" /></symbol>
     </svg>
 
@@ -49,6 +50,9 @@
           <input id="search" type="search" placeholder="Search songs, artists, albums" autocomplete="off" spellcheck="false" aria-label="Search songs, artists, albums" />
         </label>
         <p class="library-status" id="library-status" aria-live="polite"></p>
+        <button class="icon-button" id="settings-button" type="button" title="Settings" aria-label="Settings">
+          <svg class="icon"><use href="#i-settings" /></svg>
+        </button>
       </header>
 
       <main class="library" id="library">
@@ -75,10 +79,7 @@
             <button class="icon-button page-back" id="detail-back" type="button" aria-label="Back" title="Back (Esc)">
               <svg class="icon"><use href="#i-back" /></svg>
             </button>
-            <div class="page-cover">
-              <img id="detail-cover" alt="" hidden />
-              <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
-            </div>
+            <span class="page-cover picture" id="detail-picture"></span>
             <div class="page-info">
               <h2 class="page-title" id="detail-title"></h2>
               <p class="page-subtitle" id="detail-subtitle"></p>
@@ -189,6 +190,38 @@
           <button class="button-primary" id="edit-save" type="submit">Save</button>
         </div>
       </form>
+    </div>
+
+    <div class="dialog-backdrop" id="settings-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+        <h2 class="dialog-title" id="settings-heading">Settings</h2>
+        <section class="settings-section" aria-labelledby="views-heading">
+          <h3 class="settings-heading" id="views-heading">Library views</h3>
+          <div class="view-choice" role="radiogroup" aria-labelledby="view-albums-label">
+            <span id="view-albums-label">Albums</span>
+            <label><input type="radio" name="view-albums" value="cards" /> Cards</label>
+            <label><input type="radio" name="view-albums" value="list" /> List</label>
+          </div>
+          <div class="view-choice" role="radiogroup" aria-labelledby="view-artists-label">
+            <span id="view-artists-label">Artists</span>
+            <label><input type="radio" name="view-artists" value="cards" /> Cards</label>
+            <label><input type="radio" name="view-artists" value="list" /> List</label>
+          </div>
+          <div class="view-choice" role="radiogroup" aria-labelledby="view-genres-label">
+            <span id="view-genres-label">Genres</span>
+            <label><input type="radio" name="view-genres" value="cards" /> Cards</label>
+            <label><input type="radio" name="view-genres" value="list" /> List</label>
+          </div>
+          <div class="view-choice" role="radiogroup" aria-labelledby="view-playlists-label">
+            <span id="view-playlists-label">Playlists</span>
+            <label><input type="radio" name="view-playlists" value="cards" /> Cards</label>
+            <label><input type="radio" name="view-playlists" value="list" /> List</label>
+          </div>
+        </section>
+        <div class="dialog-actions">
+          <button class="button-primary" id="settings-close" type="button">Close</button>
+        </div>
+      </div>
     </div>
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

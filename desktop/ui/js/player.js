@@ -1,6 +1,6 @@
 // The player bar and the now-playing panel.
 
-import { coverUrl } from "./api.js";
+import { coverUrl, photoVersion } from "./api.js";
 import { formatTime } from "./format.js";
 
 const NEXT_REPEAT = { off: "all", all: "one", one: "off" };
@@ -96,7 +96,7 @@ export function createPlayer(root, { run, onReveal }) {
       state = player;
       const current = player?.current ?? null;
 
-      const key = current == null ? null : `${current}:${generation}`;
+      const key = current == null ? null : `${current}:${generation}:${photoVersion()}`;
       if (key !== coverKey) {
         coverKey = key;
         setCover($("np-cover"), current, generation);
