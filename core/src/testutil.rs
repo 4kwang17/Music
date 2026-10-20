@@ -1,12 +1,32 @@
 //! Test helpers: generated WAV files, ID3v2 tags and small PNG images.
 
 use std::fs;
+use std::num::NonZero;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::*;
 use lofty::tag::{Tag, TagType};
+
+use crate::AudioOutput;
+
+/// An output with no device behind it, drained about 80× faster than realtime.
+pub fn virtual_output() -> AudioOutput {
+    let (mixer, mut source) =
+        rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap());
+    thread::spawn(move || {
+        loop {
+            for _ in 0..8192 {
+                source.next();
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+    AudioOutput::from_mixer(mixer)
+}
 
 /// Write a 44.1 kHz mono 16-bit sine wave, creating parent directories.
 pub fn write_wav(path: &Path, secs: f32, freq_hz: f32) {
