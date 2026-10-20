@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -66,10 +67,16 @@ pub fn playlist_path(root: &Path, name: &str) -> PathBuf {
 /// Every playlist in the folder, A–Z ignoring case, and the names of files
 /// that couldn't be read.
 pub fn list_playlists(root: &Path) -> (Vec<Playlist>, Vec<String>) {
+    read_playlists(root).unwrap_or_default()
+}
+
+/// [`list_playlists`], or why the folder couldn't be listed in full (missing
+/// included), so a caller can tell "no playlists" from "couldn't tell".
+pub fn read_playlists(root: &Path) -> io::Result<(Vec<Playlist>, Vec<String>)> {
     let mut playlists = Vec::new();
     let mut unreadable = Vec::new();
-    let files = fs::read_dir(playlist_dir(root)).into_iter().flatten().filter_map(Result::ok);
-    for path in files.map(|entry| entry.path()) {
+    let files = fs::read_dir(playlist_dir(root))?.collect::<io::Result<Vec<_>>>()?;
+    for path in files.iter().map(|entry| entry.path()) {
         let is_playlist = path
             .extension()
             .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(EXTENSION));
@@ -83,7 +90,7 @@ pub fn list_playlists(root: &Path) -> (Vec<Playlist>, Vec<String>) {
     }
     playlists.sort_by_cached_key(|p| name_key(&p.name));
     unreadable.sort_by_cached_key(|name| name_key(name));
-    (playlists, unreadable)
+    Ok((playlists, unreadable))
 }
 
 /// `text` on one line: line breaks, tabs and other control characters become spaces.

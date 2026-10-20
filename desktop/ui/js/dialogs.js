@@ -116,7 +116,8 @@ export function createNameDialog(root, { check }) {
   // Enter saves even while the name is still being checked (Save is off until
   // then, which would swallow it); submit waits for the check.
   input.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
+    // The Enter that confirms a Japanese or Chinese conversion (IME) only ends it.
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     submit();
   });

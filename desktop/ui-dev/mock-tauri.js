@@ -77,7 +77,8 @@
   const revise = () => ++lastRevision;
   const entryOf = (id) => ({ trackId: id, label: tracks[id].title, durationMs: null });
   const playlists = [
-    { name: "Morning run", revision: revise(), entries: [0, 9, 17, 26, 33].map(entryOf) },
+    // With fewer tracks (?tracks=20), the songs that don't exist are left out.
+    { name: "Morning run", revision: revise(), entries: [0, 9, 17, 26, 33].filter((id) => id < count).map(entryOf) },
     {
       name: "Rainy days",
       revision: revise(),

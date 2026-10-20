@@ -24,20 +24,16 @@ pub struct Cover {
 /// taggers store covers), else a `cover`/`folder`/`front`/`album` image in the
 /// track's folder, else any embedded picture (a back cover, say).
 pub fn find_cover(track: &Path) -> Option<Cover> {
-    let pictures = embedded_pictures(track);
-    let of_type = |kind: PictureType| pictures.iter().find(|p| p.pic_type() == kind);
+    let file = lofty::read_from_path(track).ok();
+    // Borrowed: only the picture chosen is copied.
+    let pictures: Vec<&Picture> =
+        file.iter().flat_map(|f| f.tags()).flat_map(|t| t.pictures()).collect();
+    let of_type = |kind: PictureType| pictures.iter().copied().find(|p| p.pic_type() == kind);
     of_type(PictureType::CoverFront)
         .or_else(|| of_type(PictureType::Other))
         .map(cover_of)
         .or_else(|| folder_cover(track))
-        .or_else(|| pictures.first().map(cover_of))
-}
-
-fn embedded_pictures(track: &Path) -> Vec<Picture> {
-    let Ok(file) = lofty::read_from_path(track) else {
-        return Vec::new();
-    };
-    file.tags().iter().flat_map(|t| t.pictures()).cloned().collect()
+        .or_else(|| pictures.first().copied().map(cover_of))
 }
 
 fn cover_of(picture: &Picture) -> Cover {

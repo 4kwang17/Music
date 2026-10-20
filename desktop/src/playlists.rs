@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError, RwLockWriteGuard};
 use std::time::SystemTime;
 
-use music_core::artwork::{PhotoKind, list_photos, photo_key, remove_photo, rename_photo};
+use music_core::artwork::{PhotoKind, photo_key, remove_photo, rename_photo};
 use music_core::playlists::{self as files, Entry, Matcher, Playlist};
 use music_core::{Library, TrackId};
 use serde::Serialize;
@@ -157,33 +157,30 @@ pub fn reload(state: &AppState) {
     let root = &library.root;
     // Held throughout, so a playlist made meanwhile can't lose its new photo.
     let mut playlists = write(state);
-    let (found, unreadable) = if root.as_os_str().is_empty() {
-        (Vec::new(), Vec::new())
+    let listed = if root.as_os_str().is_empty() {
+        Ok((Vec::new(), Vec::new()))
     } else {
-        files::list_playlists(root)
+        files::read_playlists(root)
     };
-    if !root.as_os_str().is_empty() && folder_listed(root) {
+    // Only a full listing proves a playlist gone, and only one the app had
+    // listed, whose own file is now missing, loses its photo. Anything less
+    // sure (a folder not synced yet, a file a sync client renamed) keeps it.
+    if let Ok((found, unreadable)) = &listed {
         let names = found.iter().map(|p| p.name.as_str());
-        let kept: HashSet<String> =
+        let present: HashSet<String> =
             names.chain(unreadable.iter().map(String::as_str)).map(photo_key).collect();
-        for key in list_photos(root).playlists {
-            if !kept.contains(&key) {
-                let _ = remove_photo(root, PhotoKind::Playlist, &key);
+        for gone in playlists.list.iter().map(|m| &m.playlist.name) {
+            let missing = fs::metadata(files::playlist_path(root, gone))
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+            if missing && !present.contains(&photo_key(gone)) {
+                let _ = remove_photo(root, PhotoKind::Playlist, &photo_key(gone));
             }
         }
     }
+    let (found, unreadable) = listed.unwrap_or_default();
     let matcher = Matcher::new(&library);
     playlists.list = found.into_iter().map(|p| playlists.matched(p, root, &matcher)).collect();
     playlists.unreadable = unreadable;
-}
-
-/// Whether the playlist folder could be listed, or there's none: only then is
-/// a photo without a playlist known to be left over.
-fn folder_listed(root: &Path) -> bool {
-    match fs::read_dir(files::playlist_dir(root)) {
-        Ok(_) => true,
-        Err(e) => e.kind() == io::ErrorKind::NotFound,
-    }
 }
 
 pub fn playlists_dto(state: &AppState) -> PlaylistsDto {
@@ -651,6 +648,33 @@ mod tests {
         reload(&state);
 
         assert_eq!(photos_dto(&state).playlists, ["bad", "keep"]);
+    }
+
+    #[test]
+    fn only_photos_of_playlists_the_app_listed_can_go() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        // A photo whose playlist this session never listed (a sync still arriving, say).
+        give_photo(&state, dir.path(), "Ghost");
+
+        reload(&state);
+
+        assert_eq!(photos_dto(&state).playlists, ["ghost"]);
+    }
+
+    #[test]
+    fn photos_stay_when_the_playlist_folder_is_missing() {
+        let (dir, library) = music(&["a.wav"]);
+        let state = test_state(library, 1);
+        create(&state, "Mix", &[0], 1).unwrap();
+        give_photo(&state, dir.path(), "Mix");
+        // Moved aside for a backup, or not synced yet.
+        fs::remove_dir_all(playlist_dir(dir.path())).unwrap();
+
+        reload(&state);
+
+        assert_eq!(photos_dto(&state).playlists, ["mix"]);
     }
 
     #[test]
