@@ -27,9 +27,9 @@ export function coverUrl(trackId, generation) {
   return `${tauri.core.convertFileSrc(String(trackId), "cover")}?g=${generation}&v=${version}`;
 }
 
-/** URL of the lobby image (the Blue Archive look's picture), as of photo `version`. */
-export function lobbyUrl(version) {
-  return `${tauri.core.convertFileSrc("lobby", "artwork")}?v=${version}`;
+/** URL of the picture in `slot` (a look's picture, lobby.rs), as of photo `version`. */
+export function pictureUrl(slot, version) {
+  return `${tauri.core.convertFileSrc(`picture/${slot}`, "artwork")}?v=${version}`;
 }
 
 /** URL of an artist, genre or playlist photo (`kind`: "artist", "genre" or "playlist"). */

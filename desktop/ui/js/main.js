@@ -1,7 +1,7 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen, lobbyUrl, photoVersion, setPhotoVersion } from "./api.js";
-import { applyAppearance, cacheAppearance, normalizeAppearance, showsLobby, windowStorage } from "./appearance.js";
+import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion } from "./api.js";
+import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -63,7 +63,7 @@ const state = {
   lyricsSettings: { online: true, checked: 0, total: 0 },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
-  lobby: false, // whether there is a lobby image (Blue Archive's picture)
+  pictures: new Set(), // the picture slots that have a picture (Blue Archive's lobby, Konosuba's characters)
   lobbyVersion: null, // the photo version its address carries; null: the current one
   shownSong: undefined, // the song the now-playing panel last showed
 };
@@ -224,36 +224,44 @@ const settings = createSettings(document, {
   onRemoveLobby: removeLobby,
 });
 
-// The lobby image
+// The looks' pictures (Blue Archive's lobby image, Konosuba's characters)
 
+/** The picture the current look and character use: its slot, whether there is one, its address. */
 function lobbySetting() {
-  const url = lobbyUrl(state.lobbyVersion ?? photoVersion());
-  return { look: state.appearance.look, lobby: state.lobby, url };
+  const slot = pictureSlot(state.appearance.look, state.appearance.character);
+  const url = slot && pictureUrl(slot, state.lobbyVersion ?? photoVersion());
+  return { slot, has: Boolean(slot) && state.pictures.has(slot), url };
 }
 
-/** Show or hide the lobby image: only the Blue Archive look shows it. */
+/** Show the current look's picture, or none. */
 function applyLobby() {
   const root = document.documentElement;
-  const on = showsLobby(state.appearance.look, state.lobby);
-  root.classList.toggle("has-lobby", on);
-  if (on) root.style.setProperty("--lobby", `url("${lobbySetting().url}")`);
+  const { has, url } = lobbySetting();
+  root.classList.toggle("has-lobby", has);
+  if (has) root.style.setProperty("--lobby", `url("${url}")`);
   else root.style.removeProperty("--lobby");
 }
 
 async function chooseLobby() {
+  const { slot } = lobbySetting();
+  if (!slot) return;
   const imagePath = await run("pick_image");
   if (!imagePath) return;
-  const version = await run("set_lobby_image", { imagePath });
+  const version = await run("set_lobby_image", { slot, imagePath });
   if (version == null) return;
-  Object.assign(state, { lobby: true, lobbyVersion: version });
+  state.pictures.add(slot);
+  state.lobbyVersion = version;
   applyLobby();
   settings.showLobby(lobbySetting());
 }
 
 async function removeLobby() {
-  const version = await run("remove_lobby_image");
+  const { slot } = lobbySetting();
+  if (!slot) return;
+  const version = await run("remove_lobby_image", { slot });
   if (version == null) return;
-  Object.assign(state, { lobby: false, lobbyVersion: version });
+  state.pictures.delete(slot);
+  state.lobbyVersion = version;
   applyLobby();
   settings.showLobby(lobbySetting());
 }
@@ -429,7 +437,7 @@ async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
   state.views = loaded.views;
-  state.lobby = Boolean(loaded.lobby);
+  state.pictures = new Set(loaded.pictures ?? []);
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
   player.setLossless(loaded.lossless && loaded.losslessAvailable);

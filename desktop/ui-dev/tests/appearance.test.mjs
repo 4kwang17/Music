@@ -8,7 +8,7 @@ import {
   cacheAppearance,
   normalizeAppearance,
   readCachedAppearance,
-  showsLobby,
+  pictureSlot,
 } from "../../ui/js/appearance.js";
 
 test("normalizeAppearance keeps known ids and replaces the rest", () => {
@@ -48,10 +48,10 @@ test("the lists hold exactly the spec's ids", () => {
   );
 });
 
-test("showsLobby is only for Blue Archive with an image", () => {
-  assert.equal(showsLobby("bluearchive", true), true);
-  assert.equal(showsLobby("bluearchive", false), false);
-  assert.equal(showsLobby("dusk", true), false);
+test("pictureSlot names the picture a look and character show", () => {
+  assert.equal(pictureSlot("bluearchive", "aqua"), "bluearchive");
+  assert.equal(pictureSlot("konosuba", "aqua"), "aqua");
+  assert.equal(pictureSlot("dusk", "megumin"), null);
 });
 
 test("normalizeAppearance moves Japanese Anime to Konosuba and fills the character", () => {

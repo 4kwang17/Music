@@ -31,8 +31,8 @@ pub struct Paths {
     pub cache_file: PathBuf,
     /// Also holds the cover image handed to the OS media controls.
     pub cache_dir: PathBuf,
-    /// The Blue Archive look's lobby image (lobby.rs).
-    pub lobby_file: PathBuf,
+    /// The app's config folder: settings.json and the looks' pictures (lobby.rs).
+    pub config_dir: PathBuf,
 }
 
 pub struct AppState {
@@ -287,7 +287,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         settings_file: config_dir.join("settings.json"),
         cache_file: cache_dir.join("library-cache.json"),
         cache_dir,
-        lobby_file: config_dir.join("lobby.png"),
+        config_dir,
     };
     let settings = settings::load(&paths.settings_file);
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
@@ -627,7 +627,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
             cache_dir: PathBuf::new(),
-            lobby_file: PathBuf::new(),
+            config_dir: PathBuf::new(),
         },
     }
 }

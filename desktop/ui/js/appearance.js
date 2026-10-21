@@ -65,9 +65,14 @@ export function normalizeAppearance(value) {
   };
 }
 
-/** Whether the window shows the person's lobby image: only Blue Archive does. */
-export function showsLobby(look, lobby) {
-  return look === "bluearchive" && Boolean(lobby);
+/**
+ * The picture slot a look shows (the person's own picture): Blue Archive's
+ * lobby image, Konosuba's chosen character, or none (null).
+ */
+export function pictureSlot(look, character) {
+  if (look === "bluearchive") return "bluearchive";
+  if (look === "konosuba") return character;
+  return null;
 }
 
 /** The window's storage, or null where even reaching it throws (blocked). */

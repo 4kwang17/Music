@@ -1,7 +1,7 @@
 // The Settings dialog: the appearance (color mode, accent, look) and whether
 // each grouped tab shows cards or a list. Choices apply as they're made.
 
-import { ACCENTS, LOOKS } from "./appearance.js";
+import { ACCENTS, CHARACTERS, LOOKS } from "./appearance.js";
 import { formatCount } from "./format.js";
 
 const TABS = ["albums", "artists", "genres", "playlists"];
@@ -124,17 +124,20 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     $("find-genres").disabled = missing === 0 || busy;
   }
 
-  let lobbyShown = { look: null, lobby: false, url: null };
-
-  /** The Lobby image row: only for Blue Archive; a preview, Change… and Remove once there is an image. */
-  function showLobby({ look, lobby, url }) {
-    lobbyShown = { look, lobby, url };
-    $("lobby-row").hidden = look !== "bluearchive";
+  /**
+   * The picture row: Blue Archive's "Lobby image" or Konosuba's "Picture of
+   * <character>" (`slot`), hidden for other looks; a preview, Change… and
+   * Remove once there is a picture (`has`).
+   */
+  function showLobby({ slot, has, url }) {
+    $("lobby-row").hidden = !slot;
+    const name = CHARACTERS.find((c) => c.id === slot)?.name;
+    $("lobby-label").textContent = name ? `Picture of ${name}` : "Lobby image";
     const preview = $("lobby-preview");
-    preview.hidden = !lobby;
-    preview.style.backgroundImage = lobby && url ? `url("${url}")` : "";
-    $("lobby-choose").textContent = lobby ? "Change…" : "Choose image…";
-    $("lobby-remove").hidden = !lobby;
+    preview.hidden = !has;
+    preview.style.backgroundImage = has && url ? `url("${url}")` : "";
+    $("lobby-choose").textContent = has ? "Change…" : "Choose image…";
+    $("lobby-remove").hidden = !has;
   }
 
   /** The Character row: only for Konosuba. */
