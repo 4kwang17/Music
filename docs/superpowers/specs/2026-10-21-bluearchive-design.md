@@ -17,6 +17,7 @@ the user chose instead:
 | Where the lobby image shows | **Both**: the main window's backdrop, and beside the lyrics in the full lyrics view |
 | Which looks | **Blue Archive only**; the other nine looks don't change |
 | Approach | Restyle in `looks/bluearchive.css`, plus the few markup hooks it needs (not a separate "lobby" home screen) |
+| The game's Tasks screen (follow-up, after the user pointed at bluearchive.wiki/wiki/Tasks) | **Lists as task cards**: the library views move to a left column of slanted category tabs, and song rows become task cards |
 
 ## 2. What the person sees
 
@@ -32,6 +33,24 @@ Everything in this section applies only while the look is Blue Archive, in both 
   URLs, which the CSP allows; no image files). Panels (the library, the right panel, dialogs) are white
   and slightly see-through so the sky and the lobby image (§2.2) show behind them. A small blue triangle
   marks the top-left corner of each panel.
+- **View tabs as the Tasks screen's category column.** The library tabs (Songs, Albums, Artists, Genres,
+  Playlists) leave the header and stand as a column of slanted tabs down the left of the library, like
+  the categories on the game's Tasks screen; the chosen one is blue with white text and the halo. Moved
+  with CSS only: the tabs stay in the header's markup and keep their order. Up/Down arrows move between
+  them as well as Left/Right (in every look). Under 860 px wide the tabs go back to the header row.
+- **Song rows as task cards.** In the Songs view and on album, artist, genre and playlist pages, each song
+  is a white card 64 px tall with a small gap between cards, like a row on the Tasks screen:
+  - left: the title (bold), and under it the artist and album, muted;
+  - the genre as a small slanted tag;
+  - right: the album cover (40 px, the "reward" icon; a music-note tile when there's none), the length,
+    and a slanted yellow ▶ button, like the game's Claim button. Clicking ▶ plays that song, the same as
+    double-clicking the row. It's a mouse shortcut only: it isn't focusable and screen readers skip it,
+    since Enter on a row already plays it.
+  - The playing song's card has a blue edge and a blue progress gauge along its bottom that follows the
+    song's position. Selected and focused cards keep the selection color and focus ring.
+  - A song whose file is missing is a grey card.
+  - The column header (Title, Artist, …) stays above the cards as a slim strip of slanted sort chips,
+    still sorting as today.
 - **Title strips.** Dialog titles and the right panel's tabs (Up next, Lyrics) sit in the game's title
   strip: a blue band, white text, and a yellow slash at the left end.
 - **Player bar as the bottom menu.** The player is a white deck split into slanted segments (the track,
@@ -110,6 +129,20 @@ image show straight away despite the long cache lifetime.
 - The mock harness (`desktop/ui-dev/mock-tauri.js`) gets `set_lobby_image` / `remove_lobby_image` stubs
   and serves a sample transparent PNG for the lobby address, so the look can be checked in a browser.
 
+### 3.4 Task cards in the song list
+
+- `tracklist.js` today lays rows out with a fixed `ROW_HEIGHT = 32`. It reads the row height from the
+  look instead: a `--row-height` CSS variable on the list (32px unless a look sets it; Blue Archive sets
+  72px: a 64 px card and an 8 px gap), read when the list is created, when the window resizes and when the look changes.
+  Scrolling, keyboard paging, scroll-into-view, drag-to-reorder and the drop line all use that value.
+- Each row gets two more cells: `cover` and `go` (the ▶). Both are `display: none` in every other look.
+  The cover cell's image is only set when the look shows covers (a `--row-covers: 1` variable), so other
+  looks make no extra cover requests. The cover is a CSS background, so a song without a cover shows the
+  placeholder tile instead of a broken image.
+- The ▶ cell's click plays that row's song through the same path as double-click.
+- `tracklist` gets `setProgress(fraction)`. The player calls it whenever it updates the position (as often
+  as the player bar updates, not every animation frame). It sets `--progress` on the playing row only.
+
 ## 4. Errors
 
 | What happens | What the person gets |
@@ -128,7 +161,12 @@ image show straight away despite the long cache lifetime.
   is fine when there's nothing to remove; the lobby address serves `image/png`, and 404 when there's no
   file; a failed prepare leaves the old file untouched; `SettingsDto.lobby` follows the file.
 - **UI (node --test):** the pure part of choosing the address and class (look + has-image → `--lobby`
-  value or none).
+  value or none); the pure row-range arithmetic of the virtual list with 32 px and 72 px rows (which rows
+  are drawn for a scroll position, where index N scrolls to).
+- **Browser harness (task cards):** with Blue Archive on, scroll the 345-song mock list to the end and
+  check the last song is fully visible; keyboard Page Down / End land on the right rows; ▶ plays the
+  clicked card's song; drag-to-reorder in a playlist drops at the right gap; the playing card's gauge
+  moves; in another look the rows are 32 px with no cover cells and no cover requests.
 - **Browser harness:** screenshots of light and dark mode, with and without a lobby image, main window and
   full view; `__contrast()` reports no failures for Blue Archive in either mode; the other nine looks
   unchanged (a screenshot of one other look before and after).
@@ -140,5 +178,9 @@ image show straight away despite the long cache lifetime.
   the contrast check runs on the composited panel color.
 - **`:has()` and backdrop work in WebView2** (Chromium); the mock harness runs Chromium too, so what the
   screenshots show is what the app shows.
+- **The row height becoming a variable touches every look's song list.** The default stays 32 px, and
+  the harness checks one other look's list before and after.
+- **Fewer songs on screen.** With 72 px rows, about half as many songs fit as today. That's the price of
+  the Tasks look, and it only applies to Blue Archive.
 - **Copyright.** The app ships no game art. The help text says the image stays on this PC, and nothing
   sends it anywhere.
