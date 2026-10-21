@@ -3,6 +3,7 @@
 
 mod backend;
 mod commands;
+mod genres;
 mod lyrics;
 mod media;
 mod photos;
