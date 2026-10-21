@@ -94,7 +94,7 @@ and rows on the shared layout. No image files ship.
 ```
 
 - **Layout.** The quest board (library) on the left, the adventurer card and the character's picture on the
-  right, the controls on a wooden guild counter across the bottom, the guild's sign across the top.
+  right, the controls on a wooden guild counter across the bottom, the guild's sign board across the top (no words on it: the user's choice, 2026-10-21).
 - **Quest board.** A wooden board; each song is a parchment quest notice pinned to it (a pin drawn at the
   top-left): title, artist, and "Reward 2:55" with a coin. Tabs are signboards hanging from chains.
 - **Adventurer card.** The now-playing panel as a guild card (no heading text on it): the cover as the portrait, Name = title,

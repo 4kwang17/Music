@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use music_core::artwork::prepare_lobby;
+use percent_encoding::percent_decode_str;
 use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 
@@ -27,6 +28,9 @@ pub fn picture_file(config_dir: &Path, slot: &str) -> Result<PathBuf, String> {
 /// The response for a picture address (`/lobby`, `/picture/<slot>`), or
 /// None when `request_path` isn't one.
 pub fn picture_response(config_dir: &Path, request_path: &str) -> Option<Response<Vec<u8>>> {
+    // The window's address arrives percent-encoded ("/picture%2Fmegumin").
+    let decoded = percent_decode_str(request_path).decode_utf8().ok()?;
+    let request_path = decoded.as_ref();
     let slot = match request_path.strip_prefix("/picture/") {
         Some(slot) => slot,
         None if request_path == "/lobby" => "bluearchive",
@@ -148,6 +152,9 @@ mod tests {
         assert_eq!(served("/picture/bard"), Some(404));
         assert_eq!(served("/lobby"), Some(200));
         assert_eq!(served("/artist/x"), None);
+        // The window's convertFileSrc encodes the slash, and the path arrives encoded.
+        assert_eq!(served("/picture%2Fmegumin"), Some(200));
+        assert_eq!(served("/picture%2Faqua"), Some(404));
     }
 
     #[test]

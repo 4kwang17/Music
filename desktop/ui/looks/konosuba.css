@@ -244,7 +244,7 @@
     isolation: isolate;
   }
 
-  /* The guild's sign */
+  /* The guild's sign board (no words on it) */
   .topbar {
     --text: var(--on-wood);
     --muted: var(--on-wood-muted);
@@ -252,14 +252,6 @@
     border-bottom: 3px solid rgba(0, 0, 0, 0.35);
     background: var(--wood);
     color: var(--text);
-  }
-
-  .topbar::before {
-    content: "ADVENTURERS' GUILD";
-    margin-right: 10px;
-    font: 700 15px var(--font-record);
-    letter-spacing: 0.16em;
-    white-space: nowrap;
   }
 
   /* The signboards (tabs), hanging from two short chains */
@@ -335,7 +327,7 @@
   }
 
   .np-cover {
-    grid-row: 2 / span 4;
+    grid-row: 1 / span 4;
     width: 104px;
     border-radius: 6px;
     box-shadow: 0 0 0 2px var(--accent);
