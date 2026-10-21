@@ -5,9 +5,11 @@ import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } 
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
+import { createFindGenres } from "./findgenres.js";
 import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
+import { genreLookups } from "./genres.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { pictureOf } from "./pictures.js";
@@ -212,7 +214,43 @@ const settings = createSettings(document, {
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
+  onFindGenres: openFindGenres,
 });
+
+// Find genres
+
+const findGenres = createFindGenres(document, {
+  find: (query) => invoke("find_genre", { query }),
+  save: saveGenres,
+});
+let genresScan = 0; // the scan Find genres' songs were taken from
+
+function openFindGenres() {
+  genresScan = generation();
+  findGenres.open(genreLookups(state.library?.tracks ?? []));
+}
+
+/** Write the genres kept in Find genres, one edit per genre. */
+async function saveGenres(edits) {
+  if (!edits.length) return;
+  const total = { updated: 0, failed: [] };
+  setWriting(true);
+  try {
+    for (const { genre, trackIds } of edits) {
+      const report = await invoke("edit_tracks", { trackIds, edit: { genre }, generation: genresScan });
+      total.updated += report.updated;
+      total.failed.push(...report.failed);
+    }
+  } catch (e) {
+    const message = String(e);
+    toast(message.startsWith("The library was rescanned") ? "The library changed. Open Find genres again." : message);
+    return;
+  } finally {
+    setWriting(false);
+  }
+  if (total.failed.length) reports.open("Couldn't save every genre", problemLines(total));
+  else toast(`Saved genres to ${formatCount(total.updated, "song", "songs")}`);
+}
 
 /** Lyrics lookups switched in Settings. */
 async function chooseLyricsOnline(on) {
@@ -918,7 +956,9 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
-  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings);
+  const missing = genreLookups(state.library?.tracks ?? []).reduce((n, l) => n + l.trackIds.length, 0);
+  const busy = Boolean(state.library?.scanning) || state.saving;
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, { missing, busy });
 }
 
 $("settings-button").addEventListener("click", openSettings);
