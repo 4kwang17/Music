@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { galleryLabel, galleryTiles, nextChosen } from "../../ui/js/gallery.js";
+import { galleryLabel, galleryTiles, isNewer, nextChosen } from "../../ui/js/gallery.js";
 
 const item = (id, more = {}) => ({ id, cutout: false, cut: false, state: "ready", error: null, ...more });
 
@@ -56,4 +56,12 @@ test("removing the shown picture shows the next, then the previous, then none", 
   // Removing another picture keeps the shown one.
   assert.equal(nextChosen(items, "a", "c"), "c");
   assert.equal(nextChosen(items, "a", null), null);
+});
+
+test("an older copy of a gallery doesn't replace a newer one", () => {
+  const at = (revision) => ({ slot: "aqua", chosen: null, items: [], revision });
+  assert.equal(isNewer(undefined, at(1)), true);
+  assert.equal(isNewer(at(3), at(4)), true);
+  assert.equal(isNewer(at(4), at(4)), true);
+  assert.equal(isNewer(at(4), at(3)), false);
 });

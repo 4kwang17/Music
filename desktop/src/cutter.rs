@@ -42,6 +42,8 @@ pub struct GalleryDto {
     pub slot: String,
     pub chosen: Option<String>,
     pub items: Vec<ItemDto>,
+    /// Raised by every change (pictures.rs); the window keeps the newest.
+    pub revision: u64,
     /// Why some of the files just added weren't (one message each).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
@@ -77,6 +79,8 @@ impl Cutter {
             for item in pictures.load(slot).map(|file| file.items).unwrap_or_default() {
                 if item.pending {
                     found.insert((slot.to_string(), item.id), CutState::Failed(INTERRUPTED.into()));
+                } else if let Some(reason) = item.failed {
+                    found.insert((slot.to_string(), item.id), CutState::Failed(reason));
                 }
             }
         }
@@ -93,8 +97,9 @@ impl Cutter {
                 match result {
                     Ok(()) => set(CutState::Ready),
                     Err(error) => {
-                        // A picture removed meanwhile just goes.
-                        if worker_pictures.load(&slot).is_ok_and(|f| f.items.iter().any(|i| i.id == id)) {
+                        // Kept with the picture, for after a restart; a picture
+                        // removed meanwhile just goes.
+                        if worker_pictures.set_failed(&slot, &id, &error).is_ok() {
                             set(CutState::Failed(error));
                         } else {
                             worker_states.lock().unwrap_or_else(|e| e.into_inner()).remove(&(slot.clone(), id.clone()));
@@ -135,7 +140,7 @@ impl Cutter {
                 ItemDto { cut: self.pictures.has_cut(slot, &item.id), id: item.id, cutout: item.cutout, state, error }
             })
             .collect();
-        Ok(GalleryDto { slot: slot.to_string(), chosen: file.chosen, items, skipped: Vec::new() })
+        Ok(GalleryDto { slot: slot.to_string(), chosen: file.chosen, items, revision: file.revision, skipped: Vec::new() })
     }
 
     /// Where picture `id`'s cut stands (ready when nothing is known).
@@ -331,5 +336,20 @@ mod tests {
         cutter.queue("aqua", &a);
         until(|| cutter.state("aqua", &a) == CutState::Ready);
         assert!(heard.0.lock().unwrap().iter().any(|e| e == "model failed"));
+    }
+
+    #[test]
+    fn a_failed_cut_keeps_its_reason_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = Arc::new(Pictures::new(dir.path().join("pictures")));
+        let heard = Arc::new(Heard::default());
+        let make: MakeSegmenter = Box::new(|_| Err("Couldn't download the cutout model: offline".into()));
+        let cutter = Cutter::start(Arc::clone(&pictures), make, Arc::clone(&heard) as Arc<dyn Notify>);
+        let a = pictures.add("aqua", &opaque()).unwrap();
+        cutter.queue("aqua", &a);
+        until(|| matches!(cutter.state("aqua", &a), CutState::Failed(_)));
+        drop(cutter);
+        let again = start(&pictures, None, &heard);
+        assert_eq!(again.state("aqua", &a), CutState::Failed("Couldn't download the cutout model: offline".into()));
     }
 }

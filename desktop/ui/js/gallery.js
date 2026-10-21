@@ -37,6 +37,14 @@ export function galleryTiles(gallery, urlOf) {
   }));
 }
 
+/**
+ * Whether `incoming` (a command's answer or a `picture-changed` event) is at
+ * least as new as `current`: the two can arrive out of order.
+ */
+export function isNewer(current, incoming) {
+  return !current || (incoming.revision ?? 0) >= (current.revision ?? 0);
+}
+
 /** The picture shown after removing `removedId` from `items` while `chosen` was shown. */
 export function nextChosen(items, removedId, chosen) {
   if (removedId !== chosen) return chosen;

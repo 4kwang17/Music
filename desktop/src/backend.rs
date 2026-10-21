@@ -304,6 +304,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     if let Err(e) = pictures.migrate(&paths.config_dir) {
         eprintln!("pictures: {e}");
     }
+    pictures.tidy();
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(

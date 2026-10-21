@@ -94,6 +94,10 @@ button {
   .panel {
     visibility: hidden;
   }
+  /* Its border would stick out of the empty column and scroll the window sideways. */
+  .app .panel {
+    border-left-width: 0;
+  }
 }
 
 .topbar {
@@ -181,6 +185,8 @@ button {
   align-items: center;
   gap: 8px;
   flex: 0 1 360px;
+  /* It gives way in narrow windows, so the top bar never runs off the edge. */
+  min-width: 0;
   height: 36px;
   margin-left: auto;
   padding: 0 12px;
@@ -196,6 +202,7 @@ button {
 
 .search input {
   flex: 1;
+  width: 0;
   min-width: 0;
   border: 0;
   outline: 0;
@@ -2002,6 +2009,11 @@ img:not([hidden]) + .cover-placeholder {
 
 .gallery-add {
   height: 100px;
+}
+
+.gallery-add[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .gallery-status {

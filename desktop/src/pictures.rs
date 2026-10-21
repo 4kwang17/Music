@@ -7,10 +7,10 @@
 //! picture/<slot>[/<id>]` (`/lobby` for Blue Archive's shown one).
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use percent_encoding::percent_decode_str;
@@ -24,15 +24,17 @@ pub const SLOTS: [&str; 4] = ["bluearchive", "megumin", "aqua", "darkness"];
 /// The most pictures one gallery holds.
 pub const MAX_PICTURES: usize = 50;
 
-/// One picture: its id, whether it shows its cutout, and whether a cut was
+/// One picture: its id, whether it shows its cutout, whether a cut was
 /// asked for and hasn't finished (so a cut cut short by closing the app is
-/// noticed at the next start).
+/// noticed at the next start), and why its last cut failed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub cutout: bool,
     #[serde(default)]
     pub pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 /// A gallery's `gallery.json`: the pictures in order and the one shown.
@@ -41,6 +43,11 @@ pub struct Item {
 pub struct GalleryFile {
     pub chosen: Option<String>,
     pub items: Vec<Item>,
+    /// Raised by every change, so the window can tell an older copy from a newer one.
+    pub revision: u64,
+    /// Whether the single picture of earlier versions has been moved in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub migrated: bool,
 }
 
 pub struct Pictures {
@@ -48,6 +55,9 @@ pub struct Pictures {
     /// Held while a gallery is read and written, so a command and the cutout
     /// worker never interleave.
     lock: Mutex<()>,
+    /// The latest revision given out, so revisions only rise even after a
+    /// gallery was rebuilt.
+    revision: AtomicU64,
 }
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -59,6 +69,21 @@ fn new_id() -> String {
     format!("{:08x}", (nanos as u32) ^ count.wrapping_mul(0x9E37_79B9))
 }
 
+/// A new id no picture of `file` has.
+fn fresh_id(file: &GalleryFile) -> String {
+    let mut id = new_id();
+    while file.items.iter().any(|item| item.id == id) {
+        id = new_id();
+    }
+    id
+}
+
+/// The picture id a file of a gallery folder belongs to (`<id>.png`, `<id>-cut.png`).
+fn picture_of(name: &str) -> Option<&str> {
+    let id = name.strip_suffix("-cut.png").or_else(|| name.strip_suffix(".png"))?;
+    valid_id(id).then_some(id)
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
@@ -67,13 +92,19 @@ fn slot_ok(slot: &str) -> Result<(), String> {
     if SLOTS.contains(&slot) { Ok(()) } else { Err("Unknown picture".into()) }
 }
 
-/// Write `bytes` to `file` through a temporary file beside it.
+/// Write `bytes` to `file` through a temporary file beside it, on the disk
+/// before it takes the file's place (so a power cut leaves the old or the new).
 fn write_atomic(file: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
     let temporary = file.with_extension("tmp");
-    fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, file)).inspect_err(|_| {
+    let written = (|| {
+        let mut out = fs::File::create(&temporary)?;
+        out.write_all(bytes)?;
+        out.sync_all()
+    })();
+    written.and_then(|()| fs::rename(&temporary, file)).inspect_err(|_| {
         let _ = fs::remove_file(&temporary);
     })
 }
@@ -81,18 +112,45 @@ fn write_atomic(file: &Path, bytes: &[u8]) -> io::Result<()> {
 impl Pictures {
     /// The galleries under `root` (`<config>/pictures`).
     pub fn new(root: PathBuf) -> Self {
-        Pictures { root, lock: Mutex::new(()) }
+        Pictures { root, lock: Mutex::new(()), revision: AtomicU64::new(0) }
     }
 
     fn dir(&self, slot: &str) -> PathBuf {
         self.root.join(slot)
     }
 
-    fn read(&self, slot: &str) -> GalleryFile {
-        fs::read(self.dir(slot).join("gallery.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// Slot `slot`'s gallery; when its `gallery.json` is damaged or missing,
+    /// rebuilt from the pictures in its folder (none: an empty gallery). A file
+    /// that's there but can't be read (locked, say) is an error, so nothing is
+    /// changed or tidied on the strength of a list that only looks empty.
+    fn read(&self, slot: &str) -> Result<GalleryFile, String> {
+        match fs::read(self.dir(slot).join("gallery.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| self.rebuild(slot))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(self.rebuild(slot)),
+            Err(e) => Err(format!("Couldn't read the gallery: {e}")),
+        }
+    }
+
+    /// A gallery of the pictures in slot `slot`'s folder, oldest first, each
+    /// showing its cutout when it has one, the first shown.
+    fn rebuild(&self, slot: &str) -> GalleryFile {
+        let mut found: Vec<(SystemTime, String)> = fs::read_dir(self.dir(slot))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".png").filter(|id| valid_id(id))?.to_string();
+                let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+                Some((modified, id))
+            })
+            .collect();
+        found.sort();
+        let items: Vec<Item> = found
+            .into_iter()
+            .map(|(_, id)| Item { cutout: self.dir(slot).join(format!("{id}-cut.png")).is_file(), id, pending: false, failed: None })
+            .collect();
+        GalleryFile { chosen: items.first().map(|item| item.id.clone()), items, ..GalleryFile::default() }
     }
 
     fn write(&self, slot: &str, file: &GalleryFile) -> Result<(), String> {
@@ -105,8 +163,11 @@ impl Pictures {
     fn update<T>(&self, slot: &str, change: impl FnOnce(&mut GalleryFile) -> Result<T, String>) -> Result<T, String> {
         slot_ok(slot)?;
         let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut file = self.read(slot);
+        let mut file = self.read(slot)?;
         let result = change(&mut file)?;
+        let revision = file.revision.max(self.revision.load(Ordering::SeqCst)) + 1;
+        self.revision.store(revision, Ordering::SeqCst);
+        file.revision = revision;
         self.write(slot, &file)?;
         Ok(result)
     }
@@ -115,7 +176,7 @@ impl Pictures {
     pub fn load(&self, slot: &str) -> Result<GalleryFile, String> {
         slot_ok(slot)?;
         let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(self.read(slot))
+        self.read(slot)
     }
 
     /// Add a prepared picture (PNG bytes) at the end; the first one is shown.
@@ -124,13 +185,10 @@ impl Pictures {
             if file.items.len() >= MAX_PICTURES {
                 return Err("A gallery holds up to 50 pictures".into());
             }
-            let mut id = new_id();
-            while file.items.iter().any(|item| item.id == id) {
-                id = new_id();
-            }
+            let id = fresh_id(file);
             write_atomic(&self.dir(slot).join(format!("{id}.png")), png)
                 .map_err(|e| format!("Couldn't save the picture: {e}"))?;
-            file.items.push(Item { id: id.clone(), cutout: false, pending: false });
+            file.items.push(Item { id: id.clone(), cutout: false, pending: false, failed: None });
             if file.chosen.is_none() {
                 file.chosen = Some(id.clone());
             }
@@ -176,13 +234,50 @@ impl Pictures {
         })
     }
 
-    /// Mark picture `id` as waiting for (or done with) its cut.
+    /// Mark picture `id` as waiting for (or done with) its cut; an earlier
+    /// failure is forgotten.
     pub fn set_pending(&self, slot: &str, id: &str, pending: bool) -> Result<GalleryFile, String> {
         self.update(slot, |file| {
             let item = file.items.iter_mut().find(|item| item.id == id).ok_or("That picture is gone")?;
             item.pending = pending;
+            item.failed = None;
             Ok(file.clone())
         })
+    }
+
+    /// Note that picture `id`'s cut failed, and why.
+    pub fn set_failed(&self, slot: &str, id: &str, reason: &str) -> Result<GalleryFile, String> {
+        self.update(slot, |file| {
+            let item = file.items.iter_mut().find(|item| item.id == id).ok_or("That picture is gone")?;
+            item.pending = false;
+            item.failed = Some(reason.to_string());
+            Ok(file.clone())
+        })
+    }
+
+    /// Clear what an interrupted write left in the galleries: temporary
+    /// files, and pictures no gallery lists. A damaged `gallery.json` is
+    /// rebuilt from its pictures first, so none of them is lost.
+    pub fn tidy(&self) {
+        for slot in SLOTS {
+            let dir = self.dir(slot);
+            if !dir.is_dir() {
+                continue;
+            }
+            let tidied = self.update(slot, |file| {
+                for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let Ok(name) = entry.file_name().into_string() else { continue };
+                    let listed = picture_of(&name).map(|id| file.items.iter().any(|item| item.id == id));
+                    if name.ends_with(".tmp") || listed == Some(false) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+                Ok(())
+            });
+            if let Err(e) = tidied {
+                eprintln!("pictures: {e}");
+            }
+        }
     }
 
     /// Keep picture `id`'s cutout (PNG bytes) and show it, the cut done. A
@@ -194,6 +289,7 @@ impl Pictures {
                 .map_err(|e| format!("Couldn't save the cutout: {e}"))?;
             item.cutout = true;
             item.pending = false;
+            item.failed = None;
             Ok(file.clone())
         })
     }
@@ -229,22 +325,29 @@ impl Pictures {
 
     /// Move the single pictures of earlier versions (`lobby.png`,
     /// `picture-<character>.png` in the config folder) in as their gallery's
-    /// first, shown picture. Running it again changes nothing.
+    /// first, shown picture, once: the gallery notes it, so an old file that
+    /// couldn't be removed isn't moved in again.
     pub fn migrate(&self, config_dir: &Path) -> Result<(), String> {
         for slot in SLOTS {
             let old = match slot {
                 "bluearchive" => config_dir.join("lobby.png"),
                 _ => config_dir.join(format!("picture-{slot}.png")),
             };
-            let Ok(png) = fs::read(&old) else { continue };
-            let id = self.add(slot, &png)?;
+            if !old.is_file() {
+                continue;
+            }
             self.update(slot, |file| {
-                // It comes first and is shown.
-                if let Some(index) = file.items.iter().position(|item| item.id == id) {
-                    let item = file.items.remove(index);
-                    file.items.insert(0, item);
+                if file.migrated {
+                    return Ok(());
                 }
-                file.chosen = Some(id.clone());
+                let png = fs::read(&old).map_err(|e| format!("Couldn't move the old picture: {e}"))?;
+                let id = fresh_id(file);
+                write_atomic(&self.dir(slot).join(format!("{id}.png")), &png)
+                    .map_err(|e| format!("Couldn't save the picture: {e}"))?;
+                // It comes first and is shown.
+                file.items.insert(0, Item { id: id.clone(), cutout: false, pending: false, failed: None });
+                file.chosen = Some(id);
+                file.migrated = true;
                 Ok(())
             })?;
             fs::remove_file(&old).map_err(|e| format!("Couldn't move the old picture: {e}"))?;
@@ -405,5 +508,95 @@ mod tests {
         assert_eq!(status("/picture/bard"), Some(404));
         assert_eq!(status("/lobby"), Some(200));
         assert_eq!(status("/artist/x"), None);
+    }
+
+    #[test]
+    fn a_failure_is_kept_with_its_reason_until_the_next_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        let a = pictures.add("aqua", &png()).unwrap();
+        pictures.set_pending("aqua", &a, true).unwrap();
+        pictures.set_failed("aqua", &a, "No character found in this picture").unwrap();
+        let item = &pictures.load("aqua").unwrap().items[0];
+        assert!(!item.pending);
+        assert_eq!(item.failed.as_deref(), Some("No character found in this picture"));
+        pictures.set_pending("aqua", &a, true).unwrap();
+        assert_eq!(pictures.load("aqua").unwrap().items[0].failed, None);
+    }
+
+    #[test]
+    fn every_change_raises_the_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        assert_eq!(pictures.load("aqua").unwrap().revision, 0);
+        let a = pictures.add("aqua", &png()).unwrap();
+        let after_add = pictures.load("aqua").unwrap().revision;
+        pictures.choose("aqua", &a).unwrap();
+        let after_choose = pictures.load("aqua").unwrap().revision;
+        pictures.remove("aqua", &a).unwrap();
+        let after_remove = pictures.load("aqua").unwrap().revision;
+        assert!(0 < after_add && after_add < after_choose && after_choose < after_remove);
+    }
+
+    #[test]
+    fn a_damaged_gallery_is_rebuilt_from_its_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        let a = pictures.add("aqua", &png()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = pictures.add("aqua", &png()).unwrap();
+        pictures.save_cut("aqua", &b, &png()).unwrap();
+        let json = dir.path().join("pictures/aqua/gallery.json");
+        fs::write(&json, b"{\"chosen\": \"").unwrap();
+        let file = pictures.load("aqua").unwrap();
+        assert_eq!(ids(&file), [a.clone(), b]);
+        assert!(!file.items[0].cutout && file.items[1].cutout);
+        assert_eq!(file.chosen.as_deref(), Some(a.as_str()));
+    }
+
+    #[test]
+    fn tidying_removes_leftovers_and_pictures_no_gallery_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        let a = pictures.add("aqua", &png()).unwrap();
+        let folder = dir.path().join("pictures/aqua");
+        fs::write(folder.join("gallery.tmp"), b"half").unwrap();
+        fs::write(folder.join("0badf00d.png"), png()).unwrap();
+        fs::write(folder.join("0badf00d-cut.png"), png()).unwrap();
+        fs::write(folder.join("notes.txt"), b"keep me").unwrap();
+        pictures.tidy();
+        assert!(!folder.join("gallery.tmp").exists());
+        assert!(!folder.join("0badf00d.png").exists());
+        assert!(!folder.join("0badf00d-cut.png").exists());
+        assert!(folder.join("notes.txt").exists());
+        assert!(folder.join(format!("{a}.png")).exists());
+        assert_eq!(ids(&pictures.load("aqua").unwrap()), [a]);
+        // Galleries never used stay absent.
+        assert!(!dir.path().join("pictures/megumin").exists());
+    }
+
+    #[test]
+    fn migration_runs_once_even_when_the_old_file_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path();
+        fs::write(config.join("picture-aqua.png"), png()).unwrap();
+        let pictures = gallery(config);
+        pictures.migrate(config).unwrap();
+        // As if removing the old file had failed: it's still there next start.
+        fs::write(config.join("picture-aqua.png"), png()).unwrap();
+        pictures.migrate(config).unwrap();
+        assert_eq!(pictures.load("aqua").unwrap().items.len(), 1);
+        assert!(!config.join("picture-aqua.png").exists());
+    }
+
+    #[test]
+    fn a_missing_gallery_file_keeps_its_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        let a = pictures.add("aqua", &png()).unwrap();
+        fs::remove_file(dir.path().join("pictures/aqua/gallery.json")).unwrap();
+        pictures.tidy();
+        assert!(dir.path().join(format!("pictures/aqua/{a}.png")).exists());
+        assert_eq!(ids(&pictures.load("aqua").unwrap()), [a]);
     }
 }
