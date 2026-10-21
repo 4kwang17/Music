@@ -1,0 +1,651 @@
+/* Konosuba: the Adventurers' Guild, in the colors of the chosen character
+   (Settings → Appearance → Character; <html data-character>). Megumin:
+   crimson and black; Aqua: water blue and white; Darkness: gold, steel and
+   navy. Nothing from the series is drawn or bundled: the names are labels,
+   the motifs are drawn here, and the picture is the person's own. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Palatino Linotype", "Book Antiqua", Constantia, Georgia, "Yu Mincho", "Batang",
+    "AppleMyungjo", serif;
+  --font-numbers: var(--font-ui);
+
+  --radius-small: 4px;
+  --radius: 6px;
+  --radius-large: 8px;
+  --radius-dialog: 10px;
+
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 10px 26px rgba(40, 24, 10, 0.18);
+  --backdrop: rgba(30, 18, 8, 0.4);
+  --thumb: #ffffff;
+  --thumb-ring: color-mix(in srgb, var(--accent) 40%, transparent);
+  --horizon: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, #d9b45a), var(--accent));
+
+  /* Megumin (the default): crimson on parchment */
+  --bg: #f3ead6;
+  --surface: #fbf5e6;
+  --raised: #ece0c4;
+  --line: #d8c6a0;
+  --text: #2b1d10;
+  --muted: #5e4a33;
+  --look-accent: #a3122a;
+  --look-on-accent: #ffffff;
+}
+
+/* Aqua: water blue on pale water */
+:root[data-character="aqua"] {
+  --bg: #e8f3fb;
+  --surface: #f7fbff;
+  --raised: #dcecf8;
+  --line: #b9d6ee;
+  --text: #0d2235;
+  --muted: #3e5a73;
+  --look-accent: #0b65a8;
+  --look-on-accent: #ffffff;
+}
+
+/* Darkness: gold on steel */
+:root[data-character="darkness"] {
+  --bg: #eceef2;
+  --surface: #f8f9fb;
+  --raised: #e1e4ea;
+  --line: #c4c9d3;
+  --text: #141a26;
+  --muted: #475166;
+  --look-accent: #7a5c0a;
+  --look-on-accent: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* Megumin at night: crimson on black */
+  :root {
+    --bg: #120a0c;
+    --surface: #1c1013;
+    --raised: #26161a;
+    --line: #3a2026;
+    --text: #f8eef0;
+    --muted: #c9a8ae;
+    --look-accent: #ff5470;
+    --look-on-accent: #1a0007;
+    --menu-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    --backdrop: rgba(0, 0, 0, 0.55);
+  }
+
+  :root[data-character="aqua"] {
+    --bg: #071726;
+    --surface: #0c2033;
+    --raised: #132b42;
+    --line: #1f3d5a;
+    --text: #e8f5ff;
+    --muted: #9fc0dc;
+    --look-accent: #5cc8ff;
+    --look-on-accent: #04121d;
+  }
+
+  :root[data-character="darkness"] {
+    --bg: #0b1120;
+    --surface: #111a2e;
+    --raised: #18243d;
+    --line: #26375a;
+    --text: #eef2fa;
+    --muted: #a7b4cc;
+    --look-accent: #e3b93c;
+    --look-on-accent: #1a1200;
+  }
+}
+
+.page-title,
+.np-title,
+.card-title,
+.folder-name,
+.dialog-title {
+  font-family: var(--font-record);
+}
+
+/* The guild's woodwork: the same oak in every character's colors */
+:root {
+  --wood: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.08) 0 2px, transparent 2px 46px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 13px),
+    linear-gradient(180deg, #8a5a33, #6e4526);
+  --on-wood: #fdf3e2;
+  --on-wood-muted: #f0d9b6;
+  --coin: radial-gradient(circle at 35% 35%, #fff3b0, #e0b02c 55%, #9a7210 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wood: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 2px, transparent 2px 46px),
+      repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 13px),
+      linear-gradient(180deg, #3e2918, #2a1b0f);
+    --on-wood-muted: #e2cba8;
+  }
+}
+
+/* ---- Songs as quest notices pinned to the board ---- */
+
+.tl-scroll {
+  --row-height: 64px;
+  padding: 8px 10px 0;
+}
+
+.tl-head {
+  display: flex;
+  gap: 10px;
+  border-bottom: 0;
+  font-family: var(--font-record);
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+}
+
+.tl-head .mark {
+  display: none;
+}
+
+.row {
+  height: 56px;
+  margin-bottom: 8px;
+  padding: 0 16px 0 0;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas:
+    "pin title reward"
+    "pin artist reward";
+  column-gap: 10px;
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12), 0 6px 12px rgba(0, 0, 0, 0.18);
+}
+
+.row:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.row.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+/* The pin, in the character's color (the playing marks sit on it) */
+.row .mark {
+  grid-area: pin;
+  align-self: stretch;
+  background: radial-gradient(circle at 50% 30%, var(--accent) 0 5px, color-mix(in srgb, var(--accent) 60%, #000) 5.5px 6.5px, transparent 7px);
+}
+
+.row .title {
+  grid-area: title;
+  align-self: end;
+  font: 600 15px var(--font-record);
+}
+
+.row .artist {
+  grid-area: artist;
+  align-self: start;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.row .album,
+.row .genre {
+  display: none;
+}
+
+/* The length as the quest's reward, with a coin */
+.row .time {
+  grid-area: reward;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.row .time::before {
+  content: "Reward";
+  font: italic 12px var(--font-record);
+}
+
+.row .time::after {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--coin);
+  box-shadow: 0 0 0 1px rgba(80, 55, 0, 0.5);
+}
+
+.row.current {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.row.current .title {
+  color: var(--text);
+}
+
+.tl-scroll:focus-visible .row.focused {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+/* ---- The Adventurers' Guild (wide windows) ---- */
+
+@media (min-width: 981px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: 56px minmax(0, 1fr) 84px;
+    grid-template-areas:
+      "top top"
+      "library panel"
+      "player player";
+    position: relative;
+    isolation: isolate;
+  }
+
+  /* The guild's sign board (no words on it) */
+  .topbar {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    --raised: rgba(255, 245, 225, 0.14);
+    border-bottom: 3px solid rgba(0, 0, 0, 0.35);
+    background: var(--wood);
+    color: var(--text);
+  }
+
+  /* The signboards (tabs), hanging from two short chains */
+  .tabs [role="tab"] {
+    position: relative;
+    margin-top: 6px;
+    border: 1px solid rgba(0, 0, 0, 0.35);
+    border-radius: 3px;
+    background: color-mix(in srgb, #fdf3e2 12%, transparent);
+    color: var(--on-wood);
+    font-family: var(--font-record);
+  }
+
+  .tabs [role="tab"]::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: 18%;
+    right: 18%;
+    height: 8px;
+    border-inline: 2px dotted rgba(253, 243, 226, 0.7);
+  }
+
+  .tabs [role="tab"]:hover {
+    color: #fff;
+  }
+
+  .tabs [role="tab"][aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
+  }
+
+  /* The quest board */
+  .library {
+    --line: rgba(0, 0, 0, 0.25);
+    background: var(--wood);
+  }
+
+  .tl-head {
+    color: var(--on-wood);
+  }
+
+  /* The adventurer card and the quest log on the guild's wall */
+  .panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+    padding: 16px;
+    border-left: 3px solid rgba(0, 0, 0, 0.35);
+    background: var(--wood);
+  }
+
+  .np {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    grid-auto-rows: auto;
+    column-gap: 14px;
+    row-gap: 2px;
+    align-content: start;
+    padding: 12px 14px 28px;
+    border: 3px double var(--accent);
+    border-radius: 10px;
+    background:
+      linear-gradient(var(--accent), var(--accent)) 14px calc(100% - 12px) / calc((100% - 28px) * var(--progress, 0)) 6px no-repeat,
+      linear-gradient(var(--line), var(--line)) 14px calc(100% - 12px) / calc(100% - 28px) 6px no-repeat,
+      var(--surface);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .np-cover {
+    grid-row: 1 / span 4;
+    width: 104px;
+    border-radius: 6px;
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  .np-title {
+    grid-column: 2;
+    display: block;
+    margin: 0;
+    overflow: hidden;
+    font-size: 19px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-artist,
+  .np-album {
+    grid-column: 2;
+    margin: 0;
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-artist::before,
+  .np-album::before,
+  .np::after {
+    color: var(--muted);
+    font: italic 12px var(--font-record);
+  }
+
+  .np-artist::before {
+    content: "Party  ";
+  }
+
+  .np-album::before {
+    content: "Guild  ";
+  }
+
+  /* The class on the card */
+  .np::after {
+    content: "Class  Arch Wizard";
+    grid-column: 2;
+    color: var(--text);
+  }
+
+  :root[data-character="aqua"] .np::after {
+    content: "Class  Arch Priest";
+  }
+
+  :root[data-character="darkness"] .np::after {
+    content: "Class  Crusader";
+  }
+
+  /* No song: no quest */
+  :root:not([data-loaded]) .np-title {
+    font-size: 0;
+  }
+
+  :root:not([data-loaded]) .np-title::after {
+    content: "No quest accepted";
+    font: italic 18px var(--font-record);
+  }
+
+  /* ...and no party or guild to name */
+  :root:not([data-loaded]) .np-artist::before,
+  :root:not([data-loaded]) .np-album::before {
+    content: none;
+  }
+
+  /* The quest log */
+  .upnext {
+    position: relative;
+    z-index: 2;
+    border: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  }
+
+  /* The counter: the controls on a wooden counter */
+  .player {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    --line: rgba(253, 243, 226, 0.3);
+    --raised: rgba(253, 243, 226, 0.14);
+    border-top: 3px solid rgba(0, 0, 0, 0.35);
+    background: var(--wood);
+    color: var(--text);
+  }
+
+  .play-button {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .panel :focus-visible,
+  .player :focus-visible,
+  .topbar :focus-visible {
+    outline-color: var(--on-wood);
+  }
+
+  .np :focus-visible,
+  .upnext :focus-visible {
+    outline-color: var(--accent);
+  }
+
+  /* The person's picture of the chosen character, in front of the guild's
+     wall, behind the card and the quest log */
+  .has-lobby .app::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    right: 0;
+    bottom: 84px;
+    width: 380px;
+    height: min(70vh, calc(100vh - 140px));
+    background: var(--lobby) no-repeat right bottom / contain;
+    pointer-events: none;
+  }
+
+  /* ---- Each character's effects, behind and over the card ---- */
+
+  .panel::before,
+  .panel::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+  }
+
+  /* Megumin: a magic circle turning behind the card while she plays, and an
+     explosion (a flash and rings, no words) when Play is pressed */
+  :root[data-character="megumin"] .panel::before {
+    z-index: 1;
+    top: -40px;
+    left: calc(50% - 170px);
+    width: 340px;
+    height: 340px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23ff3355' stroke-width='0.8'%3E%3Ccircle cx='50' cy='50' r='47'/%3E%3Ccircle cx='50' cy='50' r='41'/%3E%3Ccircle cx='50' cy='50' r='22'/%3E%3Cpath d='M50 9 L74 83 L11 37 L89 37 L26 83 Z'/%3E%3Cpath d='M50 3v6M50 91v6M3 50h6M91 50h6M17 17l4 4M79 79l4 4M83 17l-4 4M21 79l-4 4' stroke-width='1.4'/%3E%3C/svg%3E") center / contain no-repeat;
+    opacity: 0.4;
+  }
+
+  :root[data-character="megumin"][data-playing] .panel::before {
+    animation: kono-turn 24s linear infinite;
+  }
+
+  :root[data-character="megumin"] .panel::after {
+    z-index: 3;
+    inset: 0;
+    background: radial-gradient(circle, rgba(255, 240, 200, 0.9) 0 6%, rgba(255, 120, 40, 0.6) 14%, transparent 22%, rgba(255, 70, 40, 0.35) 30%, transparent 34%);
+    opacity: 0;
+  }
+
+  :root[data-character="megumin"][data-playing] .panel::after {
+    animation: kono-explosion 1.2s ease-out;
+  }
+
+  /* Aqua: bubbles rising behind the card, and a water ripple on Play */
+  :root[data-character="aqua"] .panel::before {
+    z-index: 1;
+    inset: 0;
+    background:
+      radial-gradient(circle, rgba(255, 255, 255, 0.55) 0 3px, transparent 4px) 12% 0 / 70px 90px,
+      radial-gradient(circle, rgba(170, 225, 255, 0.5) 0 5px, transparent 6px) 60% 20px / 110px 130px,
+      radial-gradient(circle, rgba(255, 255, 255, 0.4) 0 2px, transparent 3px) 35% 40px / 50px 70px;
+    opacity: 0.8;
+  }
+
+  :root[data-character="aqua"][data-playing] .panel::before {
+    animation: kono-bubbles 6s linear infinite;
+  }
+
+  :root[data-character="aqua"] .panel::after {
+    z-index: 3;
+    top: 90px;
+    left: calc(50% - 60px);
+    width: 120px;
+    height: 120px;
+    border: 3px solid rgba(160, 225, 255, 0.9);
+    border-radius: 50%;
+    opacity: 0;
+  }
+
+  :root[data-character="aqua"][data-playing] .panel::after {
+    animation: kono-ripple 1s ease-out;
+  }
+
+  /* Darkness: a riveted, armored card with a shield crest behind it, and a
+     glint across it on Play */
+  :root[data-character="darkness"] .np {
+    background:
+      radial-gradient(circle, #c9ced8 0 2px, #6c7486 2.5px 3px, transparent 3.5px) 6px 6px / 8px 8px no-repeat,
+      radial-gradient(circle, #c9ced8 0 2px, #6c7486 2.5px 3px, transparent 3.5px) calc(100% - 6px) 6px / 8px 8px no-repeat,
+      radial-gradient(circle, #c9ced8 0 2px, #6c7486 2.5px 3px, transparent 3.5px) 6px calc(100% - 6px) / 8px 8px no-repeat,
+      radial-gradient(circle, #c9ced8 0 2px, #6c7486 2.5px 3px, transparent 3.5px) calc(100% - 6px) calc(100% - 6px) / 8px 8px no-repeat,
+      linear-gradient(var(--accent), var(--accent)) 14px calc(100% - 12px) / calc((100% - 28px) * var(--progress, 0)) 6px no-repeat,
+      linear-gradient(var(--line), var(--line)) 14px calc(100% - 12px) / calc(100% - 28px) 6px no-repeat,
+      linear-gradient(160deg, color-mix(in srgb, var(--surface) 92%, #fff), var(--surface));
+  }
+
+  :root[data-character="darkness"] .panel::before {
+    z-index: 1;
+    top: 6px;
+    left: calc(50% - 90px);
+    width: 180px;
+    height: 210px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 70'%3E%3Cpath d='M30 2 L57 10 V34 C57 52 44 63 30 68 C16 63 3 52 3 34 V10 Z' fill='%23243457' stroke='%23e3b93c' stroke-width='2.5'/%3E%3Cpath d='M30 12 V58 M14 30 H46' stroke='%23e3b93c' stroke-width='4'/%3E%3C/svg%3E") center / contain no-repeat;
+    opacity: 0.35;
+  }
+
+  :root[data-character="darkness"] .panel::after {
+    z-index: 3;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 35%, rgba(255, 248, 220, 0.75) 48%, transparent 60%) -120% 0 / 60% 100% no-repeat;
+    opacity: 0;
+  }
+
+  :root[data-character="darkness"][data-playing] .panel::after {
+    animation: kono-glint 0.9s ease-out;
+  }
+
+  /* The full lyrics view: a parchment scroll in the character's colors */
+  .lyrics-view .lv-backdrop {
+    background: var(--wood);
+  }
+
+  .has-cover .lv-backdrop::before,
+  .lv-backdrop::after {
+    display: none;
+  }
+
+  .lv-names {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    color: var(--text);
+  }
+
+  .lv-glass {
+    border: 0;
+    border-block: 16px solid color-mix(in srgb, var(--surface) 70%, #8a5a33);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    backdrop-filter: none;
+  }
+
+  .lv-glass::before {
+    display: none;
+  }
+
+  .lv-lines .lyric {
+    color: color-mix(in srgb, var(--text) 45%, transparent);
+    font: 600 26px/1.4 var(--font-record);
+  }
+
+  .lv-lines .lyric.sung {
+    color: var(--accent);
+  }
+}
+
+@keyframes kono-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes kono-explosion {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes kono-bubbles {
+  to {
+    background-position: 12% -900px, 60% -1300px, 35% -700px;
+  }
+}
+
+@keyframes kono-ripple {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+@keyframes kono-glint {
+  0% {
+    opacity: 1;
+    background-position: -120% 0;
+  }
+  100% {
+    opacity: 1;
+    background-position: 220% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel::before,
+  .panel::after,
+  :root[data-playing] .panel::before,
+  :root[data-playing] .panel::after {
+    animation: none !important;
+  }
+}

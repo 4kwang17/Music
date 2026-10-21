@@ -111,7 +111,7 @@
     lyricsOnline,
     lyricsChecked: 812,
     lyricsTotal: 5031,
-    lobby,
+    pictures: [...pictures],
   });
   const FOUND = [
     { id: 11, title: "Far Away", artist: "Someone", album: "Long", durationMs: 400000, synced: true,
@@ -130,8 +130,12 @@
   };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
-  // ?lobby starts with a lobby image; ?lobbyFails makes choosing one fail.
-  let lobby = params.has("lobby");
+  // ?lobby starts with Blue Archive's lobby image (and ?pictures=megumin,aqua
+  // with Konosuba's); ?lobbyFails makes choosing one fail.
+  const pictures = new Set([
+    ...(params.has("lobby") ? ["bluearchive"] : []),
+    ...(params.get("pictures")?.split(",").filter(Boolean) ?? []),
+  ]);
   const photos = {
     artists: new Set(params.has("artistPhoto") ? [photoKey(params.get("artistPhoto"))] : []),
     genres: new Set(),
@@ -261,22 +265,22 @@
       showOutput();
       return settingsDto();
     },
-    set_appearance: ({ colorMode, accent, look }) => {
+    set_appearance: ({ colorMode, accent, look, character }) => {
       if (params.has("saveFails")) throw "Couldn't save the settings: Access is denied. (os error 5)";
-      Object.assign(appearance, { colorMode, accent, look });
+      Object.assign(appearance, { colorMode, accent, look, character });
       return settingsDto();
     },
     pick_image: async () => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
       return params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg";
     },
-    set_lobby_image: () => {
+    set_lobby_image: ({ slot }) => {
       if (params.has("lobbyFails")) throw "Couldn't open that image: The image format could not be determined";
-      lobby = true;
+      pictures.add(slot);
       return ++photoVersion;
     },
-    remove_lobby_image: () => {
-      lobby = false;
+    remove_lobby_image: ({ slot }) => {
+      pictures.delete(slot);
       return ++photoVersion;
     },
     set_photo: ({ target }) => changePhoto(target, true),
@@ -499,8 +503,8 @@
       },
       convertFileSrc: (path, protocol) =>
         protocol === "artwork"
-          ? path === "lobby"
-            ? `data:image/svg+xml,${encodeURIComponent(LOBBY_SVG)}#lobby`
+          ? path.startsWith("picture/")
+            ? `data:image/svg+xml,${encodeURIComponent(LOBBY_SVG)}#${path}`
             : artworkUrl(path)
           : coverUrl(Number(path)),
     },

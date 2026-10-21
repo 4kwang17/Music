@@ -231,8 +231,8 @@ pub struct SettingsDto {
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
-    /// Whether there is a lobby image (lobby.rs).
-    pub lobby: bool,
+    /// The picture slots that have a picture (lobby.rs).
+    pub pictures: Vec<String>,
 }
 
 fn settings_dto(state: &AppState) -> SettingsDto {
@@ -246,7 +246,11 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_online: settings.lyrics_online,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
-        lobby: state.paths.lobby_file.is_file(),
+        pictures: lobby::SLOTS
+            .iter()
+            .filter(|slot| lobby::picture_file(&state.paths.config_dir, slot).is_ok_and(|f| f.is_file()))
+            .map(|slot| slot.to_string())
+            .collect(),
     }
 }
 
@@ -255,15 +259,16 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, Str
     Ok(settings_dto(&state))
 }
 
-/// Use the color mode, accent and look with these ids.
+/// Use the color mode, accent, look and (Konosuba) character with these ids.
 #[tauri::command]
 pub async fn set_appearance(
     app: AppHandle,
     color_mode: String,
     accent: String,
     look: String,
+    character: String,
 ) -> Result<SettingsDto, String> {
-    let appearance = settings::parse_appearance(&color_mode, &accent, &look)?;
+    let appearance = settings::parse_appearance(&color_mode, &accent, &look, &character)?;
     let state = app.state::<AppState>();
     update_settings(&state, |settings| settings.appearance = appearance);
     backend::apply_color_mode(&app, appearance.color_mode);
@@ -440,20 +445,20 @@ pub async fn find_genre(
     tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
 }
 
-/// Make the image at `image_path` the lobby image. Returns the new photo version.
+/// Make the image at `image_path` the picture in `slot` (lobby.rs). Returns the new photo version.
 #[tauri::command]
-pub async fn set_lobby_image(app: AppHandle, image_path: String) -> Result<u64, String> {
-    let file = app.state::<AppState>().paths.lobby_file.clone();
+pub async fn set_lobby_image(app: AppHandle, slot: String, image_path: String) -> Result<u64, String> {
+    let file = lobby::picture_file(&app.state::<AppState>().paths.config_dir, &slot)?;
     tauri::async_runtime::spawn_blocking(move || lobby::save_lobby(&file, Path::new(&image_path)))
         .await
         .map_err(|e| e.to_string())??;
     Ok(next_photo_version(&app.state::<AppState>()))
 }
 
-/// Remove the lobby image. Returns the new photo version.
+/// Remove the picture in `slot`. Returns the new photo version.
 #[tauri::command]
-pub async fn remove_lobby_image(state: State<'_, AppState>) -> Result<u64, String> {
-    lobby::remove_lobby(&state.paths.lobby_file)?;
+pub async fn remove_lobby_image(state: State<'_, AppState>, slot: String) -> Result<u64, String> {
+    lobby::remove_lobby(&lobby::picture_file(&state.paths.config_dir, &slot)?)?;
     Ok(next_photo_version(&state))
 }
 
@@ -667,13 +672,14 @@ mod tests {
     use crate::lyrics::{Found, Source};
 
     #[test]
-    fn settings_dto_reports_the_lobby() {
+    fn settings_dto_lists_pictures() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = crate::backend::test_state(Library::default(), 1);
-        state.paths.lobby_file = dir.path().join("lobby.png");
-        assert!(!settings_dto(&state).lobby);
-        std::fs::write(&state.paths.lobby_file, b"png").unwrap();
-        assert!(settings_dto(&state).lobby);
+        state.paths.config_dir = dir.path().to_path_buf();
+        assert!(settings_dto(&state).pictures.is_empty());
+        std::fs::write(dir.path().join("lobby.png"), b"png").unwrap();
+        std::fs::write(dir.path().join("picture-darkness.png"), b"png").unwrap();
+        assert_eq!(settings_dto(&state).pictures, ["bluearchive", "darkness"]);
     }
 
     #[test]

@@ -128,8 +128,20 @@ pub enum Look {
     Future,
     Dj,
     Material,
-    Anime,
+    /// Replaced Japanese Anime ("anime" in older settings).
+    #[serde(alias = "anime")]
+    Konosuba,
     Bluearchive,
+}
+
+/// Konosuba's character: her colors, effects and picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Character {
+    #[default]
+    Megumin,
+    Aqua,
+    Darkness,
 }
 
 /// How the app looks. A value another version wrote that this one doesn't
@@ -143,6 +155,8 @@ pub struct Appearance {
     pub accent: Accent,
     #[serde(deserialize_with = "or_default")]
     pub look: Look,
+    #[serde(deserialize_with = "or_default")]
+    pub character: Character,
 }
 
 /// A field's value, or its default when the value doesn't fit.
@@ -162,7 +176,12 @@ fn or_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 }
 
 /// The appearance these ids name, or "Unknown appearance".
-pub fn parse_appearance(color_mode: &str, accent: &str, look: &str) -> Result<Appearance, String> {
+pub fn parse_appearance(
+    color_mode: &str,
+    accent: &str,
+    look: &str,
+    character: &str,
+) -> Result<Appearance, String> {
     fn id<T: DeserializeOwned>(text: &str) -> Result<T, String> {
         serde_json::from_value(serde_json::Value::String(text.into()))
             .map_err(|_| "Unknown appearance".to_string())
@@ -171,6 +190,7 @@ pub fn parse_appearance(color_mode: &str, accent: &str, look: &str) -> Result<Ap
         color_mode: id(color_mode)?,
         accent: id(accent)?,
         look: id(look)?,
+        character: id(character)?,
     })
 }
 
@@ -277,10 +297,33 @@ mod tests {
 
     #[test]
     fn parse_appearance_refuses_unknown_ids() {
-        let parsed = parse_appearance("light", "violet", "dj").unwrap();
+        let parsed = parse_appearance("light", "violet", "dj", "megumin").unwrap();
         let ids = (parsed.color_mode, parsed.accent, parsed.look);
         assert_eq!(ids, (ColorMode::Light, Accent::Violet, Look::Dj));
-        assert_eq!(parse_appearance("dim", "own", "dusk"), Err("Unknown appearance".into()));
+        assert_eq!(parse_appearance("dim", "own", "dusk", "megumin"), Err("Unknown appearance".into()));
+    }
+
+    #[test]
+    fn anime_is_read_as_konosuba_with_megumin() {
+        let s: Settings = serde_json::from_str(r#"{"appearance":{"look":"anime"}}"#).unwrap();
+        assert_eq!((s.appearance.look, s.appearance.character), (Look::Konosuba, Character::Megumin));
+        assert_eq!(serde_json::to_value(s.appearance).unwrap()["look"], "konosuba");
+    }
+
+    #[test]
+    fn character_round_trips_and_falls_back_to_megumin() {
+        let s: Settings =
+            serde_json::from_str(r#"{"appearance":{"look":"konosuba","character":"aqua"}}"#).unwrap();
+        assert_eq!(s.appearance.character, Character::Aqua);
+        let s: Settings = serde_json::from_str(r#"{"appearance":{"character":"bard"}}"#).unwrap();
+        assert_eq!(s.appearance.character, Character::Megumin);
+    }
+
+    #[test]
+    fn parse_appearance_takes_a_character() {
+        let a = parse_appearance("system", "own", "konosuba", "darkness").unwrap();
+        assert_eq!((a.look, a.character), (Look::Konosuba, Character::Darkness));
+        assert_eq!(parse_appearance("system", "own", "konosuba", "bard").unwrap_err(), "Unknown appearance");
     }
 
     #[test]
