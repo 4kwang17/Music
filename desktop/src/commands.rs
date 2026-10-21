@@ -18,7 +18,7 @@ use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::genres::{GenreFound, GenreQuery};
-use crate::lobby;
+use crate::pictures;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -231,7 +231,7 @@ pub struct SettingsDto {
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
-    /// The picture slots that have a picture (lobby.rs).
+    /// The galleries that have a picture shown (pictures.rs).
     pub pictures: Vec<String>,
 }
 
@@ -246,9 +246,9 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_online: settings.lyrics_online,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
-        pictures: lobby::SLOTS
+        pictures: pictures::SLOTS
             .iter()
-            .filter(|slot| lobby::picture_file(&state.paths.config_dir, slot).is_ok_and(|f| f.is_file()))
+            .filter(|slot| state.pictures.chosen_file(slot).is_some())
             .map(|slot| slot.to_string())
             .collect(),
     }
@@ -445,20 +445,27 @@ pub async fn find_genre(
     tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
 }
 
-/// Make the image at `image_path` the picture in `slot` (lobby.rs). Returns the new photo version.
+/// Add the image at `image_path` to `slot`'s gallery and show it (pictures.rs).
+/// Returns the new photo version.
 #[tauri::command]
 pub async fn set_lobby_image(app: AppHandle, slot: String, image_path: String) -> Result<u64, String> {
-    let file = lobby::picture_file(&app.state::<AppState>().paths.config_dir, &slot)?;
-    tauri::async_runtime::spawn_blocking(move || lobby::save_lobby(&file, Path::new(&image_path)))
-        .await
-        .map_err(|e| e.to_string())??;
+    let gallery = Arc::clone(&app.state::<AppState>().pictures);
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = music_core::artwork::prepare_lobby(Path::new(&image_path)).map_err(|e| format!("{e:#}"))?;
+        let id = gallery.add(&slot, &png)?;
+        gallery.choose(&slot, &id).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(next_photo_version(&app.state::<AppState>()))
 }
 
-/// Remove the picture in `slot`. Returns the new photo version.
+/// Remove the picture `slot` shows. Returns the new photo version.
 #[tauri::command]
 pub async fn remove_lobby_image(state: State<'_, AppState>, slot: String) -> Result<u64, String> {
-    lobby::remove_lobby(&lobby::picture_file(&state.paths.config_dir, &slot)?)?;
+    if let Some(chosen) = state.pictures.load(&slot)?.chosen {
+        state.pictures.remove(&slot, &chosen)?;
+    }
     Ok(next_photo_version(&state))
 }
 
@@ -675,10 +682,11 @@ mod tests {
     fn settings_dto_lists_pictures() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = crate::backend::test_state(Library::default(), 1);
-        state.paths.config_dir = dir.path().to_path_buf();
+        state.pictures = Arc::new(crate::pictures::Pictures::new(dir.path().join("pictures")));
         assert!(settings_dto(&state).pictures.is_empty());
-        std::fs::write(dir.path().join("lobby.png"), b"png").unwrap();
-        std::fs::write(dir.path().join("picture-darkness.png"), b"png").unwrap();
+        let png = music_core::testutil::solid_png(4, [1, 2, 3]);
+        state.pictures.add("bluearchive", &png).unwrap();
+        state.pictures.add("darkness", &png).unwrap();
         assert_eq!(settings_dto(&state).pictures, ["bluearchive", "darkness"]);
     }
 

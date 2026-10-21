@@ -166,7 +166,7 @@ fn named_photo(
 
 pub fn artwork_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
     // The looks' pictures live in the config folder, not the music folder.
-    if let Some(response) = crate::lobby::picture_response(&app.state::<AppState>().paths.config_dir, request_path) {
+    if let Some(response) = crate::pictures::picture_response(&app.state::<AppState>().pictures, request_path) {
         return response;
     }
     let root = music_root(&app.state::<AppState>());

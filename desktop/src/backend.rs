@@ -14,6 +14,7 @@ use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
+use crate::pictures::Pictures;
 use crate::genres::{self, GenreFinder};
 use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
@@ -59,6 +60,8 @@ pub struct AppState {
     pub lyrics: Lyricist,
     /// Looks genres up for Find genres.
     pub genres: Arc<GenreFinder>,
+    /// The looks' picture galleries (pictures.rs).
+    pub pictures: Arc<Pictures>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -290,6 +293,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         config_dir,
     };
     let settings = settings::load(&paths.settings_file);
+    let pictures = Pictures::new(paths.config_dir.join("pictures"));
+    // Earlier versions kept one picture per look; they become each gallery's first.
+    if let Err(e) = pictures.migrate(&paths.config_dir) {
+        eprintln!("pictures: {e}");
+    }
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
@@ -326,6 +334,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         playlists: RwLock::new(Playlists::default()),
         lyrics: start_lyrics(app, &lyrics_cache),
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
+        pictures: Arc::new(pictures),
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
@@ -623,6 +632,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             Box::new(|_| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
+        pictures: Arc::new(Pictures::new(std::env::temp_dir().join("music-test-pictures-unused"))),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

@@ -5,6 +5,7 @@ mod backend;
 mod commands;
 mod genres;
 mod lobby;
+mod pictures;
 mod lyrics;
 mod media;
 mod photos;
