@@ -110,6 +110,7 @@ export function createFindGenres(root, { find, save }) {
   });
 
   return {
+    isOpen: dialog.isOpen,
     /** Show `lookups` (from `genreLookups`) and start looking them up. */
     open(lookups) {
       const ticket = ++run;

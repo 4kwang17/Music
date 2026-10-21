@@ -985,7 +985,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if ([editor, settings, reports, names, confirms, findLyrics].some((dialog) => dialog.isOpen())) return;
+  if ([editor, settings, reports, names, confirms, findLyrics, findGenres].some((dialog) => dialog.isOpen())) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
