@@ -111,7 +111,12 @@ seconds apart. A 403 or 429 from iTunes pauses iTunes for 60 seconds; meanwhile 
 Deezer. A network error or other error status from one source moves on to the next source.
 
 **Result**: a genre with its source ("iTunes" or "Deezer") and matched name; or none when every source
-answered without a genre; or an error when no source could be reached.
+asked answered without a genre; or an error when no source could be reached, or when iTunes found nothing
+and Deezer couldn't be reached ("Couldn't reach Deezer": the album may well be on Deezer).
+
+**Stopping**: each opening of the dialog starts a run (`new_genre_run`); every `find_genre` call carries its
+run, and a lookup whose run is over asks no further store. Closing the dialog starts a new run too. Waiting
+for a store's turn doesn't hold the pacing lock, so a new run's lookup isn't stuck behind an old one's wait.
 
 ### 3.4 Saving
 
