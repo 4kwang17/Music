@@ -3,7 +3,6 @@
 //! only when Node.js isn't installed (YouTube's JavaScript checks). Each
 //! download goes to a `.part` file and only takes its place once its
 //! published SHA-256 matches.
-#![allow(dead_code)] // TEMP: the download queue (Task 5) uses these
 
 use std::ffi::OsString;
 use std::fs::{self, File};
