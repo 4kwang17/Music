@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::command;
@@ -100,7 +100,7 @@ fn channel(base: &[&str], rest: &[&str]) -> Result<Link, String> {
 }
 
 /// A video found by a search or in a playlist or channel.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     pub id: String,
