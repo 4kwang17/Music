@@ -119,12 +119,15 @@ impl Pictures {
         self.root.join(slot)
     }
 
-    /// Slot `slot`'s gallery; when its `gallery.json` can't be read, rebuilt
-    /// from the pictures in its folder.
-    fn read(&self, slot: &str) -> GalleryFile {
+    /// Slot `slot`'s gallery; when its `gallery.json` is damaged or missing,
+    /// rebuilt from the pictures in its folder (none: an empty gallery). A file
+    /// that's there but can't be read (locked, say) is an error, so nothing is
+    /// changed or tidied on the strength of a list that only looks empty.
+    fn read(&self, slot: &str) -> Result<GalleryFile, String> {
         match fs::read(self.dir(slot).join("gallery.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| self.rebuild(slot)),
-            Err(_) => GalleryFile::default(),
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| self.rebuild(slot))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(self.rebuild(slot)),
+            Err(e) => Err(format!("Couldn't read the gallery: {e}")),
         }
     }
 
@@ -160,7 +163,7 @@ impl Pictures {
     fn update<T>(&self, slot: &str, change: impl FnOnce(&mut GalleryFile) -> Result<T, String>) -> Result<T, String> {
         slot_ok(slot)?;
         let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut file = self.read(slot);
+        let mut file = self.read(slot)?;
         let result = change(&mut file)?;
         let revision = file.revision.max(self.revision.load(Ordering::SeqCst)) + 1;
         self.revision.store(revision, Ordering::SeqCst);
@@ -173,7 +176,7 @@ impl Pictures {
     pub fn load(&self, slot: &str) -> Result<GalleryFile, String> {
         slot_ok(slot)?;
         let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(self.read(slot))
+        self.read(slot)
     }
 
     /// Add a prepared picture (PNG bytes) at the end; the first one is shown.
@@ -584,5 +587,16 @@ mod tests {
         pictures.migrate(config).unwrap();
         assert_eq!(pictures.load("aqua").unwrap().items.len(), 1);
         assert!(!config.join("picture-aqua.png").exists());
+    }
+
+    #[test]
+    fn a_missing_gallery_file_keeps_its_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = gallery(dir.path());
+        let a = pictures.add("aqua", &png()).unwrap();
+        fs::remove_file(dir.path().join("pictures/aqua/gallery.json")).unwrap();
+        pictures.tidy();
+        assert!(dir.path().join(format!("pictures/aqua/{a}.png")).exists());
+        assert_eq!(ids(&pictures.load("aqua").unwrap()), [a]);
     }
 }
