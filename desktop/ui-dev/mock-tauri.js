@@ -48,7 +48,7 @@
       folder: album,
       // Song 3 came from YouTube (the mock's search finds it again).
       youtubeId: i === 3 ? "ytlibrary01" : null,
-      hasVideo: params.has("video") && i === 1,
+      hasVideo: params.has("video") && i === Number(params.get("video") || 1),
     };
   });
 

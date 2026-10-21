@@ -238,7 +238,7 @@ const settings = createSettings(document, {
 // A song's video in place of its cover (the panel's and the lyrics view's)
 
 const coverVideos = createCoverVideos(
-  [$("np-cover").parentElement, $("lv-cover").parentElement],
+  [$("np-cover").parentElement, $("lv-video")],
   videoUrl,
 );
 
