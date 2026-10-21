@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage};
@@ -17,6 +18,8 @@ use serde::Serialize;
 
 /// Photos are shrunk to fit a square this many pixels wide.
 pub const MAX_PHOTO_SIZE: u32 = 1200;
+/// The lobby image is shrunk to fit a square this many pixels wide.
+pub const MAX_LOBBY_SIZE: u32 = 2048;
 const JPEG_QUALITY: u8 = 88;
 const ARTWORK_FOLDER: &str = ".artwork";
 /// The longest file name, in bytes and without `.jpg`, a photo can have.
@@ -56,6 +59,23 @@ pub struct Photos {
 pub fn prepare_photo(path: &Path) -> Result<Vec<u8>> {
     decode_upright(path)
         .and_then(encode)
+        .context("Couldn't open that image")
+}
+
+/// Open the lobby image, turn it upright and shrink it to fit a square
+/// `MAX_LOBBY_SIZE` wide. Returns PNG bytes, transparency kept.
+pub fn prepare_lobby(path: &Path) -> Result<Vec<u8>> {
+    decode_upright(path)
+        .and_then(|image| {
+            let image = if image.width() > MAX_LOBBY_SIZE || image.height() > MAX_LOBBY_SIZE {
+                image.resize(MAX_LOBBY_SIZE, MAX_LOBBY_SIZE, FilterType::Lanczos3)
+            } else {
+                image
+            };
+            let mut bytes = Vec::new();
+            image.to_rgba8().write_with_encoder(PngEncoder::new(&mut bytes))?;
+            Ok(bytes)
+        })
         .context("Couldn't open that image")
 }
 
@@ -248,6 +268,34 @@ mod tests {
         let path = dir.path().join("small.png");
         png(&path, 40, 30, [10, 120, 200, 255]);
         assert_eq!(dimensions(&prepare_photo(&path).unwrap()), (40, 30));
+    }
+
+    #[test]
+    fn lobby_keeps_transparency() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        png(&path, 20, 30, [10, 120, 200, 128]);
+        let bytes = prepare_lobby(&path).unwrap();
+        assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::Png);
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (20, 30));
+        assert_eq!(image.to_rgba8()[(5, 5)].0, [10, 120, 200, 128]);
+    }
+
+    #[test]
+    fn lobby_shrinks_to_fit_2048() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.png");
+        png(&path, 3000, 1500, [0, 0, 0, 255]);
+        assert_eq!(dimensions(&prepare_lobby(&path).unwrap()), (2048, 1024));
+    }
+
+    #[test]
+    fn lobby_refuses_a_text_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.png");
+        fs::write(&path, "not an image").unwrap();
+        assert!(prepare_lobby(&path).is_err());
     }
 
     #[test]
