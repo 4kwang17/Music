@@ -94,100 +94,154 @@ export function createYouTube(root, { invoke, toast, libraryIds }) {
     }
   }
 
-  function renderResults() {
+  /** A result's button, for the state it's in; changed only when the state changes. */
+  function updateResult(item, found, ids) {
+    const state = resultState(found, ids, jobs);
+    const button = item.querySelector(".yt-get");
+    if (button.dataset.state === state) return;
+    button.dataset.state = state;
+    button.className = state === "download" ? "button-primary yt-get" : "button-secondary yt-get";
+    button.textContent = BUTTONS[state];
+    button.setAttribute("aria-label", `${BUTTONS[state]}: ${found.title}`);
+    if (state === "download") button.removeAttribute("aria-disabled");
+    else button.setAttribute("aria-disabled", "true");
+  }
+
+  function resultItem(found, ids) {
+    const item = el("li", "yt-result");
+    item.dataset.id = found.id;
+    const thumb = el("img", "yt-thumb");
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    if (found.thumbnail) thumb.src = found.thumbnail;
+    const info = el("div", "yt-info");
+    info.append(el("span", "yt-name", found.title));
+    const length = timeLeft(found.durationS);
+    info.append(el("span", "yt-meta", length ? `${found.channel} · ${length}` : found.channel));
+    const button = el("button", "yt-get");
+    button.type = "button";
+    item.append(thumb, info, button);
+    updateResult(item, found, ids);
+    return item;
+  }
+
+  /**
+   * The results: built anew for a new search (`rebuild`); otherwise only the
+   * buttons whose state changed are touched, so a click in progress isn't
+   * lost while downloads report progress.
+   */
+  function renderResults(rebuild = false) {
     const ids = libraryIds();
     const list = $("yt-results");
-    const focused = document.activeElement?.closest?.(".yt-result")?.dataset.id;
-    list.replaceChildren(
-      ...results.map((found) => {
-        const item = el("li", "yt-result");
-        item.dataset.id = found.id;
-        const thumb = el("img", "yt-thumb");
-        thumb.alt = "";
-        thumb.loading = "lazy";
-        if (found.thumbnail) thumb.src = found.thumbnail;
-        const info = el("div", "yt-info");
-        info.append(el("span", "yt-name", found.title));
-        const length = timeLeft(found.durationS);
-        info.append(el("span", "yt-meta", length ? `${found.channel} · ${length}` : found.channel));
-        const state = resultState(found, ids, jobs);
-        const button = el("button", state === "download" ? "button-primary yt-get" : "button-secondary yt-get", BUTTONS[state]);
-        button.type = "button";
-        button.dataset.state = state;
-        button.setAttribute("aria-label", `${BUTTONS[state]}: ${found.title}`);
-        if (state !== "download") button.setAttribute("aria-disabled", "true");
-        item.append(thumb, info, button);
-        return item;
-      }),
-    );
-    if (focused) list.querySelector(`[data-id="${CSS.escape(focused)}"] .yt-get`)?.focus();
+    if (rebuild) {
+      list.replaceChildren(...results.map((found) => resultItem(found, ids)));
+      return;
+    }
+    for (const item of list.children) {
+      const found = results.find((f) => f.id === item.dataset.id);
+      if (found) updateResult(item, found, ids);
+    }
   }
 
-  /** One stream's line; a stopped download's untouched stream says "—", not "Queued". */
-  function partLine(label, part, stopped) {
-    const line = el("span", "yt-part");
-    line.dataset.state = part.state;
-    const text = stopped && part.state === "waiting" ? "—" : partText(part);
-    line.append(el("span", "yt-part-label", label), el("span", "yt-part-text", text));
-    return line;
+  /** The element for each download, kept while it's listed. */
+  const jobItems = new Map();
+
+  function button(text, act) {
+    const node = el("button", "button-secondary", text);
+    node.type = "button";
+    node.dataset.act = act;
+    return node;
   }
 
+  function jobItem() {
+    const item = el("li", "yt-job");
+    const head = el("div", "yt-job-head");
+    head.append(el("span", "yt-job-title"), el("span", "yt-job-status"));
+    const parts = el("div", "yt-parts");
+    for (const label of ["Audio", "Video"]) {
+      const line = el("span", "yt-part");
+      line.append(el("span", "yt-part-label", label), el("span", "yt-part-text"));
+      parts.append(line);
+    }
+    const bar = el("progress", "yt-bar");
+    const left = el("span", "yt-left");
+    parts.append(bar, left);
+    const note = el("p", "yt-job-note");
+    const actions = el("div", "yt-job-actions");
+    actions.append(button("Cancel", "cancel"), button("Try again", "retry"));
+    item.append(head, parts, note, actions);
+    return item;
+  }
+
+  /** Bring `item` up to date with `job`, changing only what changed. */
+  function updateJob(item, job) {
+    const set = (node, text) => {
+      if (node.textContent !== text) node.textContent = text;
+    };
+    item.dataset.id = job.id;
+    item.dataset.status = job.status;
+    set(item.querySelector(".yt-job-title"), job.title);
+    set(item.querySelector(".yt-job-status"), STATUS[job.status] ?? job.status);
+    const stopped = !["queued", "running"].includes(job.status);
+    const lines = item.querySelectorAll(".yt-part");
+    [job.audio, job.video].forEach((part, i) => {
+      lines[i].dataset.state = part.state;
+      set(lines[i].querySelector(".yt-part-text"), stopped && part.state === "waiting" ? "—" : partText(part));
+    });
+    const current = job.audio.state === "downloading" ? job.audio : job.video.state === "downloading" ? job.video : null;
+    const bar = item.querySelector(".yt-bar");
+    bar.hidden = !current;
+    if (current) {
+      bar.max = current.total || 1;
+      bar.value = current.total ? current.downloaded : 0;
+      bar.setAttribute("aria-label", `${job.title}: ${partText(current)}`);
+    }
+    const left = current ? timeLeft(current.etaS) : "";
+    const leftNode = item.querySelector(".yt-left");
+    leftNode.hidden = !left;
+    set(leftNode, left ? `${left} left` : "");
+    const message = job.error ?? job.note ?? "";
+    const note = item.querySelector(".yt-job-note");
+    note.hidden = !message;
+    set(note, message);
+    const cancel = item.querySelector('[data-act="cancel"]');
+    const retry = item.querySelector('[data-act="retry"]');
+    cancel.hidden = stopped;
+    cancel.setAttribute("aria-label", `Cancel ${job.title}`);
+    retry.hidden = !["failed", "cancelled", "interrupted"].includes(job.status);
+    retry.setAttribute("aria-label", `Try again: ${job.title}`);
+    item.querySelector(".yt-job-actions").hidden = cancel.hidden && retry.hidden;
+    // A focused Cancel hides when the download ends: keep the keyboard in this download.
+    if (cancel.hidden && document.activeElement === cancel && !retry.hidden) retry.focus();
+  }
+
+  /** The downloads, newest first; elements are kept and moved only when the order changes. */
   function renderJobs() {
     const list = $("yt-jobs");
-    const focused = document.activeElement?.closest?.(".yt-job");
-    const focus = focused && { id: focused.dataset.id, act: document.activeElement.dataset.act };
     $("yt-downloads").hidden = jobs.length === 0;
     $("yt-clear").hidden = !jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
-    list.replaceChildren(
-      ...[...jobs].reverse().map((job) => {
-        const item = el("li", "yt-job");
-        item.dataset.id = job.id;
-        item.dataset.status = job.status;
-        const head = el("div", "yt-job-head");
-        head.append(el("span", "yt-job-title", job.title), el("span", "yt-job-status", STATUS[job.status] ?? job.status));
-        const parts = el("div", "yt-parts");
-        const stopped = !["queued", "running"].includes(job.status);
-        parts.append(partLine("Audio", job.audio, stopped), partLine("Video", job.video, stopped));
-        const current = job.audio.state === "downloading" ? job.audio : job.video.state === "downloading" ? job.video : null;
-        if (current) {
-          const bar = el("progress", "yt-bar");
-          bar.max = current.total || 1;
-          bar.value = current.total ? current.downloaded : 0;
-          bar.setAttribute("aria-label", `${job.title}: ${partText(current)}`);
-          const left = timeLeft(current.etaS);
-          parts.append(bar);
-          if (left) parts.append(el("span", "yt-left", `${left} left`));
-        }
-        item.append(head, parts);
-        const message = job.error ?? job.note;
-        if (message) item.append(el("p", "yt-job-note", message));
-        const actions = el("div", "yt-job-actions");
-        if (job.status === "queued" || job.status === "running") {
-          const cancel = el("button", "button-secondary", "Cancel");
-          cancel.type = "button";
-          cancel.dataset.act = "cancel";
-          cancel.setAttribute("aria-label", `Cancel ${job.title}`);
-          actions.append(cancel);
-        } else if (["failed", "cancelled", "interrupted"].includes(job.status)) {
-          const retry = el("button", "button-secondary", "Try again");
-          retry.type = "button";
-          retry.dataset.act = "retry";
-          retry.setAttribute("aria-label", `Try again: ${job.title}`);
-          actions.append(retry);
-        }
-        if (actions.childElementCount) item.append(actions);
-        return item;
-      }),
-    );
-    if (focus) {
-      const item = list.querySelector(`[data-id="${CSS.escape(focus.id)}"]`);
-      (item?.querySelector(`[data-act="${focus.act}"]`) ?? item?.querySelector("button"))?.focus();
+    const shown = [...jobs].reverse();
+    const wanted = new Set(shown.map((job) => job.id));
+    for (const [id, item] of jobItems) {
+      if (!wanted.has(id)) {
+        item.remove();
+        jobItems.delete(id);
+      }
     }
+    shown.forEach((job, index) => {
+      let item = jobItems.get(job.id);
+      if (!item) {
+        item = jobItem();
+        jobItems.set(job.id, item);
+      }
+      updateJob(item, job);
+      if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+    });
   }
 
   function render() {
     renderTools();
-    renderResults();
+    renderResults(true);
     renderJobs();
   }
 
@@ -275,7 +329,7 @@ export function createYouTube(root, { invoke, toast, libraryIds }) {
         results = [];
         line.textContent = String(error);
       }
-      renderResults();
+      renderResults(true);
     },
     setJobs,
     setTools,

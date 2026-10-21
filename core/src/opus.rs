@@ -110,7 +110,7 @@ impl OpusSource {
         let duration = params
             .n_frames
             .map(|frames| Duration::from_secs_f64(frames.saturating_sub(pre_skip) as f64 / RATE as f64));
-        Ok(OpusSource {
+        let mut source = OpusSource {
             reader: probed.format,
             track: track.id,
             decoder: Handle::new(channel_count)?,
@@ -123,7 +123,11 @@ impl OpusSource {
             decoded: vec![0.0; MAX_FRAME * channel_count as usize],
             buffer: Vec::new(),
             at: 0,
-        })
+        };
+        // Decode the first packet now: its timestamp is the stream's start,
+        // which every seek counts from (a seek can come before any playing).
+        source.refill();
+        Ok(source)
     }
 
     /// Decode packets until some samples are ready; false at the end.
@@ -268,6 +272,20 @@ mod tests {
         let format = crate::format::read_source_format(&fixture("sine-440.opus")).unwrap();
         assert_eq!((format.rate, format.channels, format.bits), (48_000, 1, None));
         assert_eq!(format.kind, crate::format::SourceKind::Lossy);
+    }
+
+    #[test]
+    fn a_second_seek_after_a_reopen_lands_right() {
+        // The engine seeks a reopened song before anything is decoded.
+        let mut source = open_source(&fixture("sine-440.opus")).unwrap();
+        source.try_seek(Duration::from_millis(600)).unwrap();
+        // It plays a little, then the person drags back.
+        let _: Vec<f32> = source.by_ref().take(2_000).collect();
+        source.try_seek(Duration::from_millis(200)).unwrap();
+        // A sine sounds the same 0.4 s on, so count what's left instead.
+        let left = source.count() as i64;
+        let expected = reference().len() as i64 - 9_600;
+        assert!((left - expected).abs() <= 960, "{left} samples left, expected about {expected}");
     }
 
     #[test]

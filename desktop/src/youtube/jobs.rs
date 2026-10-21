@@ -144,7 +144,7 @@ struct Shared {
 /// The download queue and its worker thread.
 pub struct Queue {
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Shared {
@@ -356,7 +356,7 @@ impl Queue {
             .name("youtube-downloads".into())
             .spawn(move || worker.work())
             .expect("the download thread starts");
-        Queue { shared, worker: Some(worker) }
+        Queue { shared, worker: Mutex::new(Some(worker)) }
     }
 
     pub fn jobs(&self) -> Vec<JobDto> {
@@ -457,10 +457,11 @@ impl Queue {
     }
 }
 
-impl Drop for Queue {
-    /// Stop the worker; a running download stops and stays "running" in the
-    /// file, so the next start shows it as interrupted.
-    fn drop(&mut self) {
+impl Queue {
+    /// Stop the worker (the app is closing): a running download is stopped,
+    /// yt-dlp and its FFmpeg with it, and stays "running" in the file, so
+    /// the next start shows it as interrupted. Waits for the worker.
+    pub fn stop(&self) {
         {
             let mut state = self.shared.lock();
             state.stopping = true;
@@ -469,9 +470,16 @@ impl Drop for Queue {
             }
         }
         self.shared.wake.notify_all();
-        if let Some(worker) = self.worker.take() {
+        let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(worker) = worker {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -712,6 +720,23 @@ mod tests {
         assert_eq!(status_of(&again.jobs(), "aaaaaaaaaaa"), "interrupted");
         again.retry(&added[0].id).unwrap();
         until(&again, |jobs| status_of(jobs, "aaaaaaaaaaa") == "done");
+    }
+
+    #[test]
+    fn stopping_the_queue_ends_the_running_download() {
+        // The app closing: yt-dlp mustn't go on downloading with no window.
+        let (s, _gate) = setup(&[("aaaaaaaaaaa", Plan::Slow)]);
+        let queue = start(&s);
+        queue.add(vec![found("aaaaaaaaaaa", "Haru")], None);
+        until(&queue, |jobs| status_of(jobs, "aaaaaaaaaaa") == "running");
+        let started = Instant::now();
+        queue.stop();
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        // The download really stopped: its partial file is left, not finished.
+        assert!(s.music.join("YouTube/Yorushika - Topic/Haru [aaaaaaaaaaa].opus.part").is_file());
+        assert!(!s.music.join("YouTube/Yorushika - Topic/Haru [aaaaaaaaaaa].opus").exists());
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&s.state).unwrap()).unwrap();
+        assert_eq!(saved["jobs"][0]["status"], "running", "shown as interrupted next start");
     }
 
     #[test]

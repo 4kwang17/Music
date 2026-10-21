@@ -2,6 +2,7 @@
 //! videos, and downloading a video's audio and video streams, with progress read
 //! from machine-readable lines (as in the person's youtube-crawl tool).
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -276,13 +277,25 @@ fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={id}")
 }
 
+/// yt-dlp's output template for `dir/stem` + `suffix`: a "%" in the folder
+/// or the name is doubled, so "Top 10%(2024)" isn't read as a field.
+fn output(dir: &Path, stem: &str, suffix: &str) -> OsString {
+    let base = dir.join(stem);
+    let mut template = match base.to_str() {
+        Some(text) => OsString::from(text.replace('%', "%%")),
+        None => base.into_os_string(),
+    };
+    template.push(suffix);
+    template
+}
+
 /// Download video `id`'s best audio, as it is (Opus → `.opus`, AAC → `.m4a`),
 /// with its thumbnail as `<stem>.jpg`, into `dir` as `<stem>.<ext>`.
 pub fn audio_command(tools: &Tools, id: &str, dir: &Path, stem: &str) -> Command {
     let mut command = download(tools, "bestaudio");
     command
         .args(["-x", "--audio-format", "best", "--write-thumbnail", "--convert-thumbnails", "jpg", "-o"])
-        .arg(dir.join(format!("{stem}.%(ext)s")))
+        .arg(output(dir, stem, ".%(ext)s"))
         .arg("--")
         .arg(watch_url(id));
     command
@@ -292,7 +305,7 @@ pub fn audio_command(tools: &Tools, id: &str, dir: &Path, stem: &str) -> Command
 /// `<stem>.video.<ext>`.
 pub fn video_command(tools: &Tools, id: &str, dir: &Path, stem: &str) -> Command {
     let mut command = download(tools, "bestvideo");
-    command.arg("-o").arg(dir.join(format!("{stem}.video.%(ext)s"))).arg("--").arg(watch_url(id));
+    command.arg("-o").arg(output(dir, stem, ".video.%(ext)s")).arg("--").arg(watch_url(id));
     command
 }
 
@@ -560,6 +573,20 @@ mod tests {
         assert_eq!(pairs(&video, "-f").as_deref(), Some("bestvideo"));
         assert!(pairs(&video, "-o").unwrap().ends_with("Haru [dQw4w9WgXcQ].video.%(ext)s"));
         assert!(!video.contains(&"-x".to_string()));
+    }
+
+    #[test]
+    fn a_percent_in_a_name_is_kept_literally() {
+        // yt-dlp reads "%(" in -o as a field; "Top 10%(2024)" must stay a name.
+        let dir = tempfile::tempdir().unwrap();
+        let (tools, _) = fake_ytdlp(dir.path(), "", 0, 0);
+        let folder = dir.path().join("100% Hits");
+        let args = |c: std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let pairs = |a: &[String], k: &str| a.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
+        let audio = pairs(&args(audio_command(&tools, ID, &folder, "Top 10%(2024) [dQw4w9WgXcQ]")), "-o").unwrap();
+        assert!(audio.ends_with("100%% Hits\\Top 10%%(2024) [dQw4w9WgXcQ].%(ext)s"), "{audio}");
+        let video = pairs(&args(video_command(&tools, ID, &folder, "Top 10%(2024) [dQw4w9WgXcQ]")), "-o").unwrap();
+        assert!(video.ends_with("Top 10%%(2024) [dQw4w9WgXcQ].video.%(ext)s"), "{video}");
     }
 
     #[test]

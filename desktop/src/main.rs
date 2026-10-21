@@ -113,7 +113,10 @@ fn main() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            backend::save_settings_if_dirty(&app.state::<backend::AppState>());
+            let state = app.state::<backend::AppState>();
+            backend::save_settings_if_dirty(&state);
+            // Don't leave yt-dlp downloading with no window.
+            state.youtube.queue.stop();
         }
     });
 }

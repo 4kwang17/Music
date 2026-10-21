@@ -475,12 +475,18 @@ const upNext = createUpNext($("upnext-list"), {
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
-  // Keep the selection across reloads (e.g. after editing those songs), but
-  // not across scans: they number the songs anew.
+  // Keep the selection across reloads (e.g. after editing those songs). A scan
+  // numbers the songs anew, so the song list's selection follows the files
+  // (a download finishing rescans while you're choosing songs).
   const sameScan = library.generation === state.library?.generation;
-  const kept = sameScan ? (activeList()?.selectedKeys() ?? []) : [];
+  const list = activeList();
+  const keys = list?.selectedKeys() ?? [];
+  const fileOf = (t) => t && `${t.folder}/${t.file}`;
+  const keptFiles = !sameScan && list === tracklist ? keys.map((key) => fileOf(state.tracksById.get(key))).filter(Boolean) : [];
   state.library = library;
   state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
+  const byFile = keptFiles.length ? new Map(library.tracks.map((t) => [fileOf(t), t.id])) : null;
+  const kept = sameScan ? keys : keptFiles.map((file) => byFile.get(file)).filter((id) => id != null);
   state.youtubeIds = new Set(library.tracks.map((t) => t.youtubeId).filter(Boolean));
   youtube.refresh();
   state.groups = {
@@ -1166,7 +1172,8 @@ $("new-playlist").addEventListener("click", () => newPlaylist());
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
 search.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && state.tab === "youtube" && !state.page) {
+  // Enter that confirms a Korean or Japanese conversion isn't a search.
+  if (e.key === "Enter" && !e.isComposing && state.tab === "youtube" && !state.page) {
     e.preventDefault();
     youtube.search(search.value);
   }

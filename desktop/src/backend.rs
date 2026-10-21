@@ -410,6 +410,8 @@ pub enum ScanOrigin {
     Startup,
     Chosen,
     Rescan,
+    /// A download added songs: playback carries on (Engine::refresh_library).
+    Refresh,
 }
 
 /// Scan `root` on a background thread, then swap in the new library.
@@ -439,7 +441,11 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = library.clone();
         state.library_generation.store(generation, Ordering::SeqCst);
         if let Some(engine) = lock(&state.engine).as_mut() {
-            engine.set_library(library);
+            if origin == ScanOrigin::Refresh {
+                engine.refresh_library(library);
+            } else {
+                engine.set_library(library);
+            }
         }
         if origin == ScanOrigin::Chosen {
             lock(&state.settings).library_dir = Some(root);
@@ -691,7 +697,7 @@ impl JobsNotify for YouTubeNotify {
         let Some(state) = self.0.try_state::<AppState>() else { return };
         let root = lock(&state.root).clone();
         if let Some(root) = root {
-            start_scan(&self.0, root, ScanOrigin::Rescan);
+            start_scan(&self.0, root, ScanOrigin::Refresh);
         }
     }
 }
