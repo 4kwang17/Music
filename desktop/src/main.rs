@@ -14,6 +14,8 @@ mod model;
 mod photos;
 mod playlists;
 mod settings;
+mod youtube;
+mod video;
 
 use tauri::{Manager, RunEvent};
 
@@ -38,8 +40,9 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
+            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
             std::thread::spawn(move || {
-                responder.respond(photos::artwork_response_for(&app, &path));
+                responder.respond(photos::artwork_response_for(&app, &path, range.as_deref()));
             });
         })
         .invoke_handler(tauri::generate_handler![
@@ -57,6 +60,14 @@ fn main() {
             commands::choose_picture,
             commands::set_cutout,
             commands::retry_cutout,
+            commands::set_show_videos,
+            commands::youtube_status,
+            commands::youtube_search,
+            commands::youtube_add,
+            commands::youtube_cancel,
+            commands::youtube_retry,
+            commands::youtube_clear_finished,
+            commands::youtube_retry_tools,
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
@@ -102,7 +113,10 @@ fn main() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            backend::save_settings_if_dirty(&app.state::<backend::AppState>());
+            let state = app.state::<backend::AppState>();
+            backend::save_settings_if_dirty(&state);
+            // Don't leave yt-dlp downloading with no window.
+            state.youtube.queue.stop();
         }
     });
 }

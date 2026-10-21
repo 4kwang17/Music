@@ -270,6 +270,39 @@ impl PlayQueue {
     }
 
     /// Forget everything except the shuffle and repeat settings.
+    /// Renumber every song for a rescanned library (`map` gives a song's new
+    /// id, None when its file is gone): the place in the list, the user queue
+    /// and the current song stay; songs that went are left out.
+    pub fn remap(&mut self, map: &dyn Fn(TrackId) -> Option<TrackId>) {
+        let mut context = Vec::with_capacity(self.context.len());
+        let new_index: Vec<Option<usize>> = self
+            .context
+            .iter()
+            .map(|&id| {
+                map(id).map(|new| {
+                    context.push(new);
+                    context.len() - 1
+                })
+            })
+            .collect();
+        let mut order = Vec::with_capacity(self.order.len());
+        let mut pos = None;
+        for (at, &index) in self.order.iter().enumerate() {
+            if let Some(new) = new_index[index] {
+                order.push(new);
+            }
+            // The place stays on its song, or the last one before it that's left.
+            if self.pos == Some(at) {
+                pos = order.len().checked_sub(1);
+            }
+        }
+        self.context = context;
+        self.order = order;
+        self.pos = pos;
+        self.queue = self.queue.iter().filter_map(|&id| map(id)).collect();
+        self.current = self.current.and_then(map);
+    }
+
     pub fn clear(&mut self) {
         self.context.clear();
         self.order.clear();
@@ -322,6 +355,29 @@ mod tests {
 
     fn q() -> PlayQueue {
         PlayQueue::new(42)
+    }
+
+    #[test]
+    fn remap_keeps_the_place_and_drops_songs_that_went() {
+        let mut p = q();
+        p.set_context(vec![0, 1, 2, 3], 1);
+        p.add_to_queue(&[3, 2]);
+        // A rescan renumbered the songs; song 2's file is gone.
+        p.remap(&|id| match id {
+            0 => Some(5),
+            1 => Some(6),
+            3 => Some(8),
+            _ => None,
+        });
+        assert_eq!(p.current(), Some(6));
+        assert_eq!(p.queue(), vec![8]);
+        assert_eq!(p.next(), Some(8)); // the user queue first
+        assert_eq!(p.next(), Some(8)); // then the context goes on after 6, without 2
+        assert_eq!(p.previous(), Some(6));
+        assert_eq!(p.previous(), Some(5));
+        assert_eq!(p.next(), Some(6));
+        assert_eq!(p.next(), Some(8));
+        assert_eq!(p.next(), None);
     }
 
     #[test]

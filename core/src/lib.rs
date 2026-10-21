@@ -9,6 +9,7 @@ pub mod engine;
 pub mod exclusive;
 pub mod library;
 pub mod lyrics;
+pub mod opus;
 pub mod output;
 pub mod playlists;
 pub mod queue;

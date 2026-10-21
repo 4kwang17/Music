@@ -1,16 +1,16 @@
 //! Plays tracks through rodio in the order a [`PlayQueue`] decides.
 
-use std::fs::File;
-use std::io::BufReader;
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rodio::{Decoder, Source};
+use rodio::Source;
 use serde::Serialize;
 
 use crate::deck::{Deck, IdleDeck, SharedDeck};
-use crate::exclusive::{ExclusiveDeck, ExclusiveOutput, Fallback};
+use crate::exclusive::{BoxedSource, ExclusiveDeck, ExclusiveOutput, Fallback};
 use crate::format::{Choice, SourceFormat, format_rate, read_source_format};
 use crate::{AudioOutput, Jump, Library, PlayQueue, Repeat, TrackId, UpNext};
 
@@ -222,6 +222,37 @@ impl Engine {
         self.library = library;
     }
 
+    /// Switch to a rescanned library without interrupting playback: songs are
+    /// matched by their file, so the playing song, the list it plays from and
+    /// Up next carry on under their new ids. Stops only when the playing
+    /// song's file is gone.
+    pub fn refresh_library(&mut self, library: Arc<Library>) {
+        let by_path: HashMap<&Path, TrackId> = library.tracks.iter().map(|t| (t.path.as_path(), t.id)).collect();
+        let old = Arc::clone(&self.library);
+        let map = |id: TrackId| old.get(id).and_then(|t| by_path.get(t.path.as_path()).copied());
+        if self.queue.current().is_some_and(|current| map(current).is_none()) {
+            drop(by_path);
+            self.set_library(library);
+            return;
+        }
+        self.queue.remap(&map);
+        if let Some(preloaded) = self.preloaded.as_mut() {
+            match map(preloaded.id) {
+                Some(id) => preloaded.id = id,
+                None => {
+                    if preloaded.queued
+                        && let Some(exclusive) = &self.exclusive
+                    {
+                        exclusive.cancel_preload();
+                    }
+                    self.preloaded = None;
+                }
+            }
+        }
+        drop(by_path);
+        self.library = library;
+    }
+
     /// Use updated metadata for the same tracks (same ids, same order)
     /// without interrupting playback, e.g. after tags were edited.
     pub fn swap_library(&mut self, library: Arc<Library>) {
@@ -425,7 +456,7 @@ impl Engine {
         if let (Ok(source), Ok(format)) = opened {
             preloaded.duration =
                 source.total_duration().or(track.meta.duration_ms.map(Duration::from_millis));
-            preloaded.queued = exclusive.preload(Box::new(source), format);
+            preloaded.queued = exclusive.preload(source, format);
         }
         self.preloaded = Some(preloaded);
     }
@@ -508,7 +539,7 @@ impl Engine {
                 .map_err(Fallback::Other)
                 .and_then(|format| {
                     let source = source.take().expect("not yet used");
-                    Ok((exclusive.load(Box::new(source), format)?, format))
+                    Ok((exclusive.load(source, format)?, format))
                 });
             match loaded {
                 Ok(((deck, choice), format)) => {
@@ -573,10 +604,8 @@ impl Engine {
     }
 }
 
-fn open_track(path: &std::path::Path) -> Result<Decoder<BufReader<File>>, String> {
-    File::open(path)
-        .map_err(|e| e.to_string())
-        .and_then(|file| Decoder::try_from(file).map_err(|e| e.to_string()))
+fn open_track(path: &std::path::Path) -> Result<BoxedSource, String> {
+    crate::opus::open_source(path)
 }
 
 #[cfg(test)]
@@ -667,6 +696,33 @@ mod tests {
 
     fn bit_perfect(format: &str) -> Option<OutputInfo> {
         Some(OutputInfo { mode: OutputMode::BitPerfect, format: format.into(), reason: None })
+    }
+
+    #[test]
+    fn a_refreshed_library_keeps_the_song_playing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("b.wav", 30.0), ("c.wav", 30.0)]));
+        e.play_context(vec![0, 1], 0);
+        wait(&mut e, |e| e.position() > Duration::from_millis(200));
+        // A download adds a song that sorts first: every id moves up by one.
+        let added = library(dir.path(), &[("a.wav", 1.0)]);
+        assert_eq!(added.tracks.len(), 3);
+        e.refresh_library(added);
+        assert_eq!(e.current(), Some(1), "b.wav is now id 1");
+        assert!(e.state().playing, "still playing");
+        assert!(e.position() > Duration::from_millis(150), "not restarted: {:?}", e.position());
+        e.next();
+        assert_eq!(e.current(), Some(2), "c.wav follows");
+    }
+
+    #[test]
+    fn a_refresh_without_the_playing_song_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = engine(library(dir.path(), &[("b.wav", 30.0)]));
+        e.play_context(vec![0], 0);
+        fs::remove_file(dir.path().join("b.wav")).unwrap();
+        e.refresh_library(library(dir.path(), &[("a.wav", 1.0)]));
+        assert_eq!(e.current(), None);
     }
 
     #[test]

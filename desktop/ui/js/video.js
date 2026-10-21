@@ -1,0 +1,117 @@
+// A song's video in place of its cover: a muted <video> over the cover in the
+// now-playing panel and the full-window lyrics view, following the player
+// (the sound is always the audio file, through the engine).
+
+/** How far the video may drift from the song before it's moved, in seconds. */
+const DRIFT = 0.25;
+/**
+ * While a video is still seeking (a 4K one can take a while), how far the song
+ * must be from where it's going before it's sent elsewhere: seeking again
+ * for small drift would restart the seek each time and freeze the video.
+ */
+const SEEKING_DRIFT = 2.5;
+
+/**
+ * Where to move the video, in seconds, or null when it's close enough to the
+ * song's position. `seeking`: the video hasn't finished its last seek.
+ */
+export function seekTarget(videoTime, positionMs, seeking) {
+  const target = positionMs / 1000;
+  return Math.abs(videoTime - target) > (seeking ? SEEKING_DRIFT : DRIFT) ? target : null;
+}
+
+/**
+ * Videos in the cover `spots` (the elements the cover's image sits in);
+ * `urlOf(trackId)` gives a video's address. A spot's video loads only while
+ * the spot is on screen (the lyrics view's, while that view is open).
+ */
+export function createCoverVideos(spots, urlOf) {
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const videos = spots.map((spot) => {
+    const video = document.createElement("video");
+    video.className = "cover-video";
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.disablePictureInPicture = true;
+    video.setAttribute("aria-hidden", "true");
+    video.hidden = true;
+    spot.append(video);
+    return video;
+  });
+  const visible = spots.map(() => true);
+  let shown = null; // the address the videos have
+  let failed = null; // an address that wouldn't play: its song shows its cover
+  let lastPosition = 0;
+  let lastPlaying = false;
+
+  function unload(video) {
+    video.pause();
+    video.hidden = true;
+    video.removeAttribute("src");
+    video.load();
+  }
+
+  /** Load or unload each video for what's shown and where it's on screen; follow the song. */
+  function sync() {
+    videos.forEach((video, i) => {
+      if (!shown || !visible[i]) {
+        if (video.hasAttribute("src")) unload(video);
+        return;
+      }
+      if (video.getAttribute("src") !== shown) {
+        video.src = shown;
+        video.hidden = false;
+      }
+      const target = seekTarget(video.currentTime, lastPosition, video.seeking);
+      if (target != null) video.currentTime = target;
+      if (lastPlaying && video.paused) video.play().catch(() => {});
+      if (!lastPlaying && !video.paused) video.pause();
+    });
+  }
+
+  function hide() {
+    shown = null;
+    document.documentElement.removeAttribute("data-video");
+    sync();
+  }
+
+  for (const video of videos) {
+    video.addEventListener("error", () => {
+      if (!shown || video.getAttribute("src") !== shown) return;
+      failed = shown;
+      hide();
+    });
+  }
+
+  if (typeof IntersectionObserver === "function") {
+    const watch = new IntersectionObserver((entries) => {
+      for (const entry of entries) visible[spots.indexOf(entry.target)] = entry.isIntersecting;
+      sync();
+    });
+    for (const spot of spots) watch.observe(spot);
+  }
+
+  return {
+    /** Show `track`'s video (or its cover), playing or paused; `enabled` is Show videos. */
+    show(track, playing, enabled) {
+      const url = track?.hasVideo && enabled && !reduceMotion?.matches ? urlOf(track.id) : null;
+      lastPlaying = playing;
+      if (!url || url === failed) {
+        if (shown) hide();
+        return;
+      }
+      if (url !== shown) {
+        shown = url;
+        document.documentElement.setAttribute("data-video", "");
+      }
+      sync();
+    },
+    /** The song's position changed (playing, or a seek). */
+    position(positionMs, playing) {
+      lastPosition = positionMs;
+      lastPlaying = playing;
+      if (shown) sync();
+    },
+  };
+}

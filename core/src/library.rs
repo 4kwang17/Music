@@ -8,7 +8,7 @@ use walkdir::WalkDir;
 
 use crate::{TrackId, cache};
 
-const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
+const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "opus", "m4a", "mp4", "aac"];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrackMeta {
@@ -30,6 +30,8 @@ pub struct Track {
     /// Folder the track lives in, relative to the library root.
     pub folder: String,
     pub meta: TrackMeta,
+    /// The song's video beside it (`<stem>.video.webm` / `.mp4`), if any.
+    pub video: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -95,7 +97,8 @@ pub fn scan(root: &Path, cache: Option<&Path>, mut progress: impl FnMut(usize, u
                 .and_then(|p| p.strip_prefix(root).ok())
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            Track { id: 0, path, folder, meta }
+            let video = video_for(&path);
+            Track { id: 0, path, folder, meta, video }
         })
         .collect();
 
@@ -166,10 +169,32 @@ fn sort_key(track: &Track) -> (bool, String, String, u32, u32, PathBuf) {
     )
 }
 
+/// The extensions a song's video can have, beside it as `<stem>.video.<ext>`.
+const VIDEO_EXTENSIONS: &[&str] = &["webm", "mp4"];
+
 fn is_audio(path: &Path) -> bool {
-    path.extension()
+    let audio = path
+        .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+    audio && !is_video(path)
+}
+
+/// Whether `path` is a song's video (`<stem>.video.<ext>`), not a song.
+fn is_video(path: &Path) -> bool {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    stem.ends_with(".video") && VIDEO_EXTENSIONS.contains(&extension.as_str())
+}
+
+/// The video beside the song at `path`, if there is one. Two quick checks
+/// per song (Windows and macOS ignore the letter case of the extension).
+fn video_for(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    VIDEO_EXTENSIONS
+        .iter()
+        .map(|extension| path.with_file_name(format!("{stem}.video.{extension}")))
+        .find(|candidate| candidate.is_file())
 }
 
 #[cfg(test)]
@@ -182,6 +207,35 @@ mod tests {
     fn tagged(path: &Path, tags: TestTags) {
         write_wav(path, 0.2, 440.0);
         tag(path, &tags);
+    }
+
+    #[test]
+    fn a_video_beside_the_song_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sine-440.opus"),
+            root.join("a.opus"),
+        )
+        .unwrap();
+        fs::write(root.join("a.video.webm"), b"webm").unwrap();
+        write_wav(&root.join("b.wav"), 0.2, 440.0);
+        fs::write(root.join("b.video.MP4"), b"mp4").unwrap();
+        write_wav(&root.join("c.wav"), 0.2, 440.0);
+        let library = scan(root, None, |_, _| {});
+        let videos: Vec<(String, Option<String>)> = library
+            .tracks
+            .iter()
+            .map(|t| {
+                let name = |p: &Path| p.file_name().unwrap().to_string_lossy().to_lowercase();
+                (name(&t.path), t.video.as_deref().map(name))
+            })
+            .collect();
+        // The videos themselves aren't songs, even an .mp4 one.
+        assert_eq!(videos.len(), 3, "{videos:?}");
+        assert!(videos.contains(&("a.opus".into(), Some("a.video.webm".into()))));
+        assert!(videos.contains(&("b.wav".into(), Some("b.video.mp4".into()))));
+        assert!(videos.contains(&("c.wav".into(), None)));
     }
 
     fn titles(lib: &Library) -> Vec<String> {

@@ -28,6 +28,11 @@ export function coverUrl(trackId, generation) {
 }
 
 /** URL of the picture in `slot` (a look's picture, lobby.rs), as of photo `version`. */
+/** The address of track `id`'s video (video.rs serves it in byte ranges). */
+export function videoUrl(id) {
+  return tauri.core.convertFileSrc(`video/${id}`, "artwork");
+}
+
 export function pictureUrl(slot, version) {
   return `${tauri.core.convertFileSrc(`picture/${slot}`, "artwork")}?v=${version}`;
 }

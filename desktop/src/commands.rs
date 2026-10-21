@@ -20,6 +20,9 @@ use tauri::{Emitter, Manager};
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
+use crate::youtube::jobs::JobDto;
+use crate::youtube::ytdlp::{self, Found as YouTubeFound};
+use crate::youtube::ToolsDto;
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
@@ -231,6 +234,7 @@ pub struct SettingsDto {
     /// Exclusive output exists only on Windows for now.
     pub lossless_available: bool,
     pub lyrics_online: bool,
+    pub show_videos: bool,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
@@ -247,6 +251,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless: settings.lossless,
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
+        show_videos: settings.show_videos,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
         pictures: pictures::SLOTS
@@ -538,6 +543,91 @@ pub async fn retry_cutout(state: State<'_, AppState>, slot: String, id: String) 
     state.cutter.gallery(&slot)
 }
 
+/// The YouTube tab when it opens: where the tools stand (getting them in the
+/// background when missing) and the downloads.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeStatus {
+    pub tools: ToolsDto,
+    pub jobs: Vec<JobDto>,
+}
+
+#[tauri::command]
+pub async fn youtube_status(state: State<'_, AppState>) -> Result<YouTubeStatus, String> {
+    state.youtube.tools.prepare();
+    Ok(YouTubeStatus { tools: state.youtube.tools.status(), jobs: state.youtube.queue.jobs() })
+}
+
+/// Search YouTube (20 results).
+#[tauri::command]
+pub async fn youtube_search(state: State<'_, AppState>, query: String) -> Result<Vec<YouTubeFound>, String> {
+    let youtube = Arc::clone(&state.youtube);
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = youtube.tools.get()?;
+        ytdlp::search(&tools, &query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Queue downloads: search results (`found`) and pasted `links` (a channel
+/// gives its newest `channel_limit` videos, 1–500). Every link is checked
+/// before anything is queued. Returns all downloads.
+#[tauri::command]
+pub async fn youtube_add(
+    state: State<'_, AppState>,
+    links: Vec<String>,
+    found: Vec<YouTubeFound>,
+    channel_limit: u32,
+) -> Result<Vec<JobDto>, String> {
+    let links = links
+        .iter()
+        .map(|link| link.trim())
+        .filter(|link| !link.is_empty())
+        .map(ytdlp::normalize_link)
+        .collect::<Result<Vec<_>, _>>()?;
+    let youtube = Arc::clone(&state.youtube);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !found.is_empty() {
+            youtube.queue.add(found, None);
+        }
+        if !links.is_empty() {
+            let tools = youtube.tools.get()?;
+            for link in &links {
+                let (videos, album) = ytdlp::expand(&tools, link, channel_limit.clamp(1, 500))?;
+                youtube.queue.add(videos, album);
+            }
+        }
+        Ok(youtube.queue.jobs())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn youtube_cancel(state: State<'_, AppState>, id: String) -> Result<Vec<JobDto>, String> {
+    state.youtube.queue.cancel(&id)?;
+    Ok(state.youtube.queue.jobs())
+}
+
+#[tauri::command]
+pub async fn youtube_retry(state: State<'_, AppState>, id: String) -> Result<Vec<JobDto>, String> {
+    state.youtube.queue.retry(&id)?;
+    Ok(state.youtube.queue.jobs())
+}
+
+#[tauri::command]
+pub async fn youtube_clear_finished(state: State<'_, AppState>) -> Result<Vec<JobDto>, String> {
+    Ok(state.youtube.queue.clear_finished())
+}
+
+/// Try getting the tools again after a failure.
+#[tauri::command]
+pub async fn youtube_retry_tools(state: State<'_, AppState>) -> Result<ToolsDto, String> {
+    state.youtube.tools.prepare();
+    Ok(state.youtube.tools.status())
+}
+
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
 #[tauri::command]
 pub async fn search_lyrics(
@@ -606,6 +696,14 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
     state.lyrics.pass.set_enabled(on);
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// Play songs' videos in place of their covers, or not. Saved at once.
+#[tauri::command]
+pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.show_videos = on);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
     Ok(settings_dto(&state))
 }
 

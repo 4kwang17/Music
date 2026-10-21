@@ -61,6 +61,7 @@
           <button type="button" role="tab" data-tab="artists" aria-selected="false">Artists</button>
           <button type="button" role="tab" data-tab="genres" aria-selected="false">Genres</button>
           <button type="button" role="tab" data-tab="playlists" aria-selected="false">Playlists</button>
+          <button type="button" role="tab" data-tab="youtube" aria-selected="false">YouTube</button>
         </nav>
         <label class="search">
           <svg class="icon"><use href="#i-search" /></svg>
@@ -92,6 +93,36 @@
             <button class="button-secondary" id="new-playlist" type="button">New playlist</button>
           </div>
           <div class="browse" id="browse"></div>
+        </section>
+
+        <section class="view youtube-view" id="youtube-view" aria-label="YouTube" hidden>
+          <div class="yt-scroll">
+            <p class="yt-tools" id="yt-tools" aria-live="polite" hidden><span></span>
+              <button class="button-secondary" id="yt-tools-retry" type="button" hidden>Try again</button></p>
+            <details class="yt-links" id="yt-links">
+              <summary>Paste links</summary>
+              <div class="yt-links-body">
+                <textarea id="yt-links-text" rows="4" spellcheck="false" aria-label="YouTube links, one per line"
+                  placeholder="One link per line: videos, Shorts, playlists or channels"></textarea>
+                <div class="yt-links-row">
+                  <label class="yt-limit">Newest videos per channel
+                    <input type="number" id="yt-channel-limit" min="1" max="500" value="50" /></label>
+                  <button class="button-primary" id="yt-links-add" type="button">Download</button>
+                </div>
+                <p class="field-problem" id="yt-links-problem" aria-live="polite"></p>
+              </div>
+            </details>
+            <section class="yt-downloads" id="yt-downloads" aria-labelledby="yt-downloads-title" hidden>
+              <div class="yt-downloads-head">
+                <h2 id="yt-downloads-title">Downloads</h2>
+                <button class="button-secondary" id="yt-clear" type="button" hidden>Clear finished</button>
+              </div>
+              <ul class="yt-jobs" id="yt-jobs"></ul>
+            </section>
+            <p class="yt-search-status" id="yt-search-status" aria-live="polite">Type in the search box and press Enter to search YouTube.</p>
+            <ul class="yt-results" id="yt-results" aria-label="Search results"></ul>
+            <p class="yt-rights">Download only what you have the right to keep.</p>
+          </div>
         </section>
 
         <section class="view" id="page-view" hidden>
@@ -330,6 +361,11 @@
             </div>
             <p class="gallery-status" id="gallery-status" aria-live="polite"></p>
             <p class="setting-help" id="gallery-help">Kept on this PC only. Pictures are cut out automatically; already transparent ones are kept as they are.</p>
+          </div>
+          <div class="setting-row switch-row">
+            <label for="show-videos">Show videos</label>
+            <input class="switch" id="show-videos" type="checkbox" role="switch" aria-describedby="show-videos-help" checked />
+            <p class="setting-help" id="show-videos-help">A song downloaded with its video plays the video in place of its cover, without sound.</p>
           </div>
         </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>

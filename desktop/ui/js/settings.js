@@ -52,7 +52,7 @@ function buildChoices(root) {
 
 export function createSettings(
   root,
-  { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres, onGallery },
+  { onChange, onAppearance, onLossless, onLyricsOnline, onShowVideos, onFindGenres, onGallery },
 ) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
@@ -70,6 +70,10 @@ export function createSettings(
   backdrop.addEventListener("change", (e) => {
     if (e.target.id === "lossless") {
       onLossless(e.target.checked);
+      return;
+    }
+    if (e.target.id === "show-videos") {
+      onShowVideos(e.target.checked);
       return;
     }
     if (e.target.id === "lyrics-online") {
@@ -257,6 +261,10 @@ export function createSettings(
     showLyricsProgress,
     showGenres,
     showGallery,
+    /** Check the Show videos switch. */
+    showVideos(on) {
+      $("show-videos").checked = on;
+    },
     showGalleryBusy,
     showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,

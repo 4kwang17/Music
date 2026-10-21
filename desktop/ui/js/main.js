@@ -1,6 +1,6 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion } from "./api.js";
+import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
@@ -20,10 +20,12 @@ import { createSettings } from "./settings.js";
 import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
+import { createCoverVideos } from "./video.js";
+import { createYouTube } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
 
-const TABS = ["songs", "albums", "artists", "genres", "playlists"];
+const TABS = ["songs", "albums", "artists", "genres", "playlists", "youtube"];
 const TAB_KEY = "music-player.tab";
 const NOUNS = {
   albums: ["album", "albums"],
@@ -37,6 +39,7 @@ const PLACEHOLDERS = {
   artists: "Search artists",
   genres: "Search genres",
   playlists: "Search playlists",
+  youtube: "Search YouTube…",
 };
 
 const state = {
@@ -221,6 +224,7 @@ const settings = createSettings(document, {
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
+  onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
   onGallery: {
     add: addPictures,
@@ -229,6 +233,28 @@ const settings = createSettings(document, {
     cutout: (id, on) => changeGallery("set_cutout", { id, on }),
     retry: (id) => changeGallery("retry_cutout", { id }),
   },
+});
+
+// A song's video in place of its cover (the panel's and the lyrics view's)
+
+const coverVideos = createCoverVideos(
+  [$("np-cover").parentElement, $("lv-cover").parentElement],
+  videoUrl,
+);
+
+/** The playing song's video, or its cover. */
+function showVideo() {
+  const current = state.player?.current ?? null;
+  coverVideos.show(state.tracksById.get(current), Boolean(state.player?.playing), state.showVideos ?? true);
+  coverVideos.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
+}
+
+// The YouTube tab
+
+const youtube = createYouTube($("youtube-view"), {
+  invoke,
+  toast: (message) => toast(message),
+  libraryIds: () => state.youtubeIds ?? new Set(),
 });
 
 // The looks' pictures (Blue Archive's lobby, Konosuba's characters): a
@@ -370,6 +396,17 @@ async function chooseLyricsOnline(on) {
   if (on) loadLyrics(state.player?.current ?? null);
 }
 
+/** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */
+async function chooseShowVideos(on) {
+  state.showVideos = on;
+  showVideo();
+  try {
+    await invoke("set_show_videos", { on });
+  } catch {
+    toast("Couldn't save the Show videos setting");
+  }
+}
+
 /** Lossless switched in Settings: lock the volume at once, then save. */
 async function chooseLossless(on) {
   state.sound = { ...state.sound, lossless: on };
@@ -438,12 +475,20 @@ const upNext = createUpNext($("upnext-list"), {
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
-  // Keep the selection across reloads (e.g. after editing those songs), but
-  // not across scans: they number the songs anew.
+  // Keep the selection across reloads (e.g. after editing those songs). A scan
+  // numbers the songs anew, so the song list's selection follows the files
+  // (a download finishing rescans while you're choosing songs).
   const sameScan = library.generation === state.library?.generation;
-  const kept = sameScan ? (activeList()?.selectedKeys() ?? []) : [];
+  const list = activeList();
+  const keys = list?.selectedKeys() ?? [];
+  const fileOf = (t) => t && `${t.folder}/${t.file}`;
+  const keptFiles = !sameScan && list === tracklist ? keys.map((key) => fileOf(state.tracksById.get(key))).filter(Boolean) : [];
   state.library = library;
   state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
+  const byFile = keptFiles.length ? new Map(library.tracks.map((t) => [fileOf(t), t.id])) : null;
+  const kept = sameScan ? keys : keptFiles.map((file) => byFile.get(file)).filter((id) => id != null);
+  state.youtubeIds = new Set(library.tracks.map((t) => t.youtubeId).filter(Boolean));
+  youtube.refresh();
   state.groups = {
     albums: groupAlbums(library.tracks),
     artists: groupArtists(library.tracks),
@@ -481,6 +526,8 @@ async function loadSettings() {
   state.galleries = loaded.pictures ?? {};
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
+  state.showVideos = loaded.showVideos ?? true;
+  settings.showVideos(state.showVideos);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
   await setAppearance(loaded.appearance);
@@ -684,6 +731,7 @@ function renderPlayer() {
   }
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
+  showVideo();
   showProgress(state.player?.positionMs ?? 0, state.player?.durationMs ?? 0);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
@@ -719,12 +767,14 @@ function setTab(tab) {
   renderBrowse();
   renderStatus();
   renderEmpty();
+  if (tab === "youtube") youtube.open();
 }
 
 function showView() {
   const page = state.page != null;
   $("songs-view").hidden = page || state.tab !== "songs";
-  $("browse-view").hidden = page || state.tab === "songs";
+  $("browse-view").hidden = page || state.tab === "songs" || state.tab === "youtube";
+  $("youtube-view").hidden = page || state.tab !== "youtube";
   $("page-view").hidden = !page;
   $("playlists-bar").hidden = page || state.tab !== "playlists";
   for (const tab of document.querySelectorAll(".tabs [role=tab]")) {
@@ -735,7 +785,7 @@ function showView() {
 }
 
 function renderBrowse() {
-  if (state.tab === "songs" || state.page) return;
+  if (state.tab === "songs" || state.tab === "youtube" || state.page) return;
   const all = state.groups[state.tab];
   const query = normalized(search.value);
   state.shown = query
@@ -1040,6 +1090,8 @@ function renderStatus() {
     status.textContent = counted(pageList.count(), pageList.total(), "song", "songs");
   } else if (state.tab === "songs") {
     status.textContent = counted(tracklist.count(), tracklist.total(), "track", "tracks");
+  } else if (state.tab === "youtube") {
+    status.textContent = formatCount(tracklist.total(), "track", "tracks");
   } else {
     const [one, many] = NOUNS[state.tab];
     status.textContent = counted(state.shown.length, state.groups[state.tab].length, one, many);
@@ -1059,7 +1111,8 @@ function renderEmpty() {
   };
   const formats = "MP3, FLAC, WAV, OGG and M4A";
 
-  if (!library) {
+  // The YouTube tab works without any music yet: it's how some gets there.
+  if (!library || (state.tab === "youtube" && !state.page)) {
     $("empty").hidden = true;
   } else if (library.scanning && tracklist.total() === 0) {
     show("Scanning your music", "This can take a minute the first time.");
@@ -1089,6 +1142,8 @@ function chooseFolder() {
 }
 
 function onSearch() {
+  // YouTube searches when Enter is pressed, not as you type.
+  if (state.tab === "youtube" && !state.page) return;
   if (state.page) pageList.setQuery(search.value);
   else if (state.tab === "songs") tracklist.setQuery(search.value);
   else renderBrowse();
@@ -1116,6 +1171,13 @@ $("detail-more").addEventListener("click", (e) => {
 $("new-playlist").addEventListener("click", () => newPlaylist());
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
+search.addEventListener("keydown", (e) => {
+  // Enter that confirms a Korean or Japanese conversion isn't a search.
+  if (e.key === "Enter" && !e.isComposing && state.tab === "youtube" && !state.page) {
+    e.preventDefault();
+    youtube.search(search.value);
+  }
+});
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest("[role=tab]");
   if (tab) setTab(tab.dataset.tab);
@@ -1262,6 +1324,7 @@ async function start() {
       player.renderPosition(positionMs, durationMs);
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
+      coverVideos.position(positionMs, Boolean(state.player?.playing));
     }),
     listen("lyrics-progress", ({ checked, total }) => {
       state.lyricsSettings = { ...state.lyricsSettings, checked, total };
@@ -1272,6 +1335,8 @@ async function start() {
     }),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
+    listen("youtube-jobs", ({ jobs }) => youtube.setJobs(jobs)),
+    listen("youtube-tools", (status) => youtube.setTools(status)),
     listen("picture-changed", ({ slot, gallery }) => setGallery(slot, gallery)),
     listen("cutout-model", ({ state: model, progress }) => {
       state.modelStatus = model === "downloading" ? `Downloading the cutout model… ${Math.floor(progress * 100)}%` : "";
@@ -1281,6 +1346,7 @@ async function start() {
   ]);
   watchDrops();
   showView();
+  if (state.tab === "youtube") youtube.open();
   loadSettings();
   loadPhotos();
   loadLibrary();

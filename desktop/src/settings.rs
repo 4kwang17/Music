@@ -23,6 +23,9 @@ pub struct Settings {
     /// Look lyrics up on LRCLIB.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_online: bool,
+    /// Play a song's video in place of its cover.
+    #[serde(deserialize_with = "or_true")]
+    pub show_videos: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +39,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             lossless: false,
             lyrics_online: true,
+            show_videos: true,
         }
     }
 }
@@ -287,6 +291,16 @@ mod tests {
     }
 
     #[test]
+    fn settings_show_videos_defaults_on() {
+        assert!(Settings::default().show_videos);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.show_videos);
+        let off = Settings { show_videos: false, ..Settings::default() };
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!again.show_videos);
+    }
+
+    #[test]
     fn lossless_round_trips() {
         assert!(!Settings::default().lossless);
         let settings = Settings { lossless: true, ..Settings::default() };
@@ -399,6 +413,7 @@ mod tests {
             },
             lossless: true,
             lyrics_online: false,
+            show_videos: true,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
