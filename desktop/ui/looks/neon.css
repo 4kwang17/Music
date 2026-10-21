@@ -230,7 +230,7 @@
 }
 
 .tl-scroll:focus-visible .row.focused {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--strip-text);
   outline-offset: -2px;
 }
 

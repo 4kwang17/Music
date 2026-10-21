@@ -1,7 +1,9 @@
 // Covers that turn while a song plays (Vinyl's record, DJ's jog wheel). A
 // look turns them on with --spin-period on .np-spin (one turn per period);
 // without it nothing turns. Playing speeds them up, pausing slows them down,
-// like a platter; with reduced motion they stand still.
+// like a platter; with reduced motion they stand still. Looks turn covers on
+// only in wide windows, so the window's size is followed too. A cover at rest
+// is paused, not turning at speed 0, so nothing ticks while nothing plays.
 
 const RAMP_MS = 800;
 
@@ -34,6 +36,7 @@ export function createSpinner(doc) {
         iterations: Infinity,
       });
       animation.playbackRate = playing ? 1 : 0;
+      if (!playing) animation.pause();
       spins.set(el, { animation, period });
     }
   }
@@ -44,22 +47,32 @@ export function createSpinner(doc) {
     const to = playing ? 1 : 0;
     const start = performance.now();
     const from = new Map([...spins].map(([el, { animation }]) => [el, animation.playbackRate]));
+    if (playing) for (const { animation } of spins.values()) animation.play();
     const step = (now) => {
+      const done = now - start >= RAMP_MS;
       for (const [el, { animation }] of spins) {
         animation.playbackRate = spinRate(now - start, RAMP_MS, from.get(el) ?? to, to);
+        if (done && !playing) animation.pause();
       }
-      frame = now - start < RAMP_MS ? requestAnimationFrame(step) : 0;
+      frame = done ? 0 : requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
   }
 
   reduceMotion?.addEventListener("change", sync);
+  // Looks turn covers only in wide windows: start or stop as the window crosses over.
+  let resizing = 0;
+  doc.defaultView.addEventListener("resize", () => {
+    cancelAnimationFrame(resizing);
+    resizing = requestAnimationFrame(sync);
+  });
 
   return {
     setPlaying(next) {
       if (next === playing) return;
-      playing = next;
+      // Covers made now start at rest, so the first Play speeds up too.
       sync();
+      playing = next;
       ramp();
     },
     /** The look changed: covers may start or stop turning. */

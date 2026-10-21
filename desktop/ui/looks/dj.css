@@ -51,6 +51,8 @@
   --on-plate-muted: #a9b0bb;
   --lcd: #0c1110;
   --lcd-text: #ffb366;
+  /* Labels on the plate: bright enough on the dark hardware in both modes */
+  --plate-label: #ff8a3d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -252,7 +254,7 @@
   .np::before {
     content: "DECK A";
     grid-column: 2;
-    color: var(--accent);
+    color: var(--plate-label);
     font: 700 11px var(--font-numbers);
     letter-spacing: 0.14em;
   }
@@ -402,7 +404,7 @@
     position: absolute;
     top: 4px;
     right: 8px;
-    color: var(--accent);
+    color: var(--plate-label);
     font: 700 10px var(--font-numbers);
     letter-spacing: 0.12em;
   }
@@ -547,6 +549,13 @@
   .tabs [role="tab"][aria-selected="true"]::before {
     opacity: 1;
     box-shadow: 0 0 8px var(--crate);
+  }
+
+  /* On the hardware, the focus ring is the light on-plate color (the light
+     mode's accent is too dark on the plate). */
+  .panel :focus-visible,
+  .player :focus-visible {
+    outline-color: var(--on-plate);
   }
 
   /* The full lyrics view: a booth display over the whole window (the

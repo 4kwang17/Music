@@ -42,6 +42,7 @@
   --paper: #fdf9f0;
   --cardboard: #c9a77a;
   --cardboard-front: #dcc09a;
+  --divider-text: #2a1f17;
   /* The plinth: walnut, the same in both modes */
   --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.07) 0 2px, transparent 2px 11px),
     repeating-linear-gradient(89deg, rgba(255, 220, 170, 0.04) 0 1px, transparent 1px 17px),
@@ -71,8 +72,10 @@
     /* A record on espresso needs its edge picked out. */
     --disc-rim: 0 0 0 1px rgba(255, 240, 220, 0.14);
     --paper: #261d15;
-    --cardboard: #7a5c3c;
-    --cardboard-front: #8f6d48;
+    /* Dark cardboard with light labels */
+    --cardboard: #6e5236;
+    --cardboard-front: #7f6040;
+    --divider-text: #f3e9da;
     --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 11px),
       linear-gradient(180deg, #3b2617, #26180e);
   }
@@ -447,7 +450,7 @@ body {
     padding: 0 16px;
     border-radius: 10px 10px 0 0;
     background: var(--cardboard);
-    color: #2a1f17;
+    color: var(--divider-text);
     font-family: var(--font-record);
     font-weight: 600;
     box-shadow: inset 0 -6px 8px -6px rgba(0, 0, 0, 0.35);
@@ -456,19 +459,26 @@ body {
   }
 
   .tabs [role="tab"]:hover {
-    color: #2a1f17;
+    color: var(--divider-text);
     transform: translateY(2px);
   }
 
   .tabs [role="tab"][aria-selected="true"] {
     background: var(--cardboard-front);
-    color: #2a1f17;
+    color: var(--divider-text);
     transform: none;
     box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.18);
   }
 
   .tabs [role="tab"]:focus-visible {
     outline-offset: -3px;
+  }
+
+  /* On the walnut, the focus ring is the light on-wood color (the accent
+     can be dark red, which vanishes on wood). */
+  .np :focus-visible,
+  .player :focus-visible {
+    outline-color: var(--on-wood);
   }
 
   .library {
