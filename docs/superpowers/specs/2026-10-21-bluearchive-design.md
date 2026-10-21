@@ -27,8 +27,8 @@ Everything in this section applies only while the look is Blue Archive, in both 
 
 - **Header as the lobby bar.** The folder name sits on a slanted white plate with a blue notch at its left
   end. The library status (`#library-status`, e.g. "345 songs") becomes a slanted stat chip with a
-  music-note icon, like the game's currency chips. The diagonal stripes stay, and a small halo accent sits
-  at the bar's right end.
+  music-note icon, like the game's currency chips. The diagonal stripes stay. (No halo at the bar's
+  right end: removed at the user's request on 2026-10-21.)
 - **Sky with clouds.** The window's sky gradient gets drawn clouds (inline SVG in the stylesheet as `data:`
   URLs, which the CSP allows; no image files). Panels (the library, the right panel, dialogs) are white
   and slightly see-through so the sky and the lobby image (§2.2) show behind them. A small blue triangle
@@ -62,8 +62,8 @@ Everything in this section applies only while the look is Blue Archive, in both 
   earlier lines are matched with `:has(~ .lyric.sung)`.
 - **The full lyrics view** gets a pink MomoTalk-style strip at the top of the lyrics column, with the
   song's title and artist.
-- Everything already in the look stays: slanted buttons and tabs, the halo over the playing cover, the
-  playing title on yellow, green checks in Settings.
+- Everything already in the look stays: slanted buttons and tabs, the playing title on yellow, green checks
+  in Settings. The halo over the playing cover was removed at the user's request on 2026-10-21.
 - The look's colors still pass the app's contrast checks (`desktop/ui-dev/contrast.js`). Text on the
   see-through panels keeps at least 4.5:1 against the panel as composited over the sky.
 
