@@ -46,6 +46,11 @@ export function sungIndex(lines, ms) {
   return found;
 }
 
+/** Whether lyrics in `state` have words to show (else a song's video takes the full view's stage). */
+export function showsWords(state) {
+  return state === "synced" || state === "plain";
+}
+
 export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const $ = (id) => root.getElementById(id);
   const view = $("lyrics-view");
@@ -53,6 +58,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const backdrop = view.querySelector(".lv-backdrop");
   const closeButton = view.querySelector(".lv-close");
   const cover = view.querySelector(".lv-cover");
+  const video = view.querySelector(".lv-video");
   const names = view.querySelector(".lv-names");
   const glass = view.querySelector(".lv-glass");
   const boxes = [$("lyrics-panel").querySelector(".lyrics-lines"), view.querySelector(".lyrics-lines")];
@@ -94,6 +100,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   }
 
   function render() {
+    view.dataset.words = showsWords(dto?.state) ? "yes" : "no";
     for (const box of boxes) {
       box.replaceChildren(...content());
       box.classList.toggle("synced", dto?.state === "synced");
@@ -152,6 +159,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   }
   closeButton.addEventListener("click", () => closeView());
   cover.addEventListener("click", () => closeView());
+  video.addEventListener("click", () => closeView());
 
   /**
    * Where the full view grows from: the picture it was opened from, else the lyrics in the panel,
@@ -202,15 +210,17 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       backdrop.animate(swap([{ opacity: 0 }, { opacity: 1 }]), blend),
     ];
     if (picture) {
-      // Opened from the playing cover: that cover itself grows into the big one, and the rest fades in around it.
-      const big = cover.getBoundingClientRect();
+      // Opened from the playing cover: that cover itself grows into the big one (the song's video, when it
+      // has one), and the rest fades in around it.
+      const picture = video.offsetParent !== null ? video : cover;
+      const big = picture.getBoundingClientRect();
       const s = from.width / big.width;
       const shrunk = `translate(${from.left - big.left}px, ${from.top - big.top}px) scale(${s})`;
       morphs.push(
-        cover.animate(
+        picture.animate(
           swap([
             { transformOrigin: "0 0", transform: shrunk, borderRadius: `${radius / s}px` },
-            { transformOrigin: "0 0", transform: "none", borderRadius: getComputedStyle(cover).borderRadius },
+            { transformOrigin: "0 0", transform: "none", borderRadius: getComputedStyle(picture).borderRadius },
           ]),
           timing,
         ),

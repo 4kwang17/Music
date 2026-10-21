@@ -749,6 +749,22 @@ body {
     height: 28px;
   }
 
+  :root[data-video].has-lobby .lv-lobby {
+    display: none;
+  }
+
+  :root[data-video].has-lobby .lv-side {
+    flex-direction: column;
+    align-self: auto;
+    align-items: center;
+    gap: 0;
+  }
+
+  :root[data-video].has-lobby .lv-names {
+    width: var(--video-width);
+    margin: 24px 0 0;
+  }
+
   .has-lobby .lv-names {
     position: relative;
     width: auto;

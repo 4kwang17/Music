@@ -73,10 +73,17 @@ export function createCoverVideos(spots, urlOf) {
   function hide() {
     shown = null;
     document.documentElement.removeAttribute("data-video");
+    document.documentElement.style.removeProperty("--video-aspect");
     sync();
   }
 
   for (const video of videos) {
+    // The full view shows the video in its own shape.
+    video.addEventListener("loadedmetadata", () => {
+      if (video.videoWidth && video.videoHeight) {
+        document.documentElement.style.setProperty("--video-aspect", String(video.videoWidth / video.videoHeight));
+      }
+    });
     video.addEventListener("error", () => {
       if (!shown || video.getAttribute("src") !== shown) return;
       failed = shown;

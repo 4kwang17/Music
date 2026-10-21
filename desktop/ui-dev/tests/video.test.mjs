@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { showsWords } from "../../ui/js/lyrics.js";
 import { seekTarget } from "../../ui/js/video.js";
 
 test("the video is nudged only when it drifts more than a quarter second", () => {
@@ -18,4 +19,11 @@ test("a video still seeking isn't sent elsewhere unless the song jumped", () => 
   assert.equal(seekTarget(10, 11900, true), null);
   // A seek in the song while the video seeks: follow it.
   assert.equal(seekTarget(10, 30000, true), 30);
+});
+
+test("the full view gives a video the whole stage only when there are no words", () => {
+  for (const state of ["synced", "plain"]) assert.equal(showsWords(state), true, state);
+  for (const state of ["none", "loading", "instrumental", "unreachable", "off", "nothing", undefined]) {
+    assert.equal(showsWords(state), false, String(state));
+  }
 });
