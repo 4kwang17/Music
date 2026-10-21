@@ -568,6 +568,11 @@
   .topbar :focus-visible {
     outline-color: var(--accent);
   }
+
+  /* The prompter stops at the console, which is taller than the shared player */
+  .lyrics-view {
+    bottom: 92px;
+  }
 }
 
 /* ---- The full lyrics view: a teleprompter ---- */
@@ -575,6 +580,13 @@
 .lyrics-view {
   --text: #f4f4f4;
   --muted: #b8b8b8;
+  /* Its own dark surfaces, and an accent light enough for the black screen
+     (links, buttons and focus rings) whatever accent is chosen */
+  --surface: #141414;
+  --raised: #262626;
+  --line: #3a3a3a;
+  --accent: #ffc061;
+  --on-accent: #1a1205;
   background: #0a0a0a;
   color: var(--text);
 }
@@ -605,7 +617,6 @@
 
 .lv-lines .lyric.sung {
   color: #ffffff;
-  font-size: 40px;
   text-shadow: 0 0 18px rgba(255, 255, 255, 0.25);
 }
 
