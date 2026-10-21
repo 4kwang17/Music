@@ -1,6 +1,12 @@
-/* Vinyl: record-store warmth. A bookish serif for titles, paper and
-   espresso, near-square corners, and album covers as sleeves with the
-   record peeking out. */
+/* Vinyl: a listening room. The left half is a turntable on a walnut plinth:
+   the playing cover is the record's center label, the record turns at 33⅓
+   rpm while a song plays (speeding up and slowing down like a platter,
+   spin.js), and the tonearm moves across the record as the song goes on.
+   Under it the controls and a liner-notes booklet (Up next, lyrics). The
+   right half is the crate: tabs as cardboard dividers, albums as sleeves
+   standing in a bin, songs printed like an LP's back cover. A bookish serif,
+   paper and walnut; espresso in the dark. Narrow windows keep the shared
+   layout with these colors and rows. */
 
 :root {
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
@@ -32,6 +38,19 @@
   --grain: rgba(80, 50, 20, 0.05);
   --label: var(--accent);
   --disc-rim: 0 0 0 0 transparent;
+
+  --paper: #fdf9f0;
+  --cardboard: #c9a77a;
+  --cardboard-front: #dcc09a;
+  --divider-text: #2a1f17;
+  /* The plinth: walnut, the same in both modes */
+  --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.07) 0 2px, transparent 2px 11px),
+    repeating-linear-gradient(89deg, rgba(255, 220, 170, 0.04) 0 1px, transparent 1px 17px),
+    linear-gradient(180deg, #6a4329, #4a2c19);
+  --on-wood: #fbf1e0;
+  --on-wood-muted: #e2cba8;
+  --pencil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='6'%3E%3Cpath d='M0 4 Q10 1.5 20 4 T40 4' fill='none' stroke='%23b8322a' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  --tonearm: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 220'%3E%3Crect x='72' y='0' width='16' height='11' rx='2' fill='%23474747'/%3E%3Ccircle cx='80' cy='22' r='14' fill='%238a8a8a' stroke='%23525252' stroke-width='2'/%3E%3Ccircle cx='80' cy='22' r='5' fill='%23d9d9d9'/%3E%3Cpath d='M80 22 L80 64 L36 192' fill='none' stroke='%23dcdcdc' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='26' y='186' width='18' height='28' rx='3' fill='%232f2f2f' transform='rotate(19 35 200)'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -52,6 +71,13 @@
     --grain: rgba(255, 230, 190, 0.03);
     /* A record on espresso needs its edge picked out. */
     --disc-rim: 0 0 0 1px rgba(255, 240, 220, 0.14);
+    --paper: #261d15;
+    /* Dark cardboard with light labels */
+    --cardboard: #6e5236;
+    --cardboard-front: #7f6040;
+    --divider-text: #f3e9da;
+    --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 11px),
+      linear-gradient(180deg, #3b2617, #26180e);
   }
 }
 
@@ -65,12 +91,14 @@ body {
 .np-title,
 .card-title,
 .group-name,
-.folder-name {
+.folder-name,
+.lv-title {
   font-family: var(--font-record);
   letter-spacing: 0.005em;
 }
 
-/* Sleeves: the record sits behind the cover and peeks out on the right. */
+/* ---- Sleeves: the record sits behind the cover and peeks out on the right ---- */
+
 .album-card .card-picture {
   width: 88%;
   overflow: visible;
@@ -97,9 +125,16 @@ body {
   overflow: visible;
 }
 
-/* The page's record slides further out, into the gap before the title. */
+/* The page's record slides further out, into the gap before the title, as the page opens. */
 .page-cover:not(.round)::after {
   left: 24%;
+  animation: vinyl-slide-out 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes vinyl-slide-out {
+  from {
+    transform: translateX(-36%);
+  }
 }
 
 .page-head {
@@ -115,8 +150,453 @@ body {
   box-shadow: 0 2px 6px rgba(40, 26, 14, 0.18);
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* ---- Songs, printed like the track listing on an LP's back cover ---- */
+
+.tl-scroll {
+  background: var(--paper);
+}
+
+.tl-head,
+.row {
+  grid-template-columns: 22px 34px minmax(0, max-content) minmax(0, max-content) minmax(24px, 1fr) 52px;
+  grid-template-areas: "mark no title artist lead time";
+}
+
+.tl-head {
+  display: flex;
+  gap: 14px;
+  font-family: var(--font-record);
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+}
+
+.tl-head .mark {
+  display: none;
+}
+
+.row .mark {
+  grid-area: mark;
+}
+
+.row .no {
+  display: block;
+  grid-area: no;
+  color: var(--muted);
+  font-family: var(--font-record);
+  font-variant-numeric: oldstyle-nums;
+  text-align: right;
+}
+
+.row .title {
+  grid-area: title;
+  font-family: var(--font-record);
+  font-size: 15px;
+}
+
+.row .artist {
+  grid-area: artist;
+  font-style: italic;
+}
+
+.row .artist:not(:empty)::before {
+  content: "— ";
+}
+
+/* The album cell becomes the dotted leader to the length. */
+.row .album {
+  grid-area: lead;
+  align-self: end;
+  height: 1em;
+  margin-bottom: 9px;
+  color: transparent;
+  background: radial-gradient(circle, var(--muted) 0.9px, transparent 1.3px) left bottom / 6px 4px repeat-x;
+}
+
+.row .genre {
+  display: none;
+}
+
+.row .time {
+  grid-area: time;
+  font-family: var(--font-record);
+}
+
+/* The playing song, underlined in red pencil */
+.row.current .title {
+  padding-bottom: 3px;
+  color: var(--text);
+  background: var(--pencil) left bottom / 40px 6px repeat-x;
+}
+
+/* ---- The listening room (wide windows) ---- */
+
+@media (min-width: 980px) {
+  .app {
+    grid-template-columns: 46% minmax(0, 1fr);
+    /* The plinth is 80 px, the room the full lyrics view leaves for the player. */
+    grid-template-rows: 52px minmax(0, 1fr) 80px;
+    /* The plinth runs the full width, so the full lyrics view (which stops
+       above the player) covers the crate too. */
+    grid-template-areas:
+      "top top"
+      "panel library"
+      "player player";
+  }
+
+  /* The shop sign */
+  .topbar {
+    border-bottom: 4px solid #4a2c19;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--paper) 70%, var(--cardboard)), var(--paper));
+  }
+
+  .folder-name {
+    font-size: 22px;
+    font-style: italic;
+  }
+
+  /* The turntable: plinth, record, tonearm */
+  .panel {
+    display: flex;
+    flex-direction: column;
+    border-left: 0;
+    background: var(--walnut);
+  }
+
+  .np {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 22px 24px 12px;
+    color: var(--text);
+  }
+
+  .np-cover {
+    width: min(68%, 44vh);
+    border-radius: 50%;
+    background:
+      radial-gradient(circle, transparent 0 34%, rgba(255, 255, 255, 0.05) 34.5% 35%, transparent 35.5%),
+      repeating-radial-gradient(circle, #121212 0 1.4px, #1e1e1e 1.4px 2.8px);
+    box-shadow:
+      var(--disc-rim),
+      0 0 0 10px rgba(20, 12, 6, 0.55),
+      0 18px 34px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Light catching the grooves; it stays put while the record turns. */
+  .np-cover::after,
+  .lv-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, 0.1) 12%, transparent 18% 58%, rgba(255, 255, 255, 0.08) 62%, transparent 68%);
+    pointer-events: none;
+  }
+
+  /* The label: the cover, round, in the middle; a plain label when there's none */
+  .np-cover .np-spin,
+  .lv-cover .np-spin {
+    --spin-period: 1.8s;
+  }
+
+  .np-spin::before {
+    content: "";
+    position: absolute;
+    inset: 32%;
+    border-radius: 50%;
+    background: var(--label);
+  }
+
+  .np-spin::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 3px);
+    left: calc(50% - 3px);
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #d9d9d9;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  }
+
+  .np-cover img,
+  .lv-cover img {
+    inset: 32%;
+    width: 36%;
+    height: 36%;
+    border-radius: 50%;
+  }
+
+  .np-cover .cover-placeholder {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    color: #fff3e3;
+  }
+
+  /* The tonearm: off the record at rest, across it as the song plays */
+  .np::after {
+    content: "";
+    position: absolute;
+    top: 14px;
+    right: 6%;
+    width: 22%;
+    height: min(48vh, 70%);
+    background: var(--tonearm) no-repeat right top / contain;
+    transform: rotate(-16deg);
+    transform-origin: 80% 10%;
+    transition: transform 0.9s cubic-bezier(0.3, 0.7, 0.2, 1);
+    pointer-events: none;
+    filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.4));
+  }
+
+  :root[data-loaded] .np::after {
+    transform: rotate(calc(var(--progress, 0) * 20deg + 8deg));
+  }
+
+  .np-title {
+    margin: 16px 0 2px;
+    text-align: center;
+    font-size: 24px;
+  }
+
+  .np-artist,
+  .np-album {
+    text-align: center;
+  }
+
+  /* The liner-notes booklet */
+  .upnext {
+    margin: 4px 18px 0;
+    border: 0;
+    border-radius: 2px 2px 0 0;
+    background: var(--paper);
+    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.3);
+    font-family: var(--font-record);
+  }
+
+  .panel-tab {
+    font-family: var(--font-record);
+    font-variant: small-caps;
+    letter-spacing: 0.05em;
+  }
+
+  /* The controls on the plinth */
+  .player {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    --line: rgba(255, 240, 220, 0.25);
+    --raised: rgba(255, 240, 220, 0.12);
+    padding-top: 10px;
+    background: var(--walnut);
+    color: var(--text);
+  }
+
+  /* The playback line as a brushed-metal strip */
+  .horizon {
+    top: 2px;
+    left: 18px;
+    width: calc(100% - 36px);
+  }
+
+  .horizon::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background:
+      linear-gradient(90deg, transparent var(--p), rgba(30, 20, 12, 0.35) var(--p)),
+      var(--horizon),
+      repeating-linear-gradient(90deg, #cfcfcf 0 1px, #e6e6e6 1px 3px);
+  }
+
+  /* Start/stop: a square red button */
+  .play-button {
+    border-radius: 6px;
+    background: #b8322a;
+    color: #fff;
+    box-shadow: 0 3px 0 #6e1d17, 0 5px 10px rgba(0, 0, 0, 0.35);
+  }
+
+  .play-button:hover {
+    transform: none;
+    background: #c93a31;
+  }
+
+  .play-button:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 #6e1d17;
+  }
+
+  /* The volume as a pitch fader */
+  .volume {
+    height: 22px;
+    background: repeating-linear-gradient(90deg, rgba(255, 240, 220, 0.4) 0 1px, transparent 1px 10px) center / 100% 6px no-repeat;
+  }
+
+  /* The crate: tabs as cardboard dividers above the bin */
+  .tabs {
+    position: fixed;
+    z-index: 3;
+    top: 52px;
+    left: calc(46% + 18px);
+    gap: 4px;
+    margin: 0;
+  }
+
+  .tabs [role="tab"] {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 10px 10px 0 0;
+    background: var(--cardboard);
+    color: var(--divider-text);
+    font-family: var(--font-record);
+    font-weight: 600;
+    box-shadow: inset 0 -6px 8px -6px rgba(0, 0, 0, 0.35);
+    transform: translateY(6px);
+    transition: transform 0.15s;
+  }
+
+  .tabs [role="tab"]:hover {
+    color: var(--divider-text);
+    transform: translateY(2px);
+  }
+
+  .tabs [role="tab"][aria-selected="true"] {
+    background: var(--cardboard-front);
+    color: var(--divider-text);
+    transform: none;
+    box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.18);
+  }
+
+  .tabs [role="tab"]:focus-visible {
+    outline-offset: -3px;
+  }
+
+  /* On the walnut, the focus ring is the light on-wood color (the accent
+     can be dark red, which vanishes on wood). */
+  .np :focus-visible,
+  .player :focus-visible {
+    outline-color: var(--on-wood);
+  }
+
+  .library {
+    padding-top: 40px;
+    background: linear-gradient(180deg, var(--cardboard-front) 0 40px, transparent 40px);
+  }
+
+  /* Albums as sleeves standing in a bin: each shows its top, the front ones
+     hide the lower part of the ones behind; hovering tips one forward. */
+  .card-grid:has(.album-card) {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-auto-rows: 104px;
+    gap: 0 14px;
+    padding-bottom: 110px;
+    perspective: 900px;
+  }
+
+  /* Each sleeve keeps its height and stands into the row in front of it. */
+  .album-card {
+    position: relative;
+    align-self: start;
+    height: max-content;
+    transform: rotateX(-4deg);
+    transform-origin: 50% 100%;
+    transition: transform 0.2s ease;
+  }
+
+  .album-card > * {
+    flex: none;
+  }
+
+  .album-card .card-title {
+    order: -1;
+    padding: 3px 8px;
+    margin: 0 12% 4px 0;
+    border-radius: 2px 2px 0 0;
+    background: var(--paper);
+    box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.12);
+    -webkit-line-clamp: 1;
+  }
+
+  .album-card .card-picture {
+    width: 88%;
+  }
+
   .album-card .card-picture::after {
+    display: none;
+  }
+
+  .album-card:hover,
+  .album-card:focus-visible {
+    z-index: 2;
+    transform: translateY(-22px) rotateX(10deg);
+  }
+
+  /* The full lyrics view: the booklet opened wide beside the turning record */
+  .lyrics-view .lv-backdrop {
+    background: var(--walnut);
+  }
+
+  .has-cover .lv-backdrop::before,
+  .lv-backdrop::after {
+    display: none;
+  }
+
+  .lv-cover {
+    border-radius: 50%;
+    background: repeating-radial-gradient(circle, #121212 0 1.4px, #1e1e1e 1.4px 2.8px);
+    box-shadow: var(--disc-rim), 0 0 0 12px rgba(20, 12, 6, 0.55), 0 30px 60px rgba(0, 0, 0, 0.5);
+  }
+
+  .lv-names {
+    --text: var(--on-wood);
+    --muted: var(--on-wood-muted);
+    color: var(--text);
+  }
+
+  .lv-glass {
+    border: 0;
+    border-radius: 3px;
+    background: var(--paper);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    backdrop-filter: none;
+  }
+
+  .lv-glass::before {
+    display: none;
+  }
+
+  .lv-lines .lyric {
+    color: color-mix(in srgb, var(--text) 45%, transparent);
+    font: 600 26px/1.4 var(--font-record);
+  }
+}
+
+/* The lyric being sung, underlined in red pencil (panel and full view) */
+.lyric.sung {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: #b8322a;
+  text-decoration-thickness: 2px;
+  text-decoration-style: wavy;
+  text-underline-offset: 6px;
+}
+
+.lv-lines .lyric.sung {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-card .card-picture::after,
+  .album-card,
+  .np::after,
+  .tabs [role="tab"] {
     transition: none;
+  }
+
+  .page-cover:not(.round)::after {
+    animation: none;
   }
 }

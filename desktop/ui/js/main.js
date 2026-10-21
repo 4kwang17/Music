@@ -16,6 +16,7 @@ import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
 import { createSettings } from "./settings.js";
+import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
 
@@ -64,6 +65,7 @@ const state = {
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
   lobby: false, // whether there is a lobby image (Blue Archive's picture)
   lobbyVersion: null, // the photo version its address carries; null: the current one
+  shownSong: undefined, // the song the now-playing panel last showed
 };
 
 const search = $("search");
@@ -448,6 +450,7 @@ async function setAppearance(appearance, { cache = true } = {}) {
   // Looks set the rows' height (Blue Archive's task cards are taller).
   tracklist.relayout();
   pageList.relayout();
+  spinner.refresh();
   return true;
 }
 
@@ -508,6 +511,9 @@ function setPlayer(next) {
 }
 
 // Lyrics
+
+// Covers that turn while a song plays, in looks that ask for it
+const spinner = createSpinner(document);
 
 const lyrics = createLyrics(document, {
   onSeek: (ms) => {
@@ -600,14 +606,30 @@ function coverIdsFor(id, track) {
 
 /** How far the playing song is, for looks that draw it on its row. */
 function showProgress(positionMs, durationMs) {
-  const fraction = durationMs ? positionMs / durationMs : 0;
+  const fraction = durationMs ? Math.min(1, positionMs / durationMs) : 0;
   tracklist.setProgress(fraction);
   pageList.setProgress(fraction);
+  // For looks that draw it on the now-playing panel (Vinyl's tonearm)
+  $("np-cover-button").parentElement.style.setProperty("--progress", String(fraction));
 }
 
 function renderPlayer() {
   const current = state.player?.current ?? null;
   const playing = Boolean(state.player?.playing);
+  // For looks: whether a song is loaded and playing (records turn, signs light up)
+  const root = document.documentElement;
+  root.toggleAttribute("data-loaded", current != null);
+  root.toggleAttribute("data-playing", playing);
+  spinner.setPlaying(playing);
+  if (current !== state.shownSong) {
+    state.shownSong = current;
+    // A look's start-of-song animation on the title (Neon's blink) plays
+    // again; a finished one isn't in getAnimations(), so restart them all.
+    const title = $("np-title");
+    title.style.animation = "none";
+    void title.offsetWidth;
+    title.style.animation = "";
+  }
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
   showProgress(state.player?.positionMs ?? 0, state.player?.durationMs ?? 0);

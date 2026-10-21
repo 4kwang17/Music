@@ -281,13 +281,15 @@ button {
 }
 
 /* Looks may make rows taller (--row-height) and show covers (--row-covers: 1)
-   with a ▶ to play; see tracklist.js. */
+   with a ▶ to play, and numbers (.no: track number, data-n, data-sel); see
+   tracklist.js. */
 .tl-scroll {
   --row-height: 32px;
 }
 
 .row .cover,
-.row .go {
+.row .go,
+.row .no {
   display: none;
 }
 
@@ -717,6 +719,19 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* The playing cover's image, in a layer that looks can turn (spin.js) */
+.np-spin {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* Time left, for looks that show it (DJ's LCD) */
+.times-remaining {
+  display: none;
 }
 
 /* Four covers, for a playlist without a photo of its own. */

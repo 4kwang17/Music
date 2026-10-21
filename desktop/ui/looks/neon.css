@@ -1,5 +1,11 @@
-/* Neon: night-club contrast. Bold condensed type, and one vivid accent that
-   glows: the playing song, the playback line, the main buttons. */
+/* Neon: a jukebox under a marquee. The now-playing panel is a lit sign
+   across the top (the title in neon tube letters that switch on with a
+   blink when a song starts, then only flicker now and then), the tabs are
+   signs that light up when chosen, the songs are jukebox title strips
+   numbered from 100, and the player is a chrome console with a neon ring
+   around Play that pulses while a song plays. A brick wall at night; white
+   tile by day, where the tubes show their color but don't glow. Narrow
+   windows keep the shared layout with these colors and strips. */
 
 :root {
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
@@ -29,8 +35,18 @@
   --radius-large: 8px;
   --radius-dialog: 10px;
 
-  --glow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
-  --glow-text: 0 0 8px color-mix(in srgb, var(--accent) 35%, transparent);
+  /* By day the tubes are unlit: their color, no glow. */
+  --glow: 0 0 0 transparent;
+  --glow-text: none;
+  --tube-text: 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+  --tube-color: var(--accent);
+  --wall: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Crect width='48' height='48' fill='%23ffffff'/%3E%3Cpath d='M0 .5H48M.5 0V48' stroke='%23e6e2ee' stroke-width='1'/%3E%3C/svg%3E");
+  --strip: #fdfbf6;
+  --strip-text: #17121f;
+  --strip-muted: #5d566b;
+  --chrome: linear-gradient(180deg, #fbfbfc, #c9ccd3 46%, #a7abb4 54%, #e3e5ea);
+  --on-chrome: #121318;
+  --on-chrome-muted: #3c3f48;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +65,19 @@
     --thumb: #ffffff;
     --glow: 0 0 18px color-mix(in srgb, var(--accent) 65%, transparent);
     --glow-text: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent);
+    /* At night the tubes are lit: a white core and layers of colored glow. */
+    --tube-text:
+      0 0 2px #fff,
+      0 0 8px var(--accent),
+      0 0 18px var(--accent),
+      0 0 36px color-mix(in srgb, var(--accent) 70%, transparent);
+    --tube-color: #fff4fa;
+    --wall:
+      radial-gradient(ellipse at 50% 20%, transparent 30%, rgba(4, 2, 6, 0.75) 90%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='104' height='52'%3E%3Crect width='104' height='52' fill='%23291417'/%3E%3Cpath d='M0 1H104M0 27H104M1 0V26M53 0V26M27 26V52M79 26V52' stroke='%23140a0c' stroke-width='3'/%3E%3C/svg%3E");
+    --chrome: linear-gradient(180deg, #4a4d57, #24252c 50%, #1a1b20 52%, #34363e);
+    --on-chrome: #f3f3f7;
+    --on-chrome-muted: #c4c6cf;
   }
 }
 
@@ -72,10 +101,6 @@
   text-shadow: var(--glow-text);
 }
 
-.row.current .bars i {
-  box-shadow: var(--glow);
-}
-
 .play-button {
   box-shadow: var(--glow);
 }
@@ -84,4 +109,375 @@
 .times {
   font-family: var(--font-numbers);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---- Songs as jukebox title strips ---- */
+
+.tl-scroll {
+  --row-height: 64px;
+  padding: 6px 4px 0;
+}
+
+.tl-head {
+  display: flex;
+  gap: 8px;
+  border-bottom: 0;
+}
+
+.tl-head .mark {
+  display: none;
+}
+
+.tl-head .sort {
+  padding: 0 10px;
+  border-radius: 999px;
+  font-family: var(--font-record);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.row {
+  height: 56px;
+  margin-bottom: 8px;
+  padding: 0 14px 0 0;
+  grid-template-columns: 70px minmax(0, 1fr) 56px;
+  grid-template-rows: 1fr 22px 1fr;
+  grid-template-areas:
+    "sel title time"
+    "sel artist artist"
+    "sel . .";
+  column-gap: 14px;
+  border-radius: 4px;
+  background: var(--strip);
+  color: var(--strip-text);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08), 0 4px 10px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+.row:hover {
+  background: var(--strip);
+  outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -2px;
+}
+
+.row.selected {
+  background: color-mix(in srgb, var(--accent) 12%, var(--strip));
+}
+
+/* The selection number in its box */
+.row .no {
+  display: grid;
+  grid-area: sel;
+  place-items: center;
+  height: 100%;
+  border-right: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size: 0;
+}
+
+.row .no::before {
+  content: attr(data-sel);
+  color: #b0005f;
+  font: 700 20px var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
+
+.row .mark,
+.row .album,
+.row .genre {
+  display: none;
+}
+
+.row .title {
+  grid-area: title;
+  align-self: end;
+  color: var(--strip-text);
+  font: 700 14.5px var(--font-record);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* The artist in a colored band across the middle of the strip */
+.row .artist {
+  grid-area: artist;
+  margin: 0 -14px;
+  padding: 0 14px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.row .time {
+  grid-area: time;
+  align-self: end;
+  color: var(--strip-muted);
+}
+
+.row.current {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: var(--glow), 0 4px 10px rgba(0, 0, 0, 0.12);
+}
+
+.row.current .title {
+  color: var(--strip-text);
+  text-shadow: none;
+}
+
+.row.missing {
+  opacity: 0.6;
+}
+
+.tl-scroll:focus-visible .row.focused {
+  outline: 2px solid var(--strip-text);
+  outline-offset: -2px;
+}
+
+/* ---- The club (wide windows) ---- */
+
+@media (min-width: 980px) {
+  body {
+    background: var(--wall);
+  }
+
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 216px auto minmax(0, 1fr) 92px;
+    grid-template-areas:
+      "panel"
+      "top"
+      "library"
+      "player";
+  }
+
+  /* The marquee */
+  .panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    margin: 14px 24px 4px;
+    overflow: hidden;
+    border: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    box-shadow: var(--glow), inset var(--glow);
+  }
+
+  .np {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    column-gap: 24px;
+    align-content: center;
+    padding: 16px 28px;
+  }
+
+  .np::before {
+    content: "NOW PLAYING";
+    grid-column: 2;
+    color: var(--accent);
+    font: 700 12px var(--font-record);
+    letter-spacing: 0.4em;
+    text-shadow: var(--glow-text);
+  }
+
+  .np-cover {
+    grid-row: 1 / 5;
+    width: 150px;
+    border-radius: 10px;
+    box-shadow: 0 0 0 3px var(--accent), var(--glow);
+  }
+
+  /* The title in neon tube letters: on with a blink, then a rare flicker */
+  /* Room around the letters, so the glow isn't cut off at the box's edge */
+  .np-title {
+    grid-column: 2;
+    display: block;
+    margin: -8px -18px -6px;
+    padding: 14px 18px 10px;
+    overflow: hidden;
+    color: var(--tube-color);
+    font-size: 46px;
+    line-height: 1.1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: var(--tube-text);
+    animation:
+      neon-on 0.9s linear,
+      neon-flicker 9s linear 1s infinite;
+  }
+
+  .np-artist,
+  .np-album {
+    grid-column: 2;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-artist {
+    font-size: 17px;
+  }
+
+  /* Nothing loaded: the sign's tubes are dark */
+  :root:not([data-loaded]) .np-title {
+    font-size: 0;
+    animation: none;
+  }
+
+  :root:not([data-loaded]) .np-title::after {
+    content: "SELECT A SONG";
+    color: transparent;
+    font: 700 46px/1.1 var(--font-record);
+    letter-spacing: 0.04em;
+    -webkit-text-stroke: 1.5px var(--muted);
+    text-shadow: none;
+  }
+
+  /* Up next and lyrics on the right of the sign */
+  .upnext {
+    border-top: 0;
+    border-left: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  /* The signs: tabs lit when chosen, dark tubes otherwise */
+  .topbar {
+    justify-content: center;
+    gap: 14px;
+    padding: 6px 24px;
+    border-bottom: 0;
+  }
+
+  .tabs {
+    gap: 6px;
+  }
+
+  .tabs [role="tab"] {
+    height: 40px;
+    padding: 0 14px;
+    color: color-mix(in srgb, var(--muted) 85%, var(--text));
+    font: 700 19px var(--font-record);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+
+  .tabs [role="tab"]:hover {
+    color: var(--text);
+  }
+
+  .tabs [role="tab"][aria-selected="true"] {
+    background: none;
+    color: var(--tube-color);
+    text-shadow: var(--tube-text);
+  }
+
+  .search {
+    margin-left: 0;
+  }
+
+  /* The jukebox: a centered column */
+  .library {
+    width: min(860px, calc(100% - 48px));
+    margin: 6px auto 0;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+  }
+
+  /* The console: rounded chrome with a neon ring around Play */
+  .player {
+    --text: var(--on-chrome);
+    --muted: var(--on-chrome-muted);
+    --line: rgba(0, 0, 0, 0.25);
+    --raised: rgba(255, 255, 255, 0.25);
+    justify-self: center;
+    width: min(820px, calc(100% - 48px));
+    margin: 8px 0 10px;
+    padding: 6px 36px;
+    border-radius: 40px;
+    background: var(--chrome);
+    color: var(--text);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+
+  .horizon {
+    top: auto;
+    bottom: -6px;
+    left: 44px;
+    width: calc(100% - 88px);
+  }
+
+  .play-button {
+    background: #101015;
+    color: #fff;
+    box-shadow: 0 0 0 3px var(--accent), var(--glow);
+  }
+
+  :root[data-playing] .play-button {
+    animation: neon-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* The full lyrics view: each line switches on like a sign */
+  .lyrics-view .lv-backdrop {
+    background: var(--wall);
+  }
+
+  .has-cover .lv-backdrop::before,
+  .lv-backdrop::after {
+    display: none;
+  }
+
+  .lv-glass {
+    border: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    box-shadow: var(--glow);
+  }
+
+  .lv-lines .lyric {
+    color: color-mix(in srgb, var(--text) 38%, transparent);
+    font: 700 30px/1.3 var(--font-record);
+    text-transform: uppercase;
+  }
+
+  .lv-lines .lyric.sung {
+    color: var(--tube-color);
+    text-shadow: var(--tube-text);
+    animation: neon-on 0.6s linear;
+  }
+}
+
+@keyframes neon-on {
+  0% { opacity: 0.15; }
+  12% { opacity: 1; }
+  18% { opacity: 0.25; }
+  30% { opacity: 1; }
+  36% { opacity: 0.55; }
+  48%,
+  100% { opacity: 1; }
+}
+
+@keyframes neon-flicker {
+  0%,
+  41%,
+  43%,
+  88%,
+  91%,
+  100% { opacity: 1; }
+  42% { opacity: 0.45; }
+  89% { opacity: 0.6; }
+  90% { opacity: 0.85; }
+}
+
+@keyframes neon-pulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--accent), 0 0 26px var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-title,
+  .lv-lines .lyric.sung,
+  :root[data-playing] .play-button {
+    animation: none;
+  }
 }
