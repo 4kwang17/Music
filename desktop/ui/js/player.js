@@ -81,6 +81,9 @@ export function createPlayer(root, { run, onReveal }) {
     seek.style.setProperty("--p", `${pct}%`);
     $("elapsed").textContent = formatTime(state?.current == null ? 0 : positionMs);
     $("duration").textContent = formatTime(known ? durationMs : null);
+    // Time left, for looks that show it
+    const left = known && state?.current != null ? Math.max(0, durationMs - positionMs) : null;
+    $("remaining").textContent = left == null ? "" : `-${formatTime(left)}`;
   }
 
   function setCover(img, id, generation) {

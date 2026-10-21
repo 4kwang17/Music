@@ -721,6 +721,19 @@ button {
   object-fit: cover;
 }
 
+/* The playing cover's image, in a layer that looks can turn (spin.js) */
+.np-spin {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* Time left, for looks that show it (DJ's LCD) */
+.times-remaining {
+  display: none;
+}
+
 /* Four covers, for a playlist without a photo of its own. */
 .picture.mosaic {
   grid-template-columns: 1fr 1fr;
