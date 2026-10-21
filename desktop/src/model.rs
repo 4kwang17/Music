@@ -5,10 +5,13 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-pub const MODEL_URL: &str = "https://huggingface.co/skytnt/anime-seg/resolve/main/isnetis.onnx";
+/// Pinned to a commit: an update on `main` would fail the checksum below for good.
+pub const MODEL_URL: &str =
+    "https://huggingface.co/skytnt/anime-seg/resolve/493cb60893f47441b26ec4fb9a306bce9e342982/isnetis.onnx";
 /// Pinned 2026-10-21 from the downloaded file.
 pub const MODEL_SIZE: u64 = 176_069_933;
 pub const MODEL_SHA256: &str = "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99";
@@ -48,6 +51,22 @@ pub fn ensure_model(
     sha256: &str,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
+    ensure_model_within(dir, url, size, sha256, progress, DOWNLOAD_BUDGET)
+}
+
+/// How long the whole download may take (176 MB at about 1 Mbit/s), so a
+/// stalled connection ends in an error instead of waiting for ever. ureq has
+/// no per-read timeout, only one for the whole body.
+const DOWNLOAD_BUDGET: Duration = Duration::from_secs(30 * 60);
+
+fn ensure_model_within(
+    dir: &Path,
+    url: &str,
+    size: u64,
+    sha256: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    budget: Duration,
+) -> Result<PathBuf, String> {
     let file = dir.join(FILE);
     if valid(&file, size, sha256) {
         return Ok(file);
@@ -56,7 +75,13 @@ pub fn ensure_model(
     fs::create_dir_all(dir).map_err(|e| failed(&e))?;
     let part = dir.join(format!("{FILE}.part"));
     let _ = fs::remove_file(&part);
-    let response = ureq::get(url).call().map_err(|e| failed(&e))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_recv_body(Some(budget))
+        .build()
+        .into();
+    let response = agent.get(url).call().map_err(|e| failed(&e))?;
     let mut reader = response.into_body().into_reader();
     let mut out = File::create(&part).map_err(|e| failed(&e))?;
     let mut hasher = Sha256::new();
@@ -155,6 +180,44 @@ mod tests {
         let (url, count) = serve(BODY);
         ensure_model(dir.path(), &url, BODY.len() as u64, &sha(BODY), &mut |_, _| {}).unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_model_url_is_pinned_to_a_commit() {
+        // An update to the file on `main` would fail the pinned checksum for good.
+        let commit = MODEL_URL.split("/resolve/").nth(1).and_then(|rest| rest.split('/').next()).unwrap();
+        assert_eq!(commit.len(), 40, "{MODEL_URL}");
+        assert!(commit.chars().all(|c| c.is_ascii_hexdigit()), "{MODEL_URL}");
+    }
+
+    #[test]
+    fn a_stalled_download_gives_up() {
+        let dir = tempfile::tempdir().unwrap();
+        // Headers and half the body, then nothing (the connection stays open).
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/isnetis.onnx", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", BODY.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&BODY[..10]);
+            thread::sleep(std::time::Duration::from_secs(20));
+        });
+        let started = std::time::Instant::now();
+        let error = ensure_model_within(
+            dir.path(),
+            &url,
+            BODY.len() as u64,
+            &sha(BODY),
+            &mut |_, _| {},
+            Duration::from_millis(500),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("Couldn't download the cutout model"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(!dir.path().join("isnetis.onnx.part").exists());
     }
 
     #[test]

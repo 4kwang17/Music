@@ -198,6 +198,11 @@ export function createSettings(
     return li;
   }
 
+  /** The gallery row's line about the model's download (the tiles stay as they are). */
+  function showGalleryStatus(status) {
+    $("gallery-status").textContent = status ?? "";
+  }
+
   /**
    * The gallery row: Blue Archive's lobby pictures or the Konosuba
    * character's (`slot`), hidden for other looks; `label`, its `tiles`, and
@@ -207,7 +212,7 @@ export function createSettings(
   function showGallery({ slot, label, tiles: shown, status, focus }) {
     $("gallery-row").hidden = !slot;
     $("gallery-label").textContent = label;
-    $("gallery-status").textContent = status ?? "";
+    showGalleryStatus(status);
     const list = $("gallery-tiles");
     const active = document.activeElement;
     const was = list.contains(active) ? { id: active.closest("[data-id]")?.dataset.id, act: active.dataset.act } : null;
@@ -242,6 +247,7 @@ export function createSettings(
     showLyricsProgress,
     showGenres,
     showGallery,
+    showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
      *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and
      *  `genres` ({ missing: songs without a genre, busy: scanning or saving }) and

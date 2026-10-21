@@ -1265,7 +1265,7 @@ async function start() {
     listen("picture-changed", ({ slot, gallery }) => setGallery(slot, gallery)),
     listen("cutout-model", ({ state: model, progress }) => {
       state.modelStatus = model === "downloading" ? `Downloading the cutout model… ${Math.floor(progress * 100)}%` : "";
-      settings.showGallery(gallerySetting());
+      settings.showGalleryStatus(state.modelStatus);
     }),
     listen("playlists-changed", loadPlaylists),
   ]);
