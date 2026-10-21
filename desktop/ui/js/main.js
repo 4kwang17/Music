@@ -346,11 +346,13 @@ async function chooseAppearance(appearance) {
 
 const tracklist = createTrackList($("songs-view"), {
   onPlay: (ids, index) => playFrom(ids, index),
+  coverOf: (id) => coverUrl(id, generation()),
   onMenu: (track, index, x, y) => songMenu(tracklist, track, index, x, y),
 });
 
 const pageList = createTrackList($("detail"), {
   onPlay: (ids, index) => playFrom(ids, index, pageLabel()),
+  coverOf: (id) => coverUrl(id, generation()),
   onMenu: (track, index, x, y) => songMenu(pageList, track, index, x, y, pageLabel()),
   onMove: (keys, gap) => moveRows(keys, moveTarget(keys, gap)),
 });
@@ -443,6 +445,9 @@ async function setAppearance(appearance, { cache = true } = {}) {
   state.appearance = next;
   if (cache) cacheAppearance(windowStorage(), next);
   applyLobby();
+  // Looks set the rows' height (Blue Archive's task cards are taller).
+  tracklist.relayout();
+  pageList.relayout();
   return true;
 }
 
@@ -593,11 +598,19 @@ function coverIdsFor(id, track) {
   return [id, ...others.slice(0, 3).map((t) => t.id)];
 }
 
+/** How far the playing song is, for looks that draw it on its row. */
+function showProgress(positionMs, durationMs) {
+  const fraction = durationMs ? positionMs / durationMs : 0;
+  tracklist.setProgress(fraction);
+  pageList.setProgress(fraction);
+}
+
 function renderPlayer() {
   const current = state.player?.current ?? null;
   const playing = Boolean(state.player?.playing);
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
+  showProgress(state.player?.positionMs ?? 0, state.player?.durationMs ?? 0);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
   const track = state.tracksById.get(current);
@@ -1033,6 +1046,20 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest("[role=tab]");
   if (tab) setTab(tab.dataset.tab);
 });
+// Arrow keys move between the tabs: ←/→ in the header, ↑/↓ where a look stacks
+// them in a column (Blue Archive). They don't seek while a tab has the focus.
+const TAB_KEYS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  const step = TAB_KEYS[e.key];
+  const tab = e.target.closest("[role=tab]");
+  if (!step || !tab || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+  const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+  setTab(next.dataset.tab);
+  next.focus();
+});
 $("detail-back").addEventListener("click", closePage);
 $("detail-play").addEventListener("click", () => playFrom(pageList.visibleIds(), 0, pageLabel()));
 $("detail-shuffle").addEventListener("click", async () => {
@@ -1159,6 +1186,7 @@ async function start() {
     listen("player-state", setPlayer),
     listen("player-position", ({ positionMs, durationMs }) => {
       player.renderPosition(positionMs, durationMs);
+      showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
     }),
     listen("lyrics-progress", ({ checked, total }) => {

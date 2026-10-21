@@ -280,6 +280,17 @@ button {
   position: relative;
 }
 
+/* Looks may make rows taller (--row-height) and show covers (--row-covers: 1)
+   with a ▶ to play; see tracklist.js. */
+.tl-scroll {
+  --row-height: 32px;
+}
+
+.row .cover,
+.row .go {
+  display: none;
+}
+
 .tl-rows {
   position: absolute;
   inset: 0 0 auto 0;
