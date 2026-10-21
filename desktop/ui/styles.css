@@ -515,6 +515,254 @@ button {
   color: var(--muted);
 }
 
+/* The YouTube tab: search results, pasted links, downloads */
+.yt-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 24px 28px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.yt-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.yt-tools[hidden] {
+  display: none;
+}
+
+.yt-links {
+  margin: 0 0 12px;
+}
+
+.yt-links summary {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.yt-links summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.yt-links-body {
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+  margin-top: 10px;
+}
+
+.yt-links-body textarea,
+.yt-limit input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.yt-links-body textarea {
+  resize: vertical;
+}
+
+.yt-links-body textarea:focus,
+.yt-limit input:focus {
+  border-color: var(--accent);
+}
+
+.yt-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.yt-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.yt-limit input {
+  width: 80px;
+  padding: 4px 8px;
+}
+
+.yt-search-status {
+  margin: 4px 0 12px;
+  color: var(--muted);
+}
+
+.yt-search-status:empty {
+  display: none;
+}
+
+.yt-results,
+.yt-jobs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.yt-result {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 8px;
+  border-radius: var(--radius);
+}
+
+.yt-result:hover {
+  background: var(--raised);
+}
+
+.yt-thumb {
+  width: 120px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.yt-info,
+.yt-job-head {
+  display: grid;
+  min-width: 0;
+}
+
+.yt-name,
+.yt-job-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yt-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yt-get {
+  white-space: nowrap;
+}
+
+.yt-get[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.yt-downloads {
+  margin: 4px 0 20px;
+}
+
+.yt-downloads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.yt-downloads-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.yt-job {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.yt-job-head {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.yt-job-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.yt-job[data-status="failed"] .yt-job-status {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.yt-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.yt-part {
+  display: flex;
+  gap: 6px;
+}
+
+.yt-part-label {
+  color: var(--muted);
+}
+
+.yt-bar {
+  flex: 1 1 160px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.yt-left {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.yt-job-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.yt-job-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.yt-rights {
+  margin: 24px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 /* Cards: albums, artists (round), genres and playlists */
 
 .card-grid {

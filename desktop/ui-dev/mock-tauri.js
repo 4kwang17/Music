@@ -46,6 +46,8 @@
       genre: i % 9 === 0 ? "Piano" : i % 9 === 1 ? "Rock" : null,
       file: `${String((i % 8) + 1).padStart(2, "0")} ${title}.mp3`,
       folder: album,
+      // Song 3 came from YouTube (the mock's search finds it again).
+      youtubeId: i === 3 ? "ytlibrary01" : null,
     };
   });
 
@@ -232,6 +234,79 @@
     return name;
   };
 
+  // The YouTube tab: ?ytTools gets the tools first (≈1.5 s), ?ytToolsFail
+  // fails that, ?ytFails makes the first download fail, ?ytOffline fails search.
+  let ytTools = params.has("ytTools") || params.has("ytToolsFail")
+    ? { state: "missing", progress: 0, error: null }
+    : { state: "ready", progress: 1, error: null };
+  let ytToolsTimer = null;
+  const startYtTools = () => {
+    if (ytTools.state === "ready" || ytToolsTimer) return;
+    ytTools = { state: "downloading", progress: 0, error: null };
+    ytToolsTimer = setInterval(() => {
+      ytTools.progress = Math.min(1, ytTools.progress + 0.14);
+      if (params.has("ytToolsFail") && ytTools.progress > 0.4) {
+        ytTools = { state: "failed", progress: 0, error: "Couldn't download the YouTube tools: yt-dlp.exe didn't download correctly" };
+      } else if (ytTools.progress >= 1) {
+        ytTools = { state: "ready", progress: 1, error: null };
+      }
+      emit("youtube-tools", { ...ytTools });
+      if (ytTools.state !== "downloading") {
+        clearInterval(ytToolsTimer);
+        ytToolsTimer = null;
+      }
+    }, 200);
+  };
+  const ytThumb = (i) => {
+    const hue = (i * 47) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="hsl(${hue} 60% 45%)"/><path d="M6.5 2.5v4l3.5-2z" fill="white"/></svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  };
+  const ytPart = () => ({ state: "waiting", downloaded: 0, total: null, etaS: null });
+  const ytJobs = [];
+  let ytFailNext = params.has("ytFails");
+  const ytAdd = (video, album) => {
+    if (ytJobs.some((j) => j.videoId === video.id)) return;
+    ytJobs.push({
+      id: `job-${video.id}`, videoId: video.id, title: video.title, channel: video.channel, album,
+      thumbnail: video.thumbnail ?? null, durationS: video.durationS ?? null, stem: video.title, folder: video.channel,
+      status: "queued", audio: ytPart(), video: ytPart(), error: null, note: null,
+    });
+  };
+  let ytTimer = null;
+  // One download at a time: audio 20 MB, then video 60 MB, a few MB per 0.2 s.
+  const ytTick = () => {
+    if (ytTimer) return;
+    ytTimer = setInterval(() => {
+      let job = ytJobs.find((j) => j.status === "running");
+      if (!job) {
+        job = ytJobs.find((j) => j.status === "queued");
+        if (!job) {
+          clearInterval(ytTimer);
+          ytTimer = null;
+          return;
+        }
+        job.status = "running";
+      }
+      const part = job.audio.state !== "done" ? job.audio : job.video;
+      const total = part === job.audio ? 20_000_000 : 60_000_000;
+      if (part.state !== "downloading") Object.assign(part, { state: "downloading", downloaded: 0, total, etaS: null });
+      if (ytFailNext && part === job.audio && part.downloaded >= 4_000_000) {
+        ytFailNext = false;
+        Object.assign(job, { status: "failed", error: "Private video. Sign in if you've been granted access to this video" });
+        part.state = "failed";
+      } else {
+        part.downloaded = Math.min(total, part.downloaded + (part === job.audio ? 4_000_000 : 9_000_000));
+        part.etaS = Math.round(((total - part.downloaded) / 9_000_000) * 0.2 * 5);
+        if (part.downloaded >= total) {
+          part.state = "done";
+          if (part === job.video) job.status = "done";
+        }
+      }
+      emit("youtube-jobs", { jobs: structuredClone(ytJobs) });
+    }, 200);
+  };
+
   const listeners = new Map();
   const emit = (event, payload) => {
     for (const handler of listeners.get(event) ?? []) handler({ event, payload });
@@ -352,6 +427,61 @@
       Object.assign(pictureItem(slot, id), { state: "cutting", error: null });
       cutLater(slot, id, { fails: false });
       return changed(slot);
+    },
+    youtube_status: () => {
+      startYtTools();
+      return { tools: { ...ytTools }, jobs: structuredClone(ytJobs) };
+    },
+    youtube_search: async ({ query }) => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (params.has("ytOffline")) throw "Couldn't reach YouTube";
+      return Array.from({ length: 20 }, (_, i) => ({
+        id: i === 2 ? "ytlibrary01" : `ytresult${String(i).padStart(3, "0")}`,
+        title: i === 0 ? `${query} (Official Music Video) — a rather long title that goes on and on` : `${query} ${i + 1}`,
+        channel: i % 3 ? "Some Channel" : "Yorushika - Topic",
+        durationS: 120 + i * 17,
+        thumbnail: ytThumb(i),
+      }));
+    },
+    youtube_add: ({ links, found, channelLimit }) => {
+      for (const link of links) {
+        if (!/^(https?:\/\/)?([a-z]+\.)?(youtube\.com|youtu\.be)\//i.test(link.trim())) {
+          throw "Use a youtube.com or youtu.be video, playlist or channel link";
+        }
+      }
+      for (const video of found) ytAdd(video, null);
+      for (const [n, link] of links.entries()) {
+        const count = link.includes("list=") ? 3 : link.includes("@") ? Math.min(channelLimit, 2) : 1;
+        for (let i = 0; i < count; i++) {
+          ytAdd({ id: `ytlink${n}${i}`.padEnd(11, "0"), title: `Linked video ${i + 1}`, channel: "Linked Channel", durationS: 200 }, link.includes("list=") ? "A Playlist" : null);
+        }
+      }
+      ytTick();
+      return structuredClone(ytJobs);
+    },
+    youtube_cancel: ({ id }) => {
+      const job = ytJobs.find((j) => j.id === id);
+      if (!job || !["queued", "running"].includes(job.status)) throw "This download has already stopped";
+      job.status = "cancelled";
+      for (const part of [job.audio, job.video]) if (part.state === "downloading") part.state = "waiting";
+      return structuredClone(ytJobs);
+    },
+    youtube_retry: ({ id }) => {
+      const job = ytJobs.find((j) => j.id === id);
+      Object.assign(job, { status: "queued", error: null });
+      if (job.audio.state !== "done") job.audio = ytPart();
+      job.video = ytPart();
+      ytTick();
+      return structuredClone(ytJobs);
+    },
+    youtube_clear_finished: () => {
+      ytJobs.splice(0, ytJobs.length, ...ytJobs.filter((j) => !["done", "failed", "cancelled"].includes(j.status)));
+      return structuredClone(ytJobs);
+    },
+    youtube_retry_tools: () => {
+      ytTools = { state: "missing", progress: 0, error: null };
+      startYtTools();
+      return { ...ytTools };
     },
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
