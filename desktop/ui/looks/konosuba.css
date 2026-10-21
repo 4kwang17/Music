@@ -411,6 +411,12 @@
     font: italic 18px var(--font-record);
   }
 
+  /* ...and no party or guild to name */
+  :root:not([data-loaded]) .np-artist::before,
+  :root:not([data-loaded]) .np-album::before {
+    content: none;
+  }
+
   /* The quest log */
   .upnext {
     position: relative;
