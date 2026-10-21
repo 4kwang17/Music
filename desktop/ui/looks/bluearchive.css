@@ -3,9 +3,9 @@
    see-through white panels, a lobby bar with a stat chip, the library tabs as
    the Tasks screen's category column, songs as task cards with a yellow ▶,
    blue title strips, the player as the bottom menu, slanted buttons and tabs,
-   a halo over the playing cover and under the active tab, the playing title
-   on yellow, and green checkmarks in Settings. The person's own lobby image
-   (Settings → Appearance) stands behind the panels. */
+   a halo under the active tab and around Play, the playing title on yellow,
+   and green checkmarks in Settings. The person's own lobby image (Settings →
+   Appearance) stands under the tab column. */
 
 :root {
   --font-ui: "Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Text", "Segoe UI",
@@ -162,26 +162,6 @@ body {
   pointer-events: none;
 }
 
-/* The halo above the playing cover */
-.np {
-  position: relative;
-}
-
-.np::before {
-  content: "";
-  position: absolute;
-  z-index: 2;
-  top: 10px;
-  left: 50%;
-  width: 34%;
-  height: 22px;
-  border: 3px solid var(--halo);
-  border-radius: 50%;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--halo) 60%, transparent);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
 /* The playing title on yellow */
 .np-title {
   width: fit-content;
@@ -237,19 +217,6 @@ body {
   color: var(--text);
   font-weight: 600;
   clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
-}
-
-/* A halo accent at the bar's right end */
-.topbar::after {
-  content: "";
-  position: absolute;
-  top: 5px;
-  right: 22px;
-  width: 22px;
-  height: 7px;
-  border: 2px solid var(--halo);
-  border-radius: 50%;
-  pointer-events: none;
 }
 
 .topbar {
@@ -442,10 +409,6 @@ body {
 
   .search input {
     width: 0;
-  }
-
-  .topbar::after {
-    display: none;
   }
 }
 
