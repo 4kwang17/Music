@@ -636,3 +636,153 @@ body {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   }
 }
+
+/* ---- Lyrics as MomoTalk chat: sung lines are grey bubbles on the left,
+   the line being sung is a blue bubble on the right, lines to come are faded ---- */
+
+.lyrics-lines.synced .lyric {
+  position: relative;
+  width: fit-content;
+  max-width: 85%;
+  margin: 8px 0 8px 8px;
+  padding: 7px 14px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* The bubble's tail */
+.lyrics-lines.synced .lyric::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -7px;
+  border-bottom: 8px solid var(--raised);
+  border-left: 8px solid transparent;
+}
+
+.lyrics-lines.synced .lyric.sung {
+  margin-right: 8px;
+  margin-left: auto;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.lyrics-lines.synced .lyric.sung::before {
+  right: -7px;
+  left: auto;
+  border-right: 8px solid transparent;
+  border-bottom-color: var(--accent);
+  border-left: 0;
+}
+
+.lyrics-lines.synced .lyric.sung ~ .lyric {
+  opacity: 0.55;
+}
+
+/* In the full view the bubbles are bigger */
+.lyrics-lines.synced.lv-lines .lyric {
+  padding: 10px 18px;
+  color: var(--text);
+  font-size: 22px;
+  transform-origin: left bottom;
+}
+
+.lyrics-lines.synced.lv-lines .lyric.sung {
+  color: var(--on-accent);
+  transform-origin: right bottom;
+}
+
+/* The MomoTalk strip over the lyrics */
+.lv-chathead {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 24px;
+  background: #f4a6c0;
+  color: #2b1420;
+}
+
+.lv-chat-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lv-chat-artist {
+  flex: none;
+  font-size: 13px;
+}
+
+/* ---- The person's lobby image (Settings → Appearance) ---- */
+
+/* In the main window: standing at the bottom right, behind the panels */
+.app {
+  position: relative;
+  isolation: isolate;
+}
+
+.has-lobby .app::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  bottom: 80px;
+  width: 45vw;
+  height: min(85vh, calc(100vh - 80px));
+  background: var(--lobby) no-repeat right bottom / contain;
+  pointer-events: none;
+}
+
+/* In the full lyrics view: standing in the cover's place, the cover a
+   thumbnail beside the song's name */
+@media (min-width: 861px) {
+  .has-lobby .lv-side {
+    flex-direction: row;
+    align-self: stretch;
+    align-items: flex-end;
+    gap: 16px;
+  }
+
+  .has-lobby .lv-lobby {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: var(--lobby) no-repeat center bottom / contain;
+    pointer-events: none;
+  }
+
+  .has-lobby .lv-cover {
+    flex: none;
+    width: 72px;
+    border-radius: 12px;
+  }
+
+  .has-lobby .lv-cover .cover-placeholder {
+    width: 28px;
+    height: 28px;
+  }
+
+  .has-lobby .lv-names {
+    position: relative;
+    width: auto;
+    min-width: 0;
+    margin: 0 0 6px;
+    padding: 8px 16px;
+    background: var(--pane);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  }
+}
+
+/* The Lyrics tab's tools sit on a plate, so bubbles scrolling under them don't hide them */
+.lyrics-tools {
+  background: var(--pane);
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%);
+  padding-left: 8px;
+}

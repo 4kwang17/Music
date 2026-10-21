@@ -1240,6 +1240,13 @@ img:not([hidden]) + .cover-placeholder {
   font-size: 15px;
 }
 
+/* Shown only by looks that draw them (Blue Archive): the lobby image beside
+   the lyrics, and a chat strip over them. */
+.lv-lobby,
+.lv-chathead {
+  display: none;
+}
+
 /* Liquid glass: a translucent pane with a bright rim and a soft highlight */
 .lv-glass {
   position: relative;
