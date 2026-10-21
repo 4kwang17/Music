@@ -9,10 +9,16 @@
     // No storage: Dusk until the settings arrive.
   }
   const links = [...document.querySelectorAll("link[data-look]")];
-  const chosen = links.find((link) => link.dataset.look === saved?.look);
+  // Japanese Anime became Konosuba.
+  const look = saved?.look === "anime" ? "konosuba" : saved?.look;
+  const chosen = links.find((link) => link.dataset.look === look);
   // Not yet loaded here; main.js checks it arrived once the settings come.
   if (chosen) {
     for (const link of links) link.media = link === chosen ? "all" : "not all";
   }
   document.documentElement.dataset.accent = typeof saved?.accent === "string" ? saved.accent : "own";
+  if (look === "konosuba") {
+    const character = ["megumin", "aqua", "darkness"].includes(saved?.character) ? saved.character : "megumin";
+    document.documentElement.dataset.character = character;
+  }
 })();

@@ -78,8 +78,12 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     if (input.name.startsWith("view-")) {
       onChange(input.name.replace("view-", ""), input.value);
     } else {
-      onAppearance({ colorMode: checked("color-mode"), accent: checked("accent"), look: checked("look") });
-      showLobby({ ...lobbyShown, look: checked("look") });
+      onAppearance({
+        colorMode: checked("color-mode"),
+        accent: checked("accent"),
+        look: checked("look"),
+        character: checked("character"),
+      });
     }
   });
   $("lobby-choose").addEventListener("click", () => onChooseLobby());
@@ -133,16 +137,24 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     $("lobby-remove").hidden = !lobby;
   }
 
+  /** The Character row: only for Konosuba. */
+  function showCharacter(look) {
+    $("character-row").hidden = look !== "konosuba";
+  }
+
   /** Check the inputs that show `appearance`. */
-  function showAppearance({ colorMode, accent, look }) {
-    for (const [name, value] of [["color-mode", colorMode], ["accent", accent], ["look", look]]) {
+  function showAppearance({ colorMode, accent, look, character }) {
+    const values = [["color-mode", colorMode], ["accent", accent], ["look", look], ["character", character]];
+    for (const [name, value] of values) {
       for (const input of backdrop.querySelectorAll(`input[name="${name}"]`)) input.checked = input.value === value;
     }
+    showCharacter(look);
   }
 
   return {
     isOpen: () => !backdrop.hidden,
     showAppearance,
+    showCharacter,
     showLyricsProgress,
     showGenres,
     showLobby,

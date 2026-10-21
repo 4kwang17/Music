@@ -447,6 +447,9 @@ async function setAppearance(appearance, { cache = true } = {}) {
   state.appearance = next;
   if (cache) cacheAppearance(windowStorage(), next);
   applyLobby();
+  // The rows in Settings that depend on the look
+  settings.showCharacter(next.look);
+  settings.showLobby(lobbySetting());
   // Looks set the rows' height (Blue Archive's task cards are taller).
   tracklist.relayout();
   pageList.relayout();

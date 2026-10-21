@@ -32,11 +32,23 @@ export const LOOKS = [
   { id: "future", name: "Future" },
   { id: "dj", name: "DJ" },
   { id: "material", name: "Material Grey" },
-  { id: "anime", name: "Japanese Anime" },
+  { id: "konosuba", name: "Konosuba" },
   { id: "bluearchive", name: "Blue Archive" },
 ];
 
-export const DEFAULT_APPEARANCE = Object.freeze({ colorMode: "system", accent: "own", look: "dusk" });
+/** Konosuba's characters (<html data-character>). */
+export const CHARACTERS = [
+  { id: "megumin", name: "Megumin" },
+  { id: "aqua", name: "Aqua" },
+  { id: "darkness", name: "Darkness" },
+];
+
+export const DEFAULT_APPEARANCE = Object.freeze({
+  colorMode: "system",
+  accent: "own",
+  look: "dusk",
+  character: "megumin",
+});
 
 const STORAGE_KEY = "music-player.appearance";
 
@@ -47,7 +59,9 @@ export function normalizeAppearance(value) {
   return {
     colorMode: known(COLOR_MODES, value?.colorMode, DEFAULT_APPEARANCE.colorMode),
     accent: known(ACCENTS, value?.accent, DEFAULT_APPEARANCE.accent),
-    look: known(LOOKS, value?.look, DEFAULT_APPEARANCE.look),
+    // Japanese Anime became Konosuba.
+    look: known(LOOKS, value?.look === "anime" ? "konosuba" : value?.look, DEFAULT_APPEARANCE.look),
+    character: known(CHARACTERS, value?.character, DEFAULT_APPEARANCE.character),
   };
 }
 
@@ -89,7 +103,7 @@ export function cacheAppearance(storage, appearance) {
  * didn't load either (a stale copy at start), Dusk goes on.
  */
 export async function applyAppearance(doc, appearance) {
-  const { look, accent } = normalizeAppearance(appearance);
+  const { look, accent, character } = normalizeAppearance(appearance);
   const links = [...doc.querySelectorAll("link[data-look]")];
   const chosen = links.find((link) => link.dataset.look === look);
   const switchTo = (on) => {
@@ -102,6 +116,9 @@ export async function applyAppearance(doc, appearance) {
   }
   switchTo(chosen);
   doc.documentElement.dataset.accent = accent;
+  // Konosuba's colors and effects follow the character.
+  if (look === "konosuba") doc.documentElement.dataset.character = character;
+  else delete doc.documentElement.dataset.character;
   return true;
 }
 

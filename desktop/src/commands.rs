@@ -255,15 +255,16 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, Str
     Ok(settings_dto(&state))
 }
 
-/// Use the color mode, accent and look with these ids.
+/// Use the color mode, accent, look and (Konosuba) character with these ids.
 #[tauri::command]
 pub async fn set_appearance(
     app: AppHandle,
     color_mode: String,
     accent: String,
     look: String,
+    character: String,
 ) -> Result<SettingsDto, String> {
-    let appearance = settings::parse_appearance(&color_mode, &accent, &look)?;
+    let appearance = settings::parse_appearance(&color_mode, &accent, &look, &character)?;
     let state = app.state::<AppState>();
     update_settings(&state, |settings| settings.appearance = appearance);
     backend::apply_color_mode(&app, appearance.color_mode);

@@ -261,9 +261,9 @@
       showOutput();
       return settingsDto();
     },
-    set_appearance: ({ colorMode, accent, look }) => {
+    set_appearance: ({ colorMode, accent, look, character }) => {
       if (params.has("saveFails")) throw "Couldn't save the settings: Access is denied. (os error 5)";
-      Object.assign(appearance, { colorMode, accent, look });
+      Object.assign(appearance, { colorMode, accent, look, character });
       return settingsDto();
     },
     pick_image: async () => {

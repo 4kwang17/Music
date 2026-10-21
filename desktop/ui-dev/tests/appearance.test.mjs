@@ -13,6 +13,7 @@ import {
 
 test("normalizeAppearance keeps known ids and replaces the rest", () => {
   assert.deepEqual(normalizeAppearance({ colorMode: "dark", accent: "teal", look: "dj" }), {
+    character: "megumin",
     colorMode: "dark",
     accent: "teal",
     look: "dj",
@@ -31,7 +32,7 @@ test("the stored copy survives broken or missing storage", () => {
   const memory = new Map();
   const storage = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
   cacheAppearance(storage, { colorMode: "light", accent: "rose", look: "vinyl" });
-  assert.deepEqual(readCachedAppearance(storage), { colorMode: "light", accent: "rose", look: "vinyl" });
+  assert.deepEqual(readCachedAppearance(storage), { colorMode: "light", accent: "rose", look: "vinyl", character: "megumin" });
   memory.set("music-player.appearance", "{not json");
   assert.deepEqual(readCachedAppearance(storage), DEFAULT_APPEARANCE);
 });
@@ -39,7 +40,7 @@ test("the stored copy survives broken or missing storage", () => {
 test("the lists hold exactly the spec's ids", () => {
   assert.deepEqual(
     LOOKS.map((l) => l.id),
-    ["dusk", "glass", "studio", "vinyl", "neon", "future", "dj", "material", "anime", "bluearchive"],
+    ["dusk", "glass", "studio", "vinyl", "neon", "future", "dj", "material", "konosuba", "bluearchive"],
   );
   assert.deepEqual(
     ACCENTS.map((a) => a.id),
@@ -51,4 +52,11 @@ test("showsLobby is only for Blue Archive with an image", () => {
   assert.equal(showsLobby("bluearchive", true), true);
   assert.equal(showsLobby("bluearchive", false), false);
   assert.equal(showsLobby("dusk", true), false);
+});
+
+test("normalizeAppearance moves Japanese Anime to Konosuba and fills the character", () => {
+  assert.deepEqual(normalizeAppearance({ colorMode: "dark", accent: "own", look: "anime" }),
+    { colorMode: "dark", accent: "own", look: "konosuba", character: "megumin" });
+  assert.equal(normalizeAppearance({ look: "konosuba", character: "aqua" }).character, "aqua");
+  assert.equal(normalizeAppearance({ look: "konosuba", character: "bard" }).character, "megumin");
 });

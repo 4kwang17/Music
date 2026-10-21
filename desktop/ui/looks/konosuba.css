@@ -1,0 +1,105 @@
+/* Konosuba: the Adventurers' Guild, in the colors of the chosen character
+   (Settings → Appearance → Character; <html data-character>). Megumin:
+   crimson and black; Aqua: water blue and white; Darkness: gold, steel and
+   navy. Nothing from the series is drawn or bundled: the names are labels,
+   the motifs are drawn here, and the picture is the person's own. */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+    "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --font-record: "Palatino Linotype", "Book Antiqua", Constantia, Georgia, "Yu Mincho", "Batang",
+    "AppleMyungjo", serif;
+  --font-numbers: var(--font-ui);
+
+  --radius-small: 4px;
+  --radius: 6px;
+  --radius-large: 8px;
+  --radius-dialog: 10px;
+
+  --select: color-mix(in srgb, var(--accent) 12%, transparent);
+  --menu-shadow: 0 10px 26px rgba(40, 24, 10, 0.18);
+  --backdrop: rgba(30, 18, 8, 0.4);
+  --thumb: #ffffff;
+  --thumb-ring: color-mix(in srgb, var(--accent) 40%, transparent);
+  --horizon: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, #d9b45a), var(--accent));
+
+  /* Megumin (the default): crimson on parchment */
+  --bg: #f3ead6;
+  --surface: #fbf5e6;
+  --raised: #ece0c4;
+  --line: #d8c6a0;
+  --text: #2b1d10;
+  --muted: #5e4a33;
+  --look-accent: #a3122a;
+  --look-on-accent: #ffffff;
+}
+
+/* Aqua: water blue on pale water */
+:root[data-character="aqua"] {
+  --bg: #e8f3fb;
+  --surface: #f7fbff;
+  --raised: #dcecf8;
+  --line: #b9d6ee;
+  --text: #0d2235;
+  --muted: #3e5a73;
+  --look-accent: #0b65a8;
+  --look-on-accent: #ffffff;
+}
+
+/* Darkness: gold on steel */
+:root[data-character="darkness"] {
+  --bg: #eceef2;
+  --surface: #f8f9fb;
+  --raised: #e1e4ea;
+  --line: #c4c9d3;
+  --text: #141a26;
+  --muted: #475166;
+  --look-accent: #7a5c0a;
+  --look-on-accent: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* Megumin at night: crimson on black */
+  :root {
+    --bg: #120a0c;
+    --surface: #1c1013;
+    --raised: #26161a;
+    --line: #3a2026;
+    --text: #f8eef0;
+    --muted: #c9a8ae;
+    --look-accent: #ff5470;
+    --look-on-accent: #1a0007;
+    --menu-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    --backdrop: rgba(0, 0, 0, 0.55);
+  }
+
+  :root[data-character="aqua"] {
+    --bg: #071726;
+    --surface: #0c2033;
+    --raised: #132b42;
+    --line: #1f3d5a;
+    --text: #e8f5ff;
+    --muted: #9fc0dc;
+    --look-accent: #5cc8ff;
+    --look-on-accent: #04121d;
+  }
+
+  :root[data-character="darkness"] {
+    --bg: #0b1120;
+    --surface: #111a2e;
+    --raised: #18243d;
+    --line: #26375a;
+    --text: #eef2fa;
+    --muted: #a7b4cc;
+    --look-accent: #e3b93c;
+    --look-on-accent: #1a1200;
+  }
+}
+
+.page-title,
+.np-title,
+.card-title,
+.folder-name,
+.dialog-title {
+  font-family: var(--font-record);
+}
