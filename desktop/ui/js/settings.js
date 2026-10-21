@@ -1,7 +1,7 @@
 // The Settings dialog: the appearance (color mode, accent, look) and whether
 // each grouped tab shows cards or a list. Choices apply as they're made.
 
-import { ACCENTS, CHARACTERS, LOOKS } from "./appearance.js";
+import { ACCENTS, LOOKS } from "./appearance.js";
 import { formatCount } from "./format.js";
 
 const TABS = ["albums", "artists", "genres", "playlists"];
@@ -50,7 +50,10 @@ function buildChoices(root) {
   if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
 }
 
-export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres, onChooseLobby, onRemoveLobby }) {
+export function createSettings(
+  root,
+  { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres, onGallery },
+) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
@@ -86,8 +89,27 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       });
     }
   });
-  $("lobby-choose").addEventListener("click", () => onChooseLobby());
-  $("lobby-remove").addEventListener("click", () => onRemoveLobby());
+  // The gallery row: Add…, and on each tile choose, ×, ✂ and Try again
+  // (Delete on a tile removes it).
+  $("gallery-add").addEventListener("click", () => onGallery.add());
+  const tiles = $("gallery-tiles");
+  tiles.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-act]");
+    const id = button?.closest("[data-id]")?.dataset.id;
+    if (!id || button.getAttribute("aria-disabled") === "true") return;
+    const act = button.dataset.act;
+    if (act === "choose") onGallery.choose(id);
+    else if (act === "remove") onGallery.remove(id);
+    else if (act === "cut") onGallery.cutout(id, button.getAttribute("aria-pressed") !== "true");
+    else if (act === "retry") onGallery.retry(id);
+  });
+  tiles.addEventListener("keydown", (event) => {
+    if (event.key !== "Delete") return;
+    const id = event.target.closest?.("button[data-act=choose]")?.closest("[data-id]")?.dataset.id;
+    if (!id) return;
+    event.preventDefault();
+    onGallery.remove(id);
+  });
   $("settings-close").addEventListener("click", close);
   $("find-genres").addEventListener("click", () => {
     close();
@@ -124,20 +146,84 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     $("find-genres").disabled = missing === 0 || busy;
   }
 
+  /** One tile of the gallery row (gallery.js's `galleryTiles`). */
+  function tileElement(tile) {
+    const li = document.createElement("li");
+    li.className = "gallery-tile";
+    li.dataset.id = tile.id;
+    li.dataset.cut = tile.cutState;
+    const choose = document.createElement("button");
+    choose.type = "button";
+    choose.className = "gallery-pick";
+    choose.dataset.act = "choose";
+    choose.setAttribute("aria-pressed", String(tile.chosen));
+    choose.setAttribute("aria-label", tile.status ? `${tile.label}, ${tile.status}` : tile.label);
+    if (tile.cutState === "cutting") choose.setAttribute("aria-disabled", "true");
+    choose.style.backgroundImage = `url("${tile.url}")`;
+    if (tile.chosen) choose.insertAdjacentHTML("beforeend", '<span class="gallery-check" aria-hidden="true">✓</span>');
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "gallery-remove";
+    remove.dataset.act = "remove";
+    remove.setAttribute("aria-label", `Remove ${tile.label.toLowerCase()}`);
+    remove.textContent = "×";
+    li.append(choose, remove);
+    if (tile.canToggle) {
+      const cut = document.createElement("button");
+      cut.type = "button";
+      cut.className = "gallery-cut";
+      cut.dataset.act = "cut";
+      cut.setAttribute("aria-pressed", String(tile.cutout));
+      cut.setAttribute("aria-label", `Cut out ${tile.label.toLowerCase()}`);
+      cut.title = "Cut out";
+      cut.textContent = "✂";
+      li.append(cut);
+    }
+    if (tile.status) {
+      const status = document.createElement("span");
+      status.className = "gallery-tile-status";
+      status.setAttribute("aria-hidden", "true");
+      status.textContent = tile.status;
+      li.append(status);
+    }
+    if (tile.cutState === "failed") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "gallery-retry";
+      retry.dataset.act = "retry";
+      retry.setAttribute("aria-label", `Try again to cut out ${tile.label.toLowerCase()}`);
+      retry.textContent = "Try again";
+      li.append(retry);
+    }
+    return li;
+  }
+
+  /** The gallery row's line about the model's download (the tiles stay as they are). */
+  function showGalleryStatus(status) {
+    $("gallery-status").textContent = status ?? "";
+  }
+
   /**
-   * The picture row: Blue Archive's "Lobby image" or Konosuba's "Picture of
-   * <character>" (`slot`), hidden for other looks; a preview, Change… and
-   * Remove once there is a picture (`has`).
+   * The gallery row: Blue Archive's lobby pictures or the Konosuba
+   * character's (`slot`), hidden for other looks; `label`, its `tiles`, and
+   * `status` (the model's download). `focus` names the tile (or "add") to
+   * focus after a change; otherwise focus stays on the tile it was on.
    */
-  function showLobby({ slot, has, url }) {
-    $("lobby-row").hidden = !slot;
-    const name = CHARACTERS.find((c) => c.id === slot)?.name;
-    $("lobby-label").textContent = name ? `Picture of ${name}` : "Lobby image";
-    const preview = $("lobby-preview");
-    preview.hidden = !has;
-    preview.style.backgroundImage = has && url ? `url("${url}")` : "";
-    $("lobby-choose").textContent = has ? "Change…" : "Choose image…";
-    $("lobby-remove").hidden = !has;
+  function showGallery({ slot, label, tiles: shown, status, focus }) {
+    $("gallery-row").hidden = !slot;
+    $("gallery-label").textContent = label;
+    showGalleryStatus(status);
+    const list = $("gallery-tiles");
+    const active = document.activeElement;
+    const was = list.contains(active) ? { id: active.closest("[data-id]")?.dataset.id, act: active.dataset.act } : null;
+    list.replaceChildren(...shown.map(tileElement));
+    const target = focus ?? (was && { id: was.id, act: was.act });
+    if (target === "add") $("gallery-add").focus();
+    else if (target) {
+      const tile = list.querySelector(`[data-id="${CSS.escape(target.id ?? target)}"]`);
+      const button = tile?.querySelector(`[data-act="${target.act ?? "choose"}"]`) ?? tile?.querySelector("[data-act=choose]");
+      button?.focus();
+    }
   }
 
   /** The Character row: only for Konosuba. */
@@ -160,12 +246,13 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     showCharacter,
     showLyricsProgress,
     showGenres,
-    showLobby,
+    showGallery,
+    showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
      *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and
      *  `genres` ({ missing: songs without a genre, busy: scanning or saving }) and
-     *  `lobby` ({ look, lobby: whether there is a lobby image, url }). */
-    open(views, appearance, sound, lyrics, genres, lobby) {
+     *  `gallery` (as `showGallery` takes it). */
+    open(views, appearance, sound, lyrics, genres, gallery) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
@@ -177,7 +264,7 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       $("lyrics-online").checked = lyrics.online;
       showLyricsProgress(lyrics.checked, lyrics.total);
       showGenres(genres);
-      showLobby(lobby);
+      showGallery(gallery);
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;

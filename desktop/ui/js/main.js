@@ -12,6 +12,7 @@ import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
+import { galleryLabel, galleryTiles, nextChosen } from "./gallery.js";
 import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
@@ -63,8 +64,9 @@ const state = {
   lyricsSettings: { online: true, checked: 0, total: 0 },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
-  pictures: new Set(), // the picture slots that have a picture (Blue Archive's lobby, Konosuba's characters)
-  lobbyVersion: null, // the photo version its address carries; null: the current one
+  // The looks' picture galleries by slot (Blue Archive's lobby, Konosuba's characters), as gallery.js reads them.
+  galleries: {},
+  modelStatus: "", // the cutout model's download, said in the gallery row
   shownSong: undefined, // the song the now-playing panel last showed
 };
 
@@ -220,50 +222,79 @@ const settings = createSettings(document, {
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
   onFindGenres: openFindGenres,
-  onChooseLobby: chooseLobby,
-  onRemoveLobby: removeLobby,
+  onGallery: {
+    add: addPictures,
+    choose: (id) => changeGallery("choose_picture", { id }),
+    remove: removePicture,
+    cutout: (id, on) => changeGallery("set_cutout", { id, on }),
+    retry: (id) => changeGallery("retry_cutout", { id }),
+  },
 });
 
-// The looks' pictures (Blue Archive's lobby image, Konosuba's characters)
+// The looks' pictures (Blue Archive's lobby, Konosuba's characters): a
+// gallery each, one picture shown
 
-/** The picture the current look and character use: its slot, whether there is one, its address. */
-function lobbySetting() {
+/** A picture's address; it changes when the picture switches between its cutout and its original. */
+const pictureAddress = (slot) => (item) => pictureUrl(`${slot}/${item.id}`, item.cutout && item.cut ? "cut" : "original");
+
+/** The gallery the current look and character use (its slot; none for other looks). */
+function currentGallery() {
   const slot = pictureSlot(state.appearance.look, state.appearance.character);
-  const url = slot && pictureUrl(slot, state.lobbyVersion ?? photoVersion());
-  return { slot, has: Boolean(slot) && state.pictures.has(slot), url };
+  return { slot, gallery: slot ? state.galleries[slot] : undefined };
 }
 
-/** Show the current look's picture, or none. */
+/** The gallery row as Settings shows it; `focus` as `showGallery` takes it. */
+function gallerySetting(focus) {
+  const { slot, gallery } = currentGallery();
+  return {
+    slot,
+    label: slot ? galleryLabel(slot) : "",
+    tiles: slot ? galleryTiles(gallery, pictureAddress(slot)) : [],
+    status: state.modelStatus,
+    focus,
+  };
+}
+
+/** Show the current look's chosen picture, or none. */
 function applyLobby() {
   const root = document.documentElement;
-  const { has, url } = lobbySetting();
-  root.classList.toggle("has-lobby", has);
-  if (has) root.style.setProperty("--lobby", `url("${url}")`);
+  const { slot, gallery } = currentGallery();
+  const chosen = gallery?.items.find((item) => item.id === gallery.chosen);
+  root.classList.toggle("has-lobby", Boolean(chosen));
+  if (chosen) root.style.setProperty("--lobby", `url("${pictureAddress(slot)(chosen)}")`);
   else root.style.removeProperty("--lobby");
 }
 
-async function chooseLobby() {
-  const { slot } = lobbySetting();
-  if (!slot) return;
-  const imagePath = await run("pick_image");
-  if (!imagePath) return;
-  const version = await run("set_lobby_image", { slot, imagePath });
-  if (version == null) return;
-  state.pictures.add(slot);
-  state.lobbyVersion = version;
+/** Keep `gallery` as `slot`'s and show it. */
+function setGallery(slot, gallery, focus) {
+  state.galleries = { ...state.galleries, [slot]: gallery };
   applyLobby();
-  settings.showLobby(lobbySetting());
+  settings.showGallery(gallerySetting(focus));
 }
 
-async function removeLobby() {
-  const { slot } = lobbySetting();
+async function addPictures() {
+  const { slot } = currentGallery();
   if (!slot) return;
-  const version = await run("remove_lobby_image", { slot });
-  if (version == null) return;
-  state.pictures.delete(slot);
-  state.lobbyVersion = version;
-  applyLobby();
-  settings.showLobby(lobbySetting());
+  const paths = await run("pick_images");
+  if (!paths?.length) return;
+  const gallery = await run("add_pictures", { slot, paths });
+  if (!gallery) return;
+  for (const message of gallery.skipped ?? []) toast(message);
+  setGallery(slot, gallery);
+}
+
+/** Run a gallery command on picture `args.id` of the current gallery and show the result. */
+async function changeGallery(command, args, focus) {
+  const { slot } = currentGallery();
+  if (!slot) return;
+  const gallery = await run(command, { slot, ...args });
+  if (gallery) setGallery(slot, gallery, focus);
+}
+
+/** Remove a picture; focus moves to the next tile, else the previous, else Add…. */
+function removePicture(id) {
+  const items = currentGallery().gallery?.items ?? [];
+  return changeGallery("remove_picture", { id }, nextChosen(items, id, id) ?? "add");
 }
 
 // Find genres
@@ -437,7 +468,7 @@ async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
   state.views = loaded.views;
-  state.pictures = new Set(loaded.pictures ?? []);
+  state.galleries = loaded.pictures ?? {};
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
@@ -457,7 +488,7 @@ async function setAppearance(appearance, { cache = true } = {}) {
   applyLobby();
   // The rows in Settings that depend on the look
   settings.showCharacter(next.look);
-  settings.showLobby(lobbySetting());
+  settings.showGallery(gallerySetting());
   // Looks set the rows' height (Blue Archive's task cards are taller).
   tracklist.relayout();
   pageList.relayout();
@@ -1062,7 +1093,7 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
-  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), lobbySetting());
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -1231,6 +1262,11 @@ async function start() {
     }),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
+    listen("picture-changed", ({ slot, gallery }) => setGallery(slot, gallery)),
+    listen("cutout-model", ({ state: model, progress }) => {
+      state.modelStatus = model === "downloading" ? `Downloading the cutout model… ${Math.floor(progress * 100)}%` : "";
+      settings.showGalleryStatus(state.modelStatus);
+    }),
     listen("playlists-changed", loadPlaylists),
   ]);
   watchDrops();

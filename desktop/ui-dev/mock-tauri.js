@@ -111,7 +111,7 @@
     lyricsOnline,
     lyricsChecked: 812,
     lyricsTotal: 5031,
-    pictures: [...pictures],
+    pictures: structuredClone(galleries),
   });
   const FOUND = [
     { id: 11, title: "Far Away", artist: "Someone", album: "Long", durationMs: 400000, synced: true,
@@ -130,12 +130,49 @@
   };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
-  // ?lobby starts with Blue Archive's lobby image (and ?pictures=megumin,aqua
-  // with Konosuba's); ?lobbyFails makes choosing one fail.
-  const pictures = new Set([
+  // The picture galleries: ?lobby starts Blue Archive's with a picture (and
+  // ?pictures=megumin,aqua Konosuba's). Added pictures are cut out 300 ms
+  // later (?cutFails: the cut fails; ?modelProgress: the model downloads
+  // first); ?addFails makes adding fail.
+  const galleries = Object.fromEntries(
+    ["bluearchive", "megumin", "aqua", "darkness"].map((slot) => [slot, { slot, chosen: null, items: [] }]),
+  );
+  let pictureCount = 0;
+  const newPicture = (slot, state) => {
+    const id = `p${String(++pictureCount).padStart(7, "0")}`;
+    galleries[slot].items.push({ id, cutout: false, cut: false, state, error: null });
+    galleries[slot].chosen ??= id;
+    return id;
+  };
+  for (const slot of [
     ...(params.has("lobby") ? ["bluearchive"] : []),
     ...(params.get("pictures")?.split(",").filter(Boolean) ?? []),
-  ]);
+  ]) {
+    newPicture(slot, "ready");
+  }
+  const pictureItem = (slot, id) => {
+    const item = galleries[slot]?.items.find((it) => it.id === id);
+    if (!item) throw "That picture is gone";
+    return item;
+  };
+  let modelReady = !params.has("modelProgress");
+  const cutLater = (slot, id, { fails = params.has("cutFails") } = {}) => {
+    let wait = 300;
+    if (!modelReady) {
+      modelReady = true;
+      emit("cutout-model", { state: "downloading", progress: 0, error: null });
+      setTimeout(() => emit("cutout-model", { state: "downloading", progress: 0.42, error: null }), 100);
+      setTimeout(() => emit("cutout-model", { state: "ready", progress: 1, error: null }), 1000);
+      wait = 1300;
+    }
+    setTimeout(() => {
+      const item = galleries[slot].items.find((it) => it.id === id);
+      if (!item) return;
+      if (fails) Object.assign(item, { state: "failed", error: "Couldn't download the cutout model: offline" });
+      else Object.assign(item, { state: "ready", error: null, cut: true, cutout: true });
+      emit("picture-changed", { slot, gallery: structuredClone(galleries[slot]) });
+    }, wait);
+  };
   const photos = {
     artists: new Set(params.has("artistPhoto") ? [photoKey(params.get("artistPhoto"))] : []),
     genres: new Set(),
@@ -274,14 +311,43 @@
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
       return params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg";
     },
-    set_lobby_image: ({ slot }) => {
-      if (params.has("lobbyFails")) throw "Couldn't open that image: The image format could not be determined";
-      pictures.add(slot);
-      return ++photoVersion;
+    pick_images: async () => {
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
+      return params.has("pickCancel") ? [] : ["C:\\Pictures\\one.png", "C:\\Pictures\\two.jpg"];
     },
-    remove_lobby_image: ({ slot }) => {
-      pictures.delete(slot);
-      return ++photoVersion;
+    add_pictures: ({ slot, paths }) => {
+      if (params.has("addFails")) throw "Couldn't open that image: The image format could not be determined";
+      const gallery = galleries[slot];
+      const skipped = [];
+      for (const _ of paths) {
+        if (gallery.items.length >= 50) {
+          skipped.push("A gallery holds up to 50 pictures");
+          break;
+        }
+        cutLater(slot, newPicture(slot, "cutting"));
+      }
+      return { ...structuredClone(gallery), ...(skipped.length ? { skipped } : {}) };
+    },
+    remove_picture: ({ slot, id }) => {
+      const gallery = galleries[slot];
+      const at = gallery.items.indexOf(pictureItem(slot, id));
+      gallery.items.splice(at, 1);
+      if (gallery.chosen === id) gallery.chosen = (gallery.items[at] ?? gallery.items[at - 1])?.id ?? null;
+      return structuredClone(gallery);
+    },
+    choose_picture: ({ slot, id }) => {
+      pictureItem(slot, id);
+      galleries[slot].chosen = id;
+      return structuredClone(galleries[slot]);
+    },
+    set_cutout: ({ slot, id, on }) => {
+      pictureItem(slot, id).cutout = on;
+      return structuredClone(galleries[slot]);
+    },
+    retry_cutout: ({ slot, id }) => {
+      Object.assign(pictureItem(slot, id), { state: "cutting", error: null });
+      cutLater(slot, id, { fails: false });
+      return structuredClone(galleries[slot]);
     },
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
@@ -482,6 +548,12 @@
     '<path d="M16 38q14-6 28 0l4 46H12z" fill="#1d6fd1"/><path d="M12 84h36l6 26H6z" fill="#173d73"/>' +
     '<rect x="20" y="110" width="7" height="28" fill="#f2d3c2"/><rect x="33" y="110" width="7" height="28" fill="#f2d3c2"/></svg>';
 
+  // Each picture its own coat color, so the harness can tell them apart.
+  const lobbySvg = (path) => {
+    const hue = [...path].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 0);
+    return LOBBY_SVG.replace("#1d6fd1", `hsl(${hue} 70% 47%)`);
+  };
+
   const dropHandlers = [];
   window.__mockDrop = (payload) => dropHandlers.forEach((handler) => handler({ payload }));
 
@@ -504,7 +576,7 @@
       convertFileSrc: (path, protocol) =>
         protocol === "artwork"
           ? path.startsWith("picture/")
-            ? `data:image/svg+xml,${encodeURIComponent(LOBBY_SVG)}#${path}`
+            ? `data:image/svg+xml,${encodeURIComponent(lobbySvg(path))}#${path}`
             : artworkUrl(path)
           : coverUrl(Number(path)),
     },

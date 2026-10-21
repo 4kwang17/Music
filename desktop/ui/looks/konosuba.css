@@ -233,15 +233,25 @@
 /* ---- The Adventurers' Guild (wide windows) ---- */
 
 @media (min-width: 981px) {
+  /* The card and the quest log on the left, the quest board in the middle,
+     and the person's picture of the character on the right (when there is one) */
   .app {
-    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-columns: 360px minmax(0, 1fr);
     grid-template-rows: 56px minmax(0, 1fr) 84px;
     grid-template-areas:
       "top top"
-      "library panel"
+      "panel library"
       "player player";
     position: relative;
     isolation: isolate;
+  }
+
+  .has-lobby .app {
+    grid-template-columns: 360px minmax(0, 1fr) 320px;
+    grid-template-areas:
+      "top top top"
+      "panel library picture"
+      "player player player";
   }
 
   /* The guild's sign board (no words on it) */
@@ -303,7 +313,7 @@
     gap: 14px;
     overflow: hidden;
     padding: 16px;
-    border-left: 3px solid rgba(0, 0, 0, 0.35);
+    border-right: 3px solid rgba(0, 0, 0, 0.35);
     background: var(--wood);
   }
 
@@ -436,17 +446,20 @@
     outline-color: var(--accent);
   }
 
-  /* The person's picture of the chosen character, in front of the guild's
-     wall, behind the card and the quest log */
+  /* The person's picture of the chosen character, standing on the counter
+     in its own column, as tall as the column */
   .has-lobby .app::before {
     content: "";
     position: absolute;
     z-index: 1;
+    top: 56px;
     right: 0;
     bottom: 84px;
-    width: 380px;
-    height: min(70vh, calc(100vh - 140px));
-    background: var(--lobby) no-repeat right bottom / contain;
+    width: 320px;
+    border-left: 3px solid rgba(0, 0, 0, 0.35);
+    background:
+      var(--lobby) no-repeat center bottom / contain,
+      var(--wood);
     pointer-events: none;
   }
 

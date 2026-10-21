@@ -14,6 +14,10 @@ use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
+use crate::cutout::{OrtSegmenter, Segmenter};
+use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
+use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
+use crate::pictures::Pictures;
 use crate::genres::{self, GenreFinder};
 use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
@@ -59,6 +63,10 @@ pub struct AppState {
     pub lyrics: Lyricist,
     /// Looks genres up for Find genres.
     pub genres: Arc<GenreFinder>,
+    /// The looks' picture galleries (pictures.rs).
+    pub pictures: Arc<Pictures>,
+    /// Cuts the galleries' pictures out in the background (cutter.rs).
+    pub cutter: Cutter,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -290,6 +298,12 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         config_dir,
     };
     let settings = settings::load(&paths.settings_file);
+    let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
+    let paths_models = paths.cache_dir.join("models");
+    // Earlier versions kept one picture per look; they become each gallery's first.
+    if let Err(e) = pictures.migrate(&paths.config_dir) {
+        eprintln!("pictures: {e}");
+    }
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
@@ -326,6 +340,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         playlists: RwLock::new(Playlists::default()),
         lyrics: start_lyrics(app, &lyrics_cache),
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
+        cutter: start_cutter(app, &pictures, paths_models),
+        pictures,
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
@@ -598,10 +614,60 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
     response.expect("static response parts are valid")
 }
 
+/// What the cutout worker says, sent to the window as events.
+struct WindowNotify(AppHandle);
+
+#[derive(Clone, Serialize)]
+struct PictureChanged {
+    slot: String,
+    gallery: GalleryDto,
+}
+
+#[derive(Clone, Serialize)]
+struct CutoutModel<'a> {
+    state: &'a str,
+    progress: f64,
+    error: Option<&'a str>,
+}
+
+impl Notify for WindowNotify {
+    fn picture_changed(&self, slot: &str) {
+        let Some(state) = self.0.try_state::<AppState>() else { return };
+        if let Ok(gallery) = state.cutter.gallery(slot) {
+            let _ = self.0.emit("picture-changed", PictureChanged { slot: slot.to_string(), gallery });
+        }
+    }
+
+    fn model(&self, state: &str, progress: f64, error: Option<&str>) {
+        let _ = self.0.emit("cutout-model", CutoutModel { state, progress, error });
+    }
+}
+
+/// Start the cutout worker; the model downloads into `models` the first time
+/// a picture needs cutting.
+fn start_cutter(app: &AppHandle, pictures: &Arc<Pictures>, models: PathBuf) -> Cutter {
+    let make: MakeSegmenter = Box::new(move |progress| {
+        let file = model::ensure_model(&models, MODEL_URL, MODEL_SIZE, MODEL_SHA256, progress)?;
+        Ok(Box::new(OrtSegmenter::load(&file)?) as Box<dyn Segmenter>)
+    });
+    Cutter::start(Arc::clone(pictures), make, Arc::new(WindowNotify(app.clone())))
+}
+
+/// Tells nobody (tests).
+#[cfg(test)]
+pub(crate) struct Silent;
+
+#[cfg(test)]
+impl Notify for Silent {
+    fn picture_changed(&self, _slot: &str) {}
+    fn model(&self, _state: &str, _progress: f64, _error: Option<&str>) {}
+}
+
 /// App state for tests: `library` loaded as scan `generation`, from its root,
 /// and no sound output.
 #[cfg(test)]
 pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
+    let pictures = Arc::new(Pictures::new(std::env::temp_dir().join("music-test-pictures-unused")));
     AppState {
         engine: Mutex::new(None),
         root: Mutex::new(Some(library.root.clone())),
@@ -623,6 +689,8 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             Box::new(|_| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
+        pictures: Arc::clone(&pictures),
+        cutter: Cutter::start(pictures, Box::new(|_| Err("no model in tests".into())), Arc::new(Silent)),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

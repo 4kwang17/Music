@@ -2,6 +2,7 @@
 //! the main thread; engine operations go through [`with_engine`], which also
 //! reports the new state.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -17,8 +18,10 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::cutout::is_transparent;
+use crate::cutter::GalleryDto;
 use crate::genres::{GenreFound, GenreQuery};
-use crate::lobby;
+use crate::pictures;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -231,8 +234,8 @@ pub struct SettingsDto {
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
-    /// The picture slots that have a picture (lobby.rs).
-    pub pictures: Vec<String>,
+    /// The looks' picture galleries, by slot (pictures.rs).
+    pub pictures: BTreeMap<String, GalleryDto>,
 }
 
 fn settings_dto(state: &AppState) -> SettingsDto {
@@ -246,10 +249,9 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_online: settings.lyrics_online,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
-        pictures: lobby::SLOTS
+        pictures: pictures::SLOTS
             .iter()
-            .filter(|slot| lobby::picture_file(&state.paths.config_dir, slot).is_ok_and(|f| f.is_file()))
-            .map(|slot| slot.to_string())
+            .filter_map(|slot| state.cutter.gallery(slot).ok().map(|gallery| (slot.to_string(), gallery)))
             .collect(),
     }
 }
@@ -445,25 +447,94 @@ pub async fn find_genre(
     tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
 }
 
-/// Make the image at `image_path` the picture in `slot` (lobby.rs). Returns the new photo version.
+/// Pick images for a gallery (several; none when cancelled).
 #[tauri::command]
-pub async fn set_lobby_image(app: AppHandle, slot: String, image_path: String) -> Result<u64, String> {
-    let file = lobby::picture_file(&app.state::<AppState>().paths.config_dir, &slot)?;
-    tauri::async_runtime::spawn_blocking(move || lobby::save_lobby(&file, Path::new(&image_path)))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok(next_photo_version(&app.state::<AppState>()))
+pub async fn pick_images(app: AppHandle) -> Result<Vec<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+        .blocking_pick_files();
+    Ok(picked
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .map(|path| path.display().to_string())
+        .collect())
 }
 
-/// Remove the picture in `slot`. Returns the new photo version.
+/// Add the images at `paths` to `slot`'s gallery, in order, and cut them out
+/// in the background. Images that can't be read (or don't fit) are skipped
+/// and said in `skipped`; an error only when none was added.
 #[tauri::command]
-pub async fn remove_lobby_image(state: State<'_, AppState>, slot: String) -> Result<u64, String> {
-    lobby::remove_lobby(&lobby::picture_file(&state.paths.config_dir, &slot)?)?;
-    Ok(next_photo_version(&state))
+pub async fn add_pictures(app: AppHandle, slot: String, paths: Vec<String>) -> Result<GalleryDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut skipped = Vec::new();
+        let mut added = 0;
+        for path in &paths {
+            let png = match music_core::artwork::prepare_lobby(Path::new(path)) {
+                Ok(png) => png,
+                Err(e) => {
+                    skipped.push(format!("{e:#}"));
+                    continue;
+                }
+            };
+            let id = match state.pictures.add(&slot, &png) {
+                Ok(id) => id,
+                Err(e) => {
+                    // Full (or unwritable): the rest won't fit either.
+                    skipped.push(e);
+                    break;
+                }
+            };
+            added += 1;
+            let see_through = image::load_from_memory(&png).is_ok_and(|img| is_transparent(&img.to_rgba8()));
+            if !see_through {
+                state.cutter.queue(&slot, &id);
+            }
+        }
+        if added == 0 && !skipped.is_empty() {
+            return Err(skipped.join("\n"));
+        }
+        let mut gallery = state.cutter.gallery(&slot)?;
+        gallery.skipped = skipped;
+        Ok(gallery)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn next_photo_version(state: &AppState) -> u64 {
-    state.photo_version.fetch_add(1, Ordering::SeqCst) + 1
+/// Remove picture `id` from `slot`'s gallery.
+#[tauri::command]
+pub async fn remove_picture(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+    state.pictures.remove(&slot, &id)?;
+    state.cutter.forget(&slot, &id);
+    state.cutter.gallery(&slot)
+}
+
+/// Show picture `id` of `slot`'s gallery.
+#[tauri::command]
+pub async fn choose_picture(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+    state.pictures.choose(&slot, &id)?;
+    state.cutter.gallery(&slot)
+}
+
+/// Show picture `id`'s cutout (`on`) or its original.
+#[tauri::command]
+pub async fn set_cutout(state: State<'_, AppState>, slot: String, id: String, on: bool) -> Result<GalleryDto, String> {
+    state.pictures.set_cutout(&slot, &id, on)?;
+    state.cutter.gallery(&slot)
+}
+
+/// Cut picture `id` out again (after a failed or interrupted cut).
+#[tauri::command]
+pub async fn retry_cutout(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+    if !state.pictures.load(&slot)?.items.iter().any(|item| item.id == id) {
+        return Err("That picture is gone".into());
+    }
+    state.cutter.queue(&slot, &id);
+    state.cutter.gallery(&slot)
 }
 
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
@@ -675,11 +746,20 @@ mod tests {
     fn settings_dto_lists_pictures() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = crate::backend::test_state(Library::default(), 1);
-        state.paths.config_dir = dir.path().to_path_buf();
-        assert!(settings_dto(&state).pictures.is_empty());
-        std::fs::write(dir.path().join("lobby.png"), b"png").unwrap();
-        std::fs::write(dir.path().join("picture-darkness.png"), b"png").unwrap();
-        assert_eq!(settings_dto(&state).pictures, ["bluearchive", "darkness"]);
+        let pictures = Arc::new(crate::pictures::Pictures::new(dir.path().join("pictures")));
+        state.cutter = crate::cutter::Cutter::start(
+            Arc::clone(&pictures),
+            Box::new(|_| Err("no model".into())),
+            Arc::new(crate::backend::Silent),
+        );
+        state.pictures = Arc::clone(&pictures);
+        let png = music_core::testutil::solid_png(4, [1, 2, 3]);
+        let id = pictures.add("darkness", &png).unwrap();
+        let dto = settings_dto(&state).pictures;
+        assert_eq!(dto.keys().collect::<Vec<_>>(), ["aqua", "bluearchive", "darkness", "megumin"]);
+        assert!(dto["bluearchive"].items.is_empty() && dto["bluearchive"].chosen.is_none());
+        assert_eq!(dto["darkness"].chosen.as_deref(), Some(id.as_str()));
+        assert_eq!(dto["darkness"].items[0].state, "ready");
     }
 
     #[test]

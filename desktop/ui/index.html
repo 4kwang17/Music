@@ -323,14 +323,14 @@
               <label><input type="radio" name="character" value="darkness" /> Darkness</label>
             </div>
           </div>
-          <div class="setting-row lobby-row" id="lobby-row" hidden>
-            <span id="lobby-label">Lobby image</span>
-            <div class="lobby-choice">
-              <span class="lobby-preview" id="lobby-preview" aria-hidden="true" hidden></span>
-              <button class="button-secondary" id="lobby-choose" type="button" aria-describedby="lobby-label">Choose image…</button>
-              <button class="button-secondary" id="lobby-remove" type="button" aria-describedby="lobby-label" hidden>Remove</button>
+          <div class="setting-row gallery-row" id="gallery-row" hidden>
+            <span id="gallery-label">Lobby pictures</span>
+            <div class="gallery">
+              <ul class="gallery-tiles" id="gallery-tiles" aria-labelledby="gallery-label"></ul>
+              <button class="button-secondary gallery-add" id="gallery-add" type="button" aria-describedby="gallery-label">Add…</button>
             </div>
-            <p class="setting-help" id="lobby-help">Kept on this PC only. Transparent PNGs look best.</p>
+            <p class="gallery-status" id="gallery-status" aria-live="polite"></p>
+            <p class="setting-help" id="gallery-help">Kept on this PC only. Pictures are cut out automatically; already transparent ones are kept as they are.</p>
           </div>
         </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>
