@@ -67,7 +67,7 @@
   const views = { albums: "cards", artists: "cards", genres: "list", playlists: "cards" };
   // ?appearance=<json> (e.g. {"look":"dj","accent":"teal"}) is the saved appearance;
   // ?saveFails makes set_appearance fail.
-  const appearance = { colorMode: "system", accent: "own", look: "dusk", ...JSON.parse(params.get("appearance") ?? "{}") };
+  const appearance = { colorMode: "system", accent: "own", look: "material", ...JSON.parse(params.get("appearance") ?? "{}") };
   // ?lossless starts with Lossless on; ?losslessFallback makes every song fall back to the shared
   // output; ?noLossless is a system without exclusive output (a Mac).
   let lossless = params.has("lossless");

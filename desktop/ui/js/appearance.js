@@ -24,7 +24,6 @@ export const ACCENTS = [
 ];
 
 export const LOOKS = [
-  { id: "dusk", name: "Dusk" },
   { id: "glass", name: "Glass" },
   { id: "studio", name: "Studio" },
   { id: "vinyl", name: "Vinyl" },
@@ -46,7 +45,7 @@ export const CHARACTERS = [
 export const DEFAULT_APPEARANCE = Object.freeze({
   colorMode: "system",
   accent: "own",
-  look: "dusk",
+  look: "material",
   character: "megumin",
 });
 
@@ -59,7 +58,7 @@ export function normalizeAppearance(value) {
   return {
     colorMode: known(COLOR_MODES, value?.colorMode, DEFAULT_APPEARANCE.colorMode),
     accent: known(ACCENTS, value?.accent, DEFAULT_APPEARANCE.accent),
-    // Japanese Anime became Konosuba.
+    // Japanese Anime became Konosuba; Dusk was removed, so it falls to Material Grey.
     look: known(LOOKS, value?.look === "anime" ? "konosuba" : value?.look, DEFAULT_APPEARANCE.look),
     character: known(CHARACTERS, value?.character, DEFAULT_APPEARANCE.character),
   };
@@ -98,14 +97,14 @@ export function cacheAppearance(storage, appearance) {
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(normalizeAppearance(appearance)));
   } catch {
-    // Without storage the next start shows Dusk until the settings arrive.
+    // Without storage the next start shows Material Grey until the settings arrive.
   }
 }
 
 /**
  * Switch on the look and accent of `appearance`. Resolves to false, changing
  * nothing, when the look's stylesheet didn't load; then, if the look that's on
- * didn't load either (a stale copy at start), Dusk goes on.
+ * didn't load either (a stale copy at start), Material Grey goes on.
  */
 export async function applyAppearance(doc, appearance) {
   const { look, accent, character } = normalizeAppearance(appearance);
@@ -116,7 +115,7 @@ export async function applyAppearance(doc, appearance) {
   };
   if (!(await arrived(chosen))) {
     const on = links.find((link) => link.media === "all");
-    if (!(await arrived(on))) switchTo(links.find((link) => link.dataset.look === "dusk"));
+    if (!(await arrived(on))) switchTo(links.find((link) => link.dataset.look === "material"));
     return false;
   }
   switchTo(chosen);
