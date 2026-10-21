@@ -151,6 +151,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     });
   }
   closeButton.addEventListener("click", () => closeView());
+  cover.addEventListener("click", () => closeView());
 
   /**
    * Where the full view grows from: the picture it was opened from, else the lyrics in the panel,

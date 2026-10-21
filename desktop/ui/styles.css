@@ -769,8 +769,8 @@ img:not([hidden]) + .cover-placeholder {
   height: 56px;
 }
 
-/* The playing cover opens the full-window lyrics; a sign of that shows on hover. */
-.np-cover-expand {
+/* The playing cover opens the full-window lyrics, and the big cover closes them; a sign of that shows on hover. */
+.cover-hint {
   position: absolute;
   right: 10px;
   bottom: 10px;
@@ -787,12 +787,14 @@ img:not([hidden]) + .cover-placeholder {
   transition: opacity 0.15s;
 }
 
-.np-cover:hover .np-cover-expand,
-.np-cover:focus-visible .np-cover-expand {
+.np-cover:hover .cover-hint,
+.np-cover:focus-visible .cover-hint,
+.lv-cover:hover .cover-hint,
+.lv-cover:focus-visible .cover-hint {
   opacity: 1;
 }
 
-.np-cover-expand .icon {
+.cover-hint .icon {
   width: 16px;
   height: 16px;
 }
