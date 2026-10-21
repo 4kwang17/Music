@@ -51,6 +51,11 @@ export function normalizeAppearance(value) {
   };
 }
 
+/** Whether the window shows the person's lobby image: only Blue Archive does. */
+export function showsLobby(look, lobby) {
+  return look === "bluearchive" && Boolean(lobby);
+}
+
 /** The window's storage, or null where even reaching it throws (blocked). */
 export function windowStorage() {
   try {

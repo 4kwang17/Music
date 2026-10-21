@@ -280,6 +280,17 @@ button {
   position: relative;
 }
 
+/* Looks may make rows taller (--row-height) and show covers (--row-covers: 1)
+   with a ▶ to play; see tracklist.js. */
+.tl-scroll {
+  --row-height: 32px;
+}
+
+.row .cover,
+.row .go {
+  display: none;
+}
+
 .tl-rows {
   position: absolute;
   inset: 0 0 auto 0;
@@ -1229,6 +1240,13 @@ img:not([hidden]) + .cover-placeholder {
   font-size: 15px;
 }
 
+/* Shown only by looks that draw them (Blue Archive): the lobby image beside
+   the lyrics, and a chat strip over them. */
+.lv-lobby,
+.lv-chathead {
+  display: none;
+}
+
 /* Liquid glass: a translucent pane with a bright rim and a soft highlight */
 .lv-glass {
   position: relative;
@@ -1857,6 +1875,24 @@ img:not([hidden]) + .cover-placeholder {
 .switch-row {
   grid-template-columns: 1fr auto;
   align-items: center;
+}
+
+/* Settings → Appearance → Lobby image (Blue Archive only) */
+.lobby-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-preview {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-small);
+  background: var(--raised) center / contain no-repeat;
+}
+
+.lobby-preview[hidden] {
+  display: none;
 }
 
 .setting-help {

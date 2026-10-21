@@ -250,6 +250,9 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     setTrack(track) {
       $("lv-title").textContent = track?.title ?? "";
       $("lv-artist").textContent = track ? (track.artist ?? "Unknown artist") : "";
+      // The chat strip some looks draw over the lyrics (Blue Archive's MomoTalk)
+      $("lv-chat-title").textContent = $("lv-title").textContent;
+      $("lv-chat-artist").textContent = $("lv-artist").textContent;
     },
     /** The full view's picture: the first of `urls` that loads (the song's cover, then its album's), else none. */
     setCover(urls) {

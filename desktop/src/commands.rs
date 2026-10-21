@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use music_core::artwork::photo_key;
@@ -17,6 +18,7 @@ use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::genres::{GenreFound, GenreQuery};
+use crate::lobby;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -229,6 +231,8 @@ pub struct SettingsDto {
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
+    /// Whether there is a lobby image (lobby.rs).
+    pub lobby: bool,
 }
 
 fn settings_dto(state: &AppState) -> SettingsDto {
@@ -242,6 +246,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_online: settings.lyrics_online,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
+        lobby: state.paths.lobby_file.is_file(),
     }
 }
 
@@ -433,6 +438,27 @@ pub async fn find_genre(
 ) -> Result<Option<GenreFound>, String> {
     let finder = Arc::clone(&state.genres);
     tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
+}
+
+/// Make the image at `image_path` the lobby image. Returns the new photo version.
+#[tauri::command]
+pub async fn set_lobby_image(app: AppHandle, image_path: String) -> Result<u64, String> {
+    let file = app.state::<AppState>().paths.lobby_file.clone();
+    tauri::async_runtime::spawn_blocking(move || lobby::save_lobby(&file, Path::new(&image_path)))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(next_photo_version(&app.state::<AppState>()))
+}
+
+/// Remove the lobby image. Returns the new photo version.
+#[tauri::command]
+pub async fn remove_lobby_image(state: State<'_, AppState>) -> Result<u64, String> {
+    lobby::remove_lobby(&state.paths.lobby_file)?;
+    Ok(next_photo_version(&state))
+}
+
+fn next_photo_version(state: &AppState) -> u64 {
+    state.photo_version.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
@@ -629,7 +655,7 @@ fn update_settings(state: &AppState, change: impl FnOnce(&mut backend::Settings)
     change(&mut lock(&state.settings));
     state
         .settings_dirty
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .store(true, Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -639,6 +665,16 @@ mod tests {
     use super::*;
 
     use crate::lyrics::{Found, Source};
+
+    #[test]
+    fn settings_dto_reports_the_lobby() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = crate::backend::test_state(Library::default(), 1);
+        state.paths.lobby_file = dir.path().join("lobby.png");
+        assert!(!settings_dto(&state).lobby);
+        std::fs::write(&state.paths.lobby_file, b"png").unwrap();
+        assert!(settings_dto(&state).lobby);
+    }
 
     #[test]
     fn lyrics_dto_maps_each_state() {

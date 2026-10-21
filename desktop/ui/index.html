@@ -213,6 +213,7 @@
       <div class="lv-backdrop" aria-hidden="true"></div>
       <div class="lv-stage">
         <div class="lv-side">
+          <div class="lv-lobby" aria-hidden="true"></div>
           <button class="lv-cover" id="lv-cover-button" type="button" aria-label="Close lyrics" title="Close (Esc)">
             <img id="lv-cover" alt="" hidden />
             <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
@@ -224,6 +225,10 @@
           </div>
         </div>
         <div class="lv-glass">
+          <div class="lv-chathead" aria-hidden="true">
+            <span class="lv-chat-title" id="lv-chat-title"></span>
+            <span class="lv-chat-artist" id="lv-chat-artist"></span>
+          </div>
           <div class="lyrics-lines lv-lines" tabindex="0"></div>
         </div>
       </div>
@@ -305,6 +310,15 @@
           <div class="setting-row look-row">
             <span id="look-label">Look</span>
             <div class="look-tiles" id="look-tiles" role="radiogroup" aria-labelledby="look-label"></div>
+          </div>
+          <div class="setting-row lobby-row" id="lobby-row" hidden>
+            <span id="lobby-label">Lobby image</span>
+            <div class="lobby-choice">
+              <span class="lobby-preview" id="lobby-preview" aria-hidden="true" hidden></span>
+              <button class="button-secondary" id="lobby-choose" type="button" aria-describedby="lobby-label">Choose image…</button>
+              <button class="button-secondary" id="lobby-remove" type="button" aria-describedby="lobby-label" hidden>Remove</button>
+            </div>
+            <p class="setting-help" id="lobby-help">Kept on this PC only. Transparent PNGs look best.</p>
           </div>
         </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>

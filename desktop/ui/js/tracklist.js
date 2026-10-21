@@ -4,15 +4,38 @@
 // Rows are told apart by `key` (the song id unless given), so a playlist can
 // list a song twice; a row whose `id` is null is a song that wasn't found.
 // With `onMove`, rows given as movable can be dragged into another order.
+// The look sets the row height (--row-height on .tl-scroll) and whether rows
+// show their song's cover (--row-covers: 1, given to the cover cell as
+// --cover); see looks/bluearchive.css.
 
 import { formatTime } from "./format.js";
 import { cueOf } from "./groups.js";
 
-export const ROW_HEIGHT = 32;
+const DEFAULT_ROW_HEIGHT = 32;
 const OVERSCAN = 6;
 const DRAG_START = 4; // px a press moves before it's a drag rather than a click
-const DRAG_EDGE = ROW_HEIGHT; // dragging this near the top or bottom scrolls
 const DRAG_SCROLL = 12; // px per frame
+
+/** The rows to draw, view[first..last), for a scroll position: those in view plus `overscan` either side. */
+export function rowRange(scrollTop, viewport, count, rowHeight, overscan = OVERSCAN) {
+  return {
+    first: Math.max(0, Math.floor(scrollTop / rowHeight) - overscan),
+    last: Math.min(count, Math.ceil((scrollTop + viewport) / rowHeight) + overscan),
+  };
+}
+
+/** The scroll position that shows row `index`, moving as little as possible. */
+export function scrollToShow(index, rowHeight, scrollTop, viewport) {
+  const top = index * rowHeight;
+  if (top < scrollTop) return top;
+  if (top + rowHeight > scrollTop + viewport) return top + rowHeight - viewport;
+  return scrollTop;
+}
+
+/** The scroll position that keeps the first visible row on top when rows change height. */
+export function keepTopRow(scrollTop, oldHeight, newHeight) {
+  return Math.floor(scrollTop / oldHeight) * newHeight;
+}
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -37,7 +60,7 @@ function compareBy(key, dir) {
   };
 }
 
-export function createTrackList(root, { onPlay, onMenu, onMove }) {
+export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
   const head = root.querySelector(".tl-head");
   const scroller = root.querySelector(".tl-scroll");
   const spacer = root.querySelector(".tl-spacer");
@@ -54,6 +77,9 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   let currentId = null;
   let playing = false;
   let frame = 0;
+  let rowHeight = DEFAULT_ROW_HEIGHT;
+  let covers = false; // rows show their song's cover
+  let progress = 0; // how far the playing song is, 0–1
   const pool = [];
   let movable = false; // the rows can be dragged into another order
   let drag = null; // a press on a row, until it's released: maybe a drag
@@ -63,7 +89,15 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   dropLine.hidden = true;
   spacer.append(dropLine);
 
+  /** The row height and covers the look asks for. */
+  function readLayout() {
+    const style = getComputedStyle(scroller);
+    rowHeight = parseFloat(style.getPropertyValue("--row-height")) || DEFAULT_ROW_HEIGHT;
+    covers = style.getPropertyValue("--row-covers").trim() === "1";
+  }
+
   function rebuild() {
+    readLayout();
     // A press on a row that's about to move or go can't drop anywhere sensible.
     if (drag) endDrag({ type: "cancel" });
     const focusKey = view[focus]?.key;
@@ -75,7 +109,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     selection = new Set([...selection].filter((key) => visible.has(key)));
     focus = indexOf(focusKey);
     anchor = indexOf(anchorKey);
-    spacer.style.height = `${view.length * ROW_HEIGHT}px`;
+    spacer.style.height = `${view.length * rowHeight}px`;
     render();
   }
 
@@ -94,11 +128,9 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
 
   function render() {
     frame = 0;
-    const top = scroller.scrollTop;
-    const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
-    const last = Math.min(view.length, Math.ceil((top + scroller.clientHeight) / ROW_HEIGHT) + OVERSCAN);
+    const { first, last } = rowRange(scroller.scrollTop, scroller.clientHeight, view.length, rowHeight);
     const count = Math.max(0, last - first);
-    rowsEl.style.transform = `translateY(${first * ROW_HEIGHT}px)`;
+    rowsEl.style.transform = `translateY(${first * rowHeight}px)`;
     while (pool.length < count) pool.push(rowsEl.appendChild(createRow()));
     pool.forEach((row, i) => {
       if (i < count) {
@@ -121,13 +153,14 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     row.innerHTML =
       '<span class="cell mark"><span class="bars"><i></i><i></i><i></i></span></span>' +
       '<span class="cell title"></span><span class="cell artist"></span>' +
-      '<span class="cell album"></span><span class="cell genre"></span><span class="cell time"></span>';
+      '<span class="cell album"></span><span class="cell genre"></span><span class="cell time"></span>' +
+      '<span class="cell cover"></span><span class="cell go" aria-hidden="true">▶</span>';
     return row;
   }
 
   function fillRow(row, index) {
     const t = view[index];
-    const [, title, artist, album, genre, time] = row.children;
+    const [, title, artist, album, genre, time, cover] = row.children;
     row.hidden = false;
     row.dataset.row = index;
     title.textContent = t.title;
@@ -139,7 +172,15 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     if (t.genre) genre.dataset.cue = cueOf(t.genre);
     else delete genre.dataset.cue;
     time.textContent = formatTime(t.durationMs);
+    // --cover, so the look can draw a placeholder under a cover that fails to load.
+    const coverImage = covers && t.id != null && coverOf ? `url("${coverOf(t.id)}")` : "";
+    if (cover.style.getPropertyValue("--cover") !== coverImage) {
+      if (coverImage) cover.style.setProperty("--cover", coverImage);
+      else cover.style.removeProperty("--cover");
+    }
     const isCurrent = t.id != null && t.id === currentId;
+    if (isCurrent) row.style.setProperty("--progress", String(progress));
+    else row.style.removeProperty("--progress");
     const isSelected = selection.has(t.key);
     row.classList.toggle("missing", t.id == null);
     row.classList.toggle("selected", isSelected);
@@ -167,12 +208,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   }
 
   function ensureVisible(index) {
-    const top = index * ROW_HEIGHT;
-    if (top < scroller.scrollTop) {
-      scroller.scrollTop = top;
-    } else if (top + ROW_HEIGHT > scroller.scrollTop + scroller.clientHeight) {
-      scroller.scrollTop = top + ROW_HEIGHT - scroller.clientHeight;
-    }
+    scroller.scrollTop = scrollToShow(index, rowHeight, scroller.scrollTop, scroller.clientHeight);
   }
 
   function updateHead() {
@@ -194,6 +230,8 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   rowsEl.addEventListener("pointerdown", (e) => {
     const index = rowIndex(e);
     if (index < 0 || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || !canMove()) return;
+    // ▶ plays; it never starts a drag.
+    if (e.target.closest(".go")) return;
     drag = { startX: e.clientX, startY: e.clientY, y: e.clientY, index, active: false, gap: 0, frame: 0 };
     drag.pointerId = e.pointerId;
     addEventListener("pointermove", onDragMove);
@@ -220,15 +258,16 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
 
   function showGap() {
     const y = drag.y - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    drag.gap = Math.max(0, Math.min(view.length, Math.round(y / ROW_HEIGHT)));
-    dropLine.style.top = `${drag.gap * ROW_HEIGHT}px`;
+    drag.gap = Math.max(0, Math.min(view.length, Math.round(y / rowHeight)));
+    dropLine.style.top = `${drag.gap * rowHeight}px`;
     dropLine.hidden = false;
   }
 
   function scrollNearEdges() {
     const box = scroller.getBoundingClientRect();
-    if (drag.y < box.top + DRAG_EDGE) scroller.scrollTop -= DRAG_SCROLL;
-    else if (drag.y > box.bottom - DRAG_EDGE) scroller.scrollTop += DRAG_SCROLL;
+    // Dragging within a row's height of the top or bottom scrolls.
+    if (drag.y < box.top + rowHeight) scroller.scrollTop -= DRAG_SCROLL;
+    else if (drag.y > box.bottom - rowHeight) scroller.scrollTop += DRAG_SCROLL;
     showGap();
     drag.frame = requestAnimationFrame(scrollNearEdges);
   }
@@ -264,6 +303,11 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
   rowsEl.addEventListener("click", (e) => {
     const index = rowIndex(e);
     if (index < 0 || justDragged) return;
+    // ▶ on a card (looks that show it): play that song, like a double-click.
+    if (e.target.closest(".go")) {
+      play(index);
+      return;
+    }
     const toggle = e.ctrlKey || e.metaKey;
     if (e.shiftKey) {
       selectRange(anchor >= 0 ? anchor : index, index, toggle);
@@ -278,7 +322,9 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
     }
     render();
   });
-  rowsEl.addEventListener("dblclick", (e) => play(rowIndex(e)));
+  rowsEl.addEventListener("dblclick", (e) => {
+    if (!e.target.closest(".go")) play(rowIndex(e)); // ▶'s own clicks already played
+  });
   rowsEl.addEventListener("contextmenu", (e) => {
     const index = rowIndex(e);
     if (index < 0) return;
@@ -337,6 +383,21 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
       }
       updateHead();
       rebuild();
+    },
+    /** How far the playing song is (0–1), for looks that draw it on its row. */
+    setProgress(fraction) {
+      progress = Math.min(1, Math.max(0, fraction || 0));
+      for (const row of pool) {
+        if (row.classList.contains("current")) row.style.setProperty("--progress", String(progress));
+      }
+    },
+    /** The look changed: take its row height and covers, keeping the top row in view. */
+    relayout() {
+      const before = rowHeight;
+      const top = scroller.scrollTop;
+      rebuild(); // sizes the list for the new height first, so the scroll position fits
+      scroller.scrollTop = keepTopRow(top, before, rowHeight);
+      render();
     },
     setCurrent(id, isPlaying) {
       currentId = id;
@@ -400,7 +461,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
       render();
     },
     pageSize() {
-      return Math.max(1, Math.floor(scroller.clientHeight / ROW_HEIGHT) - 1);
+      return Math.max(1, Math.floor(scroller.clientHeight / rowHeight) - 1);
     },
     playSelected() {
       play(focus);
@@ -410,7 +471,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove }) {
       const index = view.findIndex((t) => t.id === id);
       if (index < 0) return;
       selectOnly(index);
-      scroller.scrollTop = Math.max(0, index * ROW_HEIGHT - scroller.clientHeight / 2);
+      scroller.scrollTop = Math.max(0, index * rowHeight - scroller.clientHeight / 2);
       render();
     },
     count() {
