@@ -47,9 +47,9 @@ Settings also changes how the app looks, at once and remembered:
   changes; Light or Dark keeps one.
 - **Accent:** the look's own color, or one of ten others, for buttons, the playing song and
   selections.
-- **Look:** ten designed looks, each in light and dark: Dusk (the original), Glass (the playing
-  song's cover glows behind frosted panels), Studio, Vinyl, Neon, Future, DJ, Material Grey,
-  Japanese Anime and Blue Archive.
+- **Look:** nine designed looks, each in light and dark: Material Grey (the default), Glass (the
+  playing song's cover glows behind frosted panels), Studio, Vinyl, Neon, Future, DJ, Konosuba and
+  Blue Archive.
 
 **Lossless:** on Windows, Settings → Sound → Lossless (exclusive) plays songs exactly as they're stored,
 at their own sample rate and bit depth. Other apps can't play sound meanwhile, and the volume is set on

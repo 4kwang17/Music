@@ -40,7 +40,7 @@ test("the stored copy survives broken or missing storage", () => {
 test("the lists hold exactly the spec's ids", () => {
   assert.deepEqual(
     LOOKS.map((l) => l.id),
-    ["dusk", "glass", "studio", "vinyl", "neon", "future", "dj", "material", "konosuba", "bluearchive"],
+    ["glass", "studio", "vinyl", "neon", "future", "dj", "material", "konosuba", "bluearchive"],
   );
   assert.deepEqual(
     ACCENTS.map((a) => a.id),
@@ -51,7 +51,13 @@ test("the lists hold exactly the spec's ids", () => {
 test("pictureSlot names the picture a look and character show", () => {
   assert.equal(pictureSlot("bluearchive", "aqua"), "bluearchive");
   assert.equal(pictureSlot("konosuba", "aqua"), "aqua");
-  assert.equal(pictureSlot("dusk", "megumin"), null);
+  assert.equal(pictureSlot("material", "megumin"), null);
+});
+
+test("Dusk is gone: Material Grey is the default and takes Dusk's place", () => {
+  assert.equal(DEFAULT_APPEARANCE.look, "material");
+  assert.equal(normalizeAppearance({ look: "dusk" }).look, "material");
+  assert.equal(normalizeAppearance({ look: "sunset" }).look, "material");
 });
 
 test("normalizeAppearance moves Japanese Anime to Konosuba and fills the character", () => {

@@ -119,14 +119,15 @@ pub enum Accent {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Look {
-    #[default]
-    Dusk,
     Glass,
     Studio,
     Vinyl,
     Neon,
     Future,
     Dj,
+    /// The default; it also took the place of Dusk ("dusk" in older settings).
+    #[default]
+    #[serde(alias = "dusk")]
     Material,
     /// Replaced Japanese Anime ("anime" in older settings).
     #[serde(alias = "anime")]
@@ -242,8 +243,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn appearance_round_trips_and_defaults_to_dusk() {
+    fn appearance_round_trips_and_defaults_to_material() {
         assert_eq!(Settings::default().appearance, Appearance::default());
+        assert_eq!(Appearance::default().look, Look::Material);
         let json = r#"{"appearance":{"colorMode":"dark","accent":"teal","look":"bluearchive"}}"#;
         let settings: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(settings.appearance.look, Look::Bluearchive);
@@ -260,8 +262,15 @@ mod tests {
         assert_eq!(settings.volume, 0.3);
         assert_eq!(settings.appearance.color_mode, ColorMode::Dark);
         let appearance = &settings.appearance;
-        assert_eq!((appearance.accent, appearance.look), (Accent::Own, Look::Dusk));
+        assert_eq!((appearance.accent, appearance.look), (Accent::Own, Look::Material));
         assert_eq!((settings.views.albums, settings.views.genres), (View::Cards, View::Cards));
+    }
+
+    #[test]
+    fn a_saved_dusk_opens_as_material() {
+        let settings: Settings = serde_json::from_str(r#"{"appearance":{"look":"dusk"}}"#).unwrap();
+        assert_eq!(settings.appearance.look, Look::Material);
+        assert!(serde_json::to_string(&settings).unwrap().contains(r#""look":"material""#));
     }
 
     #[test]
@@ -300,7 +309,7 @@ mod tests {
         let parsed = parse_appearance("light", "violet", "dj", "megumin").unwrap();
         let ids = (parsed.color_mode, parsed.accent, parsed.look);
         assert_eq!(ids, (ColorMode::Light, Accent::Violet, Look::Dj));
-        assert_eq!(parse_appearance("dim", "own", "dusk", "megumin"), Err("Unknown appearance".into()));
+        assert_eq!(parse_appearance("dim", "own", "material", "megumin"), Err("Unknown appearance".into()));
     }
 
     #[test]
