@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Music Player Explained</title>
+  <meta name="description" content="How the Music Player works: its parts, its looks, the picture galleries with AI cutout, and where everything is kept." />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the explainer</a>
+
+  <header class="top">
+    <div class="top-inner">
+      <span class="brand"><span class="brand-mark" aria-hidden="true">♪</span> Music Player, explained</span>
+      <nav aria-label="Sections">
+        <a href="#parts">Parts</a>
+        <a href="#play">Pressing play</a>
+        <a href="#looks">Looks</a>
+        <a href="#pictures">Pictures</a>
+        <a href="#features">Features</a>
+        <a href="#files">Files</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false">Dark</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <p class="eyebrow">A local music player for Windows and macOS, written in Rust</p>
+      <h1 id="hero-title">Your music folder, played well, in nine different rooms.</h1>
+      <p class="lede">
+        The app reads a folder of MP3, FLAC, WAV, OGG and M4A files, plays them through a Rust audio engine,
+        and shows them in a window built from plain HTML, CSS and JavaScript. Nothing leaves your computer
+        except three optional lookups: lyrics, genres and a one-time download of the cutout model.
+      </p>
+      <ul class="stats" aria-label="At a glance">
+        <li><strong>3</strong><span>Rust crates: core, desktop, terminal</span></li>
+        <li><strong>9</strong><span>designed looks, light and dark</span></li>
+        <li><strong>4</strong><span>picture galleries with AI cutout</span></li>
+        <li><strong>309</strong><span>automated tests (269 Rust, 40 UI)</span></li>
+      </ul>
+    </section>
+
+    <!-- 1. The parts -->
+    <section id="parts" class="block" aria-labelledby="parts-title">
+      <h2 id="parts-title">The parts</h2>
+      <p class="intro">Click a part to see what it does and where its code lives.</p>
+      <div class="parts">
+        <div class="diagram" role="group" aria-label="How the parts connect">
+          <button class="node" data-part="folder" type="button"><span class="node-kicker">your files</span>Music folder</button>
+          <span class="wire" aria-hidden="true"></span>
+          <button class="node" data-part="core" type="button"><span class="node-kicker">core/</span>Engine &amp; library</button>
+          <span class="wire wire-split" aria-hidden="true"></span>
+          <div class="node-pair">
+            <button class="node" data-part="backend" type="button"><span class="node-kicker">desktop/src/</span>Desktop backend</button>
+            <button class="node" data-part="tui" type="button"><span class="node-kicker">tui/</span>Terminal player</button>
+          </div>
+          <span class="wire wire-two-way" aria-hidden="true"><span>commands ↓ · ↑ events</span></span>
+          <button class="node node-wide" data-part="window" type="button"><span class="node-kicker">desktop/ui/</span>The window</button>
+        </div>
+        <article class="part-detail" id="part-detail" aria-live="polite"></article>
+      </div>
+    </section>
+
+    <!-- 2. Pressing play -->
+    <section id="play" class="block" aria-labelledby="play-title">
+      <h2 id="play-title">What happens when you press play</h2>
+      <p class="intro">Step through one double-click, from the song list to the speakers and back.</p>
+      <div class="stepper" id="play-stepper">
+        <ol class="steps" role="tablist" aria-label="Steps"></ol>
+        <div class="step-body" role="tabpanel" aria-live="polite"></div>
+        <div class="step-nav">
+          <button type="button" data-dir="-1">← Back</button>
+          <button type="button" data-dir="1">Next →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Looks -->
+    <section id="looks" class="block" aria-labelledby="looks-title">
+      <h2 id="looks-title">Nine looks, nine rooms</h2>
+      <p class="intro">
+        Each look is one stylesheet in <code>desktop/ui/looks/</code>. Only the chosen one is switched on; the
+        others sit with <code>media="not all"</code>. In windows 981&nbsp;px and wider, most looks rearrange the
+        whole window. Pick one to see its colours and what it does.
+      </p>
+      <div class="looks">
+        <div class="look-list" role="radiogroup" aria-label="Look" id="look-list"></div>
+        <div class="look-stage">
+          <div class="mini" id="mini" aria-hidden="true">
+            <div class="mini-top"><span></span><span></span><span></span><i></i></div>
+            <div class="mini-body">
+              <div class="mini-list"><b></b><b></b><b></b><b></b><b></b></div>
+              <div class="mini-panel"><em></em><u></u><u></u></div>
+            </div>
+            <div class="mini-player"><span class="mini-play"></span><span class="mini-line"></span></div>
+          </div>
+          <div class="look-text">
+            <div class="look-head">
+              <h3 id="look-name"></h3>
+              <button type="button" class="scheme" id="look-scheme" aria-pressed="false">Show dark</button>
+            </div>
+            <p id="look-desc"></p>
+            <ul class="swatch-row" id="look-swatches" aria-label="Its colours"></ul>
+          </div>
+        </div>
+      </div>
+      <p class="note">
+        Every look is checked the same way: contrast of at least 4.5:1 for text on everything it draws, a focus
+        ring on every control, reduced motion respected, no sideways scroll down to the 820&nbsp;px minimum window,
+        and every other look pixel-identical after a change.
+      </p>
+    </section>
+
+    <!-- 4. Pictures -->
+    <section id="pictures" class="block" aria-labelledby="pictures-title">
+      <h2 id="pictures-title">Character pictures and the AI cutout</h2>
+      <p class="intro">
+        Blue Archive has one gallery (“Lobby pictures”) and Konosuba one per character: Megumin, Aqua and Darkness.
+        Add several pictures, click one to show it, × removes, ✂ switches between the cutout and the original.
+        The app cuts the character out of its background by itself. Step through the pipeline on a made-up picture:
+      </p>
+      <div class="cutout">
+        <figure class="cut-figure">
+          <canvas id="cut-canvas" width="360" height="360" role="img" aria-label="The cutout demo"></canvas>
+          <figcaption id="cut-caption"></figcaption>
+        </figure>
+        <div class="cut-side">
+          <ol class="cut-steps" id="cut-steps"></ol>
+          <div class="step-nav">
+            <button type="button" id="cut-prev">← Back</button>
+            <button type="button" id="cut-next">Next →</button>
+          </div>
+          <p class="note small">A simulation in your browser: the mask here is drawn, not predicted. In the app the
+            mask comes from the model.</p>
+        </div>
+      </div>
+      <div class="facts">
+        <div class="fact">
+          <h3>The model</h3>
+          <p><code>isnetis.onnx</code> from SkyTNT’s anime-segmentation (Apache-2.0), 176&nbsp;MB, downloaded once from a
+            pinned commit and checked against its SHA-256 before use. A stalled download gives up rather than hanging.</p>
+        </div>
+        <div class="fact">
+          <h3>On your PC only</h3>
+          <p>ONNX Runtime is built into the app (it grew from 18.6 to 42&nbsp;MB) and runs with its telemetry off.
+            Pictures never leave the computer. A cut takes about 0.4–1&nbsp;s on one background thread.</p>
+        </div>
+        <div class="fact">
+          <h3>How good is it?</h3>
+          <p>A transparent sprite pasted on a striped, noisy background came back matching its true outline with an
+            overlap score of 0.976 for the mask, and 0.916 for the trimmed picture.</p>
+        </div>
+        <div class="fact">
+          <h3>Built not to lose anything</h3>
+          <p>Every write goes through a temporary file that’s flushed before it replaces the old one. A damaged or
+            missing <code>gallery.json</code> is rebuilt from the pictures on disk, and a failed cut keeps its reason
+            with a Try again button.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Features -->
+    <section id="features" class="block" aria-labelledby="features-title">
+      <h2 id="features-title">Everything else it does</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Lossless</h3>
+          <p>On Windows, Settings → Sound → Lossless plays through WASAPI exclusive mode at the file’s own sample rate
+            and bit depth. The badge says Bit-perfect, Exclusive or Shared.</p>
+        </article>
+        <article class="card">
+          <h3>Lyrics</h3>
+          <p>From the song file first, then LRCLIB (one request a second, one retry when it’s busy). Synced lyrics
+            light up line by line; press L for the full-window view.</p>
+        </article>
+        <article class="card">
+          <h3>Find genres</h3>
+          <p>Settings → Advanced looks up missing genres on iTunes (US, then Japan in English), then Deezer, and
+            asks you before writing the GENRE tag.</p>
+        </article>
+        <article class="card">
+          <h3>Playlists</h3>
+          <p><code>.m3u8</code> files in the <code>My Playlists</code> folder, so other players open them too. Drag to
+            reorder; moved files show as Not found until they’re back.</p>
+        </article>
+        <article class="card">
+          <h3>Editing &amp; photos</h3>
+          <p>Edit title, artist, album and genre straight into the files. Album photos go into the files as covers;
+            artist, genre and playlist photos live in <code>.artwork</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Media keys</h3>
+          <p>Keyboard media keys and headset buttons work, and the song shows in the Windows media flyout and the
+            macOS Now Playing.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 6. Files -->
+    <section id="files" class="block" aria-labelledby="files-title">
+      <h2 id="files-title">Where things are kept</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">What</th><th scope="col">Where (Windows)</th><th scope="col">Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Your music</td><td><code>music\</code> next to the code, or the folder you pick</td><td>Never committed to git</td></tr>
+            <tr><td>Settings</td><td><code>%APPDATA%\com.musicplayer.desktop\settings.json</code></td><td>Look, accent, character, volume, views</td></tr>
+            <tr><td>Picture galleries</td><td><code>…\pictures\&lt;gallery&gt;\</code></td><td><code>&lt;id&gt;.png</code>, <code>&lt;id&gt;-cut.png</code>, <code>gallery.json</code></td></tr>
+            <tr><td>Library and lyrics caches</td><td><code>%LOCALAPPDATA%\com.musicplayer.desktop\</code></td><td>Your files aren’t changed by lookups</td></tr>
+            <tr><td>Cutout model</td><td><code>…\models\isnetis.onnx</code> in the cache folder</td><td>Downloaded on first use</td></tr>
+            <tr><td>Playlists</td><td><code>My Playlists\*.m3u8</code> in the music folder</td><td>Readable by other players</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="build">
+        <h3>Building it</h3>
+        <pre><code>cd desktop
+cargo tauri build        # app + Windows installers
+cargo test --workspace   # Rust tests
+node --test "desktop/ui-dev/tests/*.test.mjs"   # window tests</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Made from the project’s README, specs and code, 22 October 2026.</p>
+  </footer>
+
+  <script src="explainer.js"></script>
+</body>
+</html>
