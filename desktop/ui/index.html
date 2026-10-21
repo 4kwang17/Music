@@ -253,6 +253,18 @@
       </form>
     </div>
 
+    <div class="dialog-backdrop" id="find-genres-dialog" hidden>
+      <div class="dialog genres-dialog" role="dialog" aria-modal="true" aria-labelledby="genres-heading">
+        <h2 class="dialog-title" id="genres-heading">Find genres</h2>
+        <p class="genres-status" id="genres-status" aria-live="polite"></p>
+        <ul class="genres-rows" id="genres-rows" aria-label="Albums and songs"></ul>
+        <div class="dialog-actions">
+          <button class="button-secondary" id="genres-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="genres-save" type="button" disabled>Save genres</button>
+        </div>
+      </div>
+    </div>
+
     <div class="dialog-backdrop" id="edit-dialog" hidden>
       <form class="dialog" id="edit-form" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
         <h2 class="dialog-title" id="edit-heading">Edit song</h2>
@@ -333,6 +345,14 @@
             <span id="view-playlists-label">Playlists</span>
             <label><input type="radio" name="view-playlists" value="cards" /> Cards</label>
             <label><input type="radio" name="view-playlists" value="list" /> List</label>
+          </div>
+        </section>
+        <section class="settings-section" aria-labelledby="advanced-heading">
+          <h3 class="settings-heading" id="advanced-heading">Advanced</h3>
+          <div class="setting-row switch-row">
+            <span id="genres-missing"></span>
+            <button class="button-secondary" id="find-genres" type="button" aria-describedby="genres-missing genres-help">Find genres…</button>
+            <p class="setting-help" id="genres-help">Album and artist names are sent to Apple (iTunes Search) and Deezer to look genres up.</p>
           </div>
         </section>
         <div class="dialog-actions">

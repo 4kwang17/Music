@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::genres::{GenreFound, GenreQuery};
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -415,6 +416,13 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
         (_, Some(entry)) => Ok(shown(Some(entry), "none")),
         (Ok(()), None) | (Err(_), None) => Ok(shown(cached.as_ref(), "unreachable")),
     }
+}
+
+/// Look up the genre of one album or song (Find genres).
+#[tauri::command]
+pub async fn find_genre(state: State<'_, AppState>, query: GenreQuery) -> Result<Option<GenreFound>, String> {
+    let finder = Arc::clone(&state.genres);
+    tauri::async_runtime::spawn_blocking(move || finder.find(&query)).await.map_err(|e| e.to_string())?
 }
 
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.

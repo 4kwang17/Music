@@ -3,6 +3,7 @@
 
 mod backend;
 mod commands;
+mod genres;
 mod lyrics;
 mod media;
 mod photos;
@@ -53,6 +54,7 @@ fn main() {
             commands::search_lyrics,
             commands::choose_lyrics,
             commands::set_lyrics_online,
+            commands::find_genre,
             commands::get_playlists,
             commands::create_playlist,
             commands::add_to_playlist,

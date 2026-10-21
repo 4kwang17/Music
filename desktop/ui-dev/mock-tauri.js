@@ -10,7 +10,8 @@
 // pickDelay=<ms> (how long the image picker stays open), playlistDelay=<ms>
 // (how long removing or moving playlist songs takes), photoDelay=<ms> and
 // photoFails=<n> (album photos: how long they take, and how many of the songs
-// fail). window.__mockDrop(payload) simulates dropping
+// fail), genreDelay=<ms> (how long each Find genres lookup takes).
+// window.__mockDrop(payload) simulates dropping
 // files on the window.
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
 // Every invoke is recorded in window.__mockCalls; window.__mockEmit(event,
@@ -233,6 +234,14 @@
     set_lyrics_online: ({ on }) => {
       lyricsOnline = on;
       return settingsDto();
+    },
+    // Find genres: "Field Notes" can't be reached; a name ending in 0, 3, 6 or 9 isn't found.
+    find_genre: async ({ query }) => {
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("genreDelay") ?? 150)));
+      const name = query.album ?? query.title;
+      if (name === "Field Notes") throw "Couldn't reach Apple or Deezer";
+      if (/[0369]$/.test(name)) return null;
+      return { genre: "J-Pop", source: "iTunes", matched: name };
     },
     get_lyrics: async ({ trackId }) => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("lyricsDelay") ?? 0)));

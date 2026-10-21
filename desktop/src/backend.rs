@@ -14,7 +14,8 @@ use tauri::http::Response;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
-use crate::lyrics::{self, Lyricist, Progress, TrackInfo};
+use crate::genres::{self, GenreFinder};
+use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
 use crate::settings::{self, ColorMode};
@@ -54,6 +55,8 @@ pub struct AppState {
     /// The playlists in the music folder, matched to `library`.
     pub playlists: RwLock<Playlists>,
     pub lyrics: Lyricist,
+    /// Looks genres up for Find genres.
+    pub genres: Arc<GenreFinder>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -318,6 +321,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
         lyrics: start_lyrics(app, &lyrics_cache),
+        genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
@@ -614,6 +618,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             Box::new(|_| {}),
             Box::new(|_| {}),
         ),
+        genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

@@ -2,6 +2,7 @@
 // each grouped tab shows cards or a list. Choices apply as they're made.
 
 import { ACCENTS, LOOKS } from "./appearance.js";
+import { formatCount } from "./format.js";
 
 const TABS = ["albums", "artists", "genres", "playlists"];
 
@@ -49,7 +50,7 @@ function buildChoices(root) {
   if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
 }
 
-export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline }) {
+export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
@@ -81,6 +82,10 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     }
   });
   $("settings-close").addEventListener("click", close);
+  $("find-genres").addEventListener("click", () => {
+    close();
+    onFindGenres();
+  });
   backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) close();
   });
@@ -117,8 +122,9 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     showAppearance,
     showLyricsProgress,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
-     *  `sound` ({ lossless, losslessAvailable }) and `lyrics` ({ online, checked, total }). */
-    open(views, appearance, sound, lyrics) {
+     *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and
+     *  `genres` ({ missing: songs without a genre, busy: scanning or saving }). */
+    open(views, appearance, sound, lyrics, genres) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
@@ -129,6 +135,11 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       $("lossless").checked = sound.lossless;
       $("lyrics-online").checked = lyrics.online;
       showLyricsProgress(lyrics.checked, lyrics.total);
+      $("genres-missing").textContent =
+        genres.missing === 0
+          ? "Every song has a genre"
+          : `${formatCount(genres.missing, "song has", "songs have")} no genre`;
+      $("find-genres").disabled = genres.missing === 0 || genres.busy;
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;
