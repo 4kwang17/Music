@@ -137,10 +137,11 @@
 
       <aside class="panel" id="panel" aria-label="Now playing">
         <div class="np">
-          <div class="np-cover">
+          <button class="np-cover" id="np-cover-button" type="button" aria-label="Full-window lyrics" title="Full-window lyrics (L)">
             <img id="np-cover" alt="" hidden />
             <svg class="icon cover-placeholder"><use href="#i-note" /></svg>
-          </div>
+            <span class="np-cover-expand" aria-hidden="true"><svg class="icon"><use href="#i-expand" /></svg></span>
+          </button>
           <h2 class="np-title" id="np-title">Nothing playing</h2>
           <p class="np-artist" id="np-artist"></p>
           <p class="np-album" id="np-album"></p>

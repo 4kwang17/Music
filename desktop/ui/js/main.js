@@ -463,6 +463,7 @@ $("tab-upnext").parentElement.addEventListener("keydown", (e) => {
   }
 });
 $("lyrics-expand").addEventListener("click", () => lyrics.openView());
+$("np-cover-button").addEventListener("click", (e) => lyrics.openView(e.currentTarget));
 $("lyrics-more").addEventListener("click", (e) => {
   const box = e.currentTarget.getBoundingClientRect();
   showMenu(box.left, box.bottom + 4, [

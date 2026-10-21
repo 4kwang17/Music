@@ -52,6 +52,9 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const stage = view.querySelector(".lv-stage");
   const backdrop = view.querySelector(".lv-backdrop");
   const closeButton = view.querySelector(".lv-close");
+  const cover = view.querySelector(".lv-cover");
+  const names = view.querySelector(".lv-names");
+  const glass = view.querySelector(".lv-glass");
   const boxes = [$("lyrics-panel").querySelector(".lyrics-lines"), view.querySelector(".lyrics-lines")];
   const pausedUntil = new Map(boxes.map((box) => [box, 0]));
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -66,6 +69,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   let returnFocus = null;
   let viewOpen = false;
   let morphs = [];
+  let origin = null; // the picture the view was opened from, which it closes back into
   let coverToken = 0;
 
   function content() {
@@ -148,11 +152,16 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   }
   closeButton.addEventListener("click", () => closeView());
 
-  /** Where the full view grows from: the lyrics in the panel, else the panel's tabs, else nowhere. */
+  /**
+   * Where the full view grows from: the picture it was opened from, else the lyrics in the panel,
+   * else the panel's tabs, else nowhere.
+   */
   function source() {
-    const from = [$("lyrics-panel"), $("panel")?.querySelector(".upnext")].find((n) => n && n.offsetParent !== null);
+    const from = [origin, $("lyrics-panel"), $("panel")?.querySelector(".upnext")].find(
+      (n) => n && n.offsetParent !== null,
+    );
     const box = from?.getBoundingClientRect();
-    return box?.width && box.height ? box : null;
+    return box?.width && box.height ? { box, picture: from === origin } : null;
   }
 
   /** Grow the full view out of the panel, or shrink it back there and hide it. */
@@ -164,9 +173,10 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       return;
     }
     const to = view.getBoundingClientRect();
-    const from = source();
+    const { box: from, picture } = source() ?? {};
+    const radius = picture ? parseFloat(getComputedStyle(origin).borderTopLeftRadius) || 0 : 14;
     const clip = from
-      ? `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round 14px)`
+      ? `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${radius}px)`
       : "inset(10% round 28px)";
     const dx = from ? from.left + from.width / 2 - (to.left + to.width / 2) : 0;
     const dy = from ? from.top + from.height / 2 - (to.top + to.height / 2) : 0;
@@ -175,6 +185,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     const large = { clipPath: "inset(0px round 0px)", transform: "none" };
     const [a, b] = opening ? [small, large] : [large, small];
     const timing = { duration: opening ? VIEW_OPEN_MS : VIEW_CLOSE_MS, easing: VIEW_EASING, fill: "forwards" };
+    const swap = (frames) => (opening ? frames : frames.reverse());
     // The cover and the glass show up as the window opens and are gone before it closes. They fade
     // themselves: a fading stage would keep the glass from blurring what's behind it until the end.
     const fade = opening
@@ -186,12 +197,31 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     const blend = { ...timing, easing: opening ? "ease-in-out" : "ease-out" };
     morphs = [
       view.animate([{ clipPath: a.clipPath }, { clipPath: b.clipPath }], timing),
-      view.animate(opening ? [panelColor, viewColor] : [viewColor, panelColor], blend),
-      backdrop.animate(opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], blend),
-      // The lyrics and cover grow with the window.
-      stage.animate([{ transform: a.transform }, { transform: b.transform }], timing),
-      ...[...stage.children, closeButton].map((part) => part.animate(fade, timing)),
+      view.animate(swap([panelColor, viewColor]), blend),
+      backdrop.animate(swap([{ opacity: 0 }, { opacity: 1 }]), blend),
     ];
+    if (picture) {
+      // Opened from the playing cover: that cover itself grows into the big one, and the rest fades in around it.
+      const big = cover.getBoundingClientRect();
+      const s = from.width / big.width;
+      const shrunk = `translate(${from.left - big.left}px, ${from.top - big.top}px) scale(${s})`;
+      morphs.push(
+        cover.animate(
+          swap([
+            { transformOrigin: "0 0", transform: shrunk, borderRadius: `${radius / s}px` },
+            { transformOrigin: "0 0", transform: "none", borderRadius: getComputedStyle(cover).borderRadius },
+          ]),
+          timing,
+        ),
+        ...[names, glass, closeButton].map((part) => part.animate(fade, timing)),
+      );
+    } else {
+      morphs.push(
+        // The lyrics and cover grow with the window.
+        stage.animate([{ transform: a.transform }, { transform: b.transform }], timing),
+        ...[...stage.children, closeButton].map((part) => part.animate(fade, timing)),
+      );
+    }
     morphs[0].onfinish = () => {
       if (!opening) view.hidden = true;
       for (const animation of morphs) animation.cancel();
@@ -258,9 +288,11 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     recenter() {
       update(true);
     },
-    openView() {
+    /** Open the full view, growing out of `from` (the playing cover) if given, else out of the panel. */
+    openView(from = null) {
       if (viewOpen) return;
       viewOpen = true;
+      origin = from;
       returnFocus = document.activeElement;
       view.hidden = false;
       update(true);

@@ -769,6 +769,34 @@ img:not([hidden]) + .cover-placeholder {
   height: 56px;
 }
 
+/* The playing cover opens the full-window lyrics; a sign of that shows on hover. */
+.np-cover-expand {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--text);
+  opacity: 0;
+  backdrop-filter: blur(10px);
+  transition: opacity 0.15s;
+}
+
+.np-cover:hover .np-cover-expand,
+.np-cover:focus-visible .np-cover-expand {
+  opacity: 1;
+}
+
+.np-cover-expand .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .np-title {
   margin: 18px 0 6px;
   font: 600 22px/1.25 var(--font-record);
@@ -1052,7 +1080,10 @@ img:not([hidden]) + .cover-placeholder {
   padding: 56px clamp(28px, 6vw, 96px) 40px;
 }
 
+/* Above the glass, which the cover crosses when it grows out of the playing cover */
 .lv-side {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
