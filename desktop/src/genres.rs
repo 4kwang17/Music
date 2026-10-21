@@ -2,9 +2,26 @@
 //! iTunes Search, then Deezer, for the Find genres dialog.
 
 use std::cmp::Reverse;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::lyrics::Clock;
+use crate::lyrics::lrclib::user_agent;
+
+pub const ITUNES: &str = "https://itunes.apple.com";
+pub const DEEZER: &str = "https://api.deezer.com";
+/// What the dialog shows when no store could be asked.
+pub const UNREACHABLE: &str = "Couldn't reach Apple or Deezer";
+
+/// iTunes Search allows about 20 requests a minute.
+const ITUNES_INTERVAL: Duration = Duration::from_secs(3);
+const DEEZER_INTERVAL: Duration = Duration::from_millis(200);
+/// How long iTunes is left alone after it refuses (403 or 429).
+const ITUNES_PAUSE: Duration = Duration::from_secs(60);
+const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// What to look up: an album, or a song without one.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -135,9 +152,327 @@ pub fn deezer_genre(body: &str) -> Result<Option<String>, String> {
     Ok(genre(&deezer_answer(body)?["genres"]["data"][0]["name"]))
 }
 
+#[derive(Clone, Copy)]
+enum Store {
+    ITunes,
+    Deezer,
+}
+
+/// What one store said.
+enum Answer {
+    Found(GenreFound),
+    Nothing,
+    /// Unreachable, an error status, or an answer that made no sense.
+    Failed,
+}
+
+#[derive(Default)]
+struct Pacing {
+    itunes_last_ms: Option<u64>,
+    deezer_last_ms: Option<u64>,
+    itunes_paused_until_ms: u64,
+}
+
+/// Looks genres up: iTunes US, then iTunes Japan, then Deezer. Requests to
+/// each store are spaced out, and iTunes is skipped for a while after it
+/// refuses.
+pub struct GenreFinder {
+    itunes: String,
+    deezer: String,
+    agent: ureq::Agent,
+    clock: Arc<dyn Clock>,
+    pacing: Mutex<Pacing>,
+}
+
+impl GenreFinder {
+    pub fn new(itunes_base: &str, deezer_base: &str, clock: Arc<dyn Clock>) -> GenreFinder {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .http_status_as_error(false)
+            .user_agent(user_agent())
+            .build()
+            .into();
+        GenreFinder {
+            itunes: itunes_base.trim_end_matches('/').to_string(),
+            deezer: deezer_base.trim_end_matches('/').to_string(),
+            agent,
+            clock,
+            pacing: Mutex::new(Pacing::default()),
+        }
+    }
+
+    /// The genre of `query`'s album or song; `None` when the stores that
+    /// answered have none; an error when no store could be asked.
+    pub fn find(&self, query: &GenreQuery) -> Result<Option<GenreFound>, String> {
+        let mut answered = false;
+        for country in ["US", "JP"] {
+            if self.itunes_paused() {
+                break;
+            }
+            match self.ask_itunes(query, country) {
+                Answer::Found(found) => return Ok(Some(found)),
+                Answer::Nothing => answered = true,
+                Answer::Failed => {}
+            }
+        }
+        match self.ask_deezer(query) {
+            Answer::Found(found) => Ok(Some(found)),
+            Answer::Nothing => Ok(None),
+            Answer::Failed if answered => Ok(None),
+            Answer::Failed => Err(UNREACHABLE.into()),
+        }
+    }
+
+    fn pacing(&self) -> std::sync::MutexGuard<'_, Pacing> {
+        self.pacing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn itunes_paused(&self) -> bool {
+        self.clock.now_ms() < self.pacing().itunes_paused_until_ms
+    }
+
+    fn ask_itunes(&self, query: &GenreQuery, country: &str) -> Answer {
+        let song = query.album.is_none();
+        let term = [query.artist.as_deref(), Some(name_of(query))]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut params = vec![
+            ("term", term),
+            ("entity", (if song { "song" } else { "album" }).to_string()),
+            ("limit", "10".to_string()),
+            ("country", country.to_string()),
+        ];
+        if country != "US" {
+            // English genre names from the other stores too.
+            params.push(("lang", "en_us".to_string()));
+        }
+        let body = match self.send(Store::ITunes, "/search", &params) {
+            Ok((200, body)) => body,
+            Ok((403 | 429, _)) => {
+                self.pacing().itunes_paused_until_ms = self.clock.now_ms() + ITUNES_PAUSE.as_millis() as u64;
+                return Answer::Failed;
+            }
+            _ => return Answer::Failed,
+        };
+        let Ok(candidates) = itunes_candidates(&body, song) else {
+            return Answer::Failed;
+        };
+        match best(query, &candidates) {
+            Some(pick) => match &pick.genre {
+                Some(genre) => found(genre, "iTunes", &pick.name),
+                None => Answer::Nothing,
+            },
+            None => Answer::Nothing,
+        }
+    }
+
+    fn ask_deezer(&self, query: &GenreQuery) -> Answer {
+        let song = query.album.is_none();
+        let mut q = Vec::new();
+        if let Some(artist) = query.artist.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            q.push(format!("artist:\"{artist}\""));
+        }
+        q.push(format!("{}:\"{}\"", if song { "track" } else { "album" }, name_of(query).trim()));
+        let path = if song { "/search/track" } else { "/search/album" };
+        let candidates = match self.send(Store::Deezer, path, &[("q", q.join(" "))]) {
+            Ok((200, body)) => match deezer_candidates(&body, song) {
+                Ok(candidates) => candidates,
+                Err(_) => return Answer::Failed,
+            },
+            _ => return Answer::Failed,
+        };
+        let Some(pick) = best(query, &candidates) else {
+            return Answer::Nothing;
+        };
+        let Some(album) = pick.album_id else {
+            return Answer::Nothing;
+        };
+        match self.send(Store::Deezer, &format!("/album/{album}"), &[]) {
+            Ok((200, body)) => match deezer_genre(&body) {
+                Ok(Some(genre)) => found(&genre, "Deezer", &pick.name),
+                Ok(None) => Answer::Nothing,
+                Err(_) => Answer::Failed,
+            },
+            _ => Answer::Failed,
+        }
+    }
+
+    /// A request, once the store's interval since the previous one has passed.
+    fn send(&self, store: Store, path: &str, query: &[(&str, String)]) -> Result<(u16, String), String> {
+        let (base, interval) = match store {
+            Store::ITunes => (&self.itunes, ITUNES_INTERVAL),
+            Store::Deezer => (&self.deezer, DEEZER_INTERVAL),
+        };
+        {
+            let mut pacing = self.pacing();
+            let last = match store {
+                Store::ITunes => &mut pacing.itunes_last_ms,
+                Store::Deezer => &mut pacing.deezer_last_ms,
+            };
+            if let Some(previous) = *last {
+                let ready = previous + interval.as_millis() as u64;
+                let now = self.clock.now_ms();
+                if now < ready {
+                    self.clock.sleep(Duration::from_millis(ready - now));
+                }
+            }
+            *last = Some(self.clock.now_ms());
+        }
+        let mut request = self.agent.get(format!("{base}{path}"));
+        for (key, value) in query {
+            request = request.query(*key, value);
+        }
+        let mut response = request.call().map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        Ok((status, body))
+    }
+}
+
+/// The album's name, or the song's title for a song without an album.
+fn name_of(query: &GenreQuery) -> &str {
+    query.album.as_deref().or(query.title.as_deref()).unwrap_or_default()
+}
+
+fn found(genre: &str, source: &str, matched: &str) -> Answer {
+    Answer::Found(GenreFound { genre: genre.to_string(), source: source.to_string(), matched: matched.to_string() })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::lyrics::testing::{FakeClock, fake_server};
+
+    fn album_query(artist: &str, album: &str) -> GenreQuery {
+        GenreQuery {
+            artist: Some(artist.into()),
+            artists: vec![artist.into()],
+            album: Some(album.into()),
+            title: None,
+        }
+    }
+
+    fn itunes(genre: &str) -> String {
+        format!(
+            r#"{{"resultCount":1,"results":[{{"collectionName":"B","trackName":"T","artistName":"A","primaryGenreName":"{genre}"}}]}}"#
+        )
+    }
+
+    fn empty_itunes() -> String {
+        r#"{"resultCount":0,"results":[]}"#.into()
+    }
+
+    fn deezer_album(id: u64, title: &str) -> String {
+        format!(r#"{{"data":[{{"id":{id},"title":"{title}","artist":{{"name":"A"}}}}]}}"#)
+    }
+
+    fn deezer_genres(names: &[&str]) -> String {
+        let data: Vec<String> = names.iter().map(|n| format!(r#"{{"name":"{n}"}}"#)).collect();
+        format!(r#"{{"genres":{{"data":[{}]}}}}"#, data.join(","))
+    }
+
+    const NOWHERE: &str = "http://127.0.0.1:9";
+
+    #[test]
+    fn itunes_us_answers_first() {
+        let (apple, seen) = fake_server(vec![(200, itunes("Rock"))]);
+        let finder = GenreFinder::new(&apple, NOWHERE, FakeClock::new());
+        let found = finder.find(&album_query("Yorushika", "Plagiarism")).unwrap().unwrap();
+        assert_eq!((found.genre.as_str(), found.source.as_str()), ("Rock", "iTunes"));
+        let request = seen.lock().unwrap()[0].clone();
+        for part in ["GET /search?", "entity=album", "country=US", "limit=10"] {
+            assert!(request.contains(part), "{part} in {request}");
+        }
+    }
+
+    #[test]
+    fn japan_store_then_deezer_fill_the_gaps() {
+        let (apple, seen) = fake_server(vec![(200, empty_itunes()), (200, itunes("J-Pop"))]);
+        let finder = GenreFinder::new(&apple, NOWHERE, FakeClock::new());
+        assert_eq!(finder.find(&album_query("Yorushika", "Elma")).unwrap().unwrap().genre, "J-Pop");
+        let second = seen.lock().unwrap()[1].clone();
+        assert!(second.contains("country=JP") && second.contains("lang=en_us"), "{second}");
+
+        let (apple, _) = fake_server(vec![(200, empty_itunes()), (200, empty_itunes())]);
+        let (deezer, seen) = fake_server(vec![
+            (200, deezer_album(42, "Magic Lantern")),
+            (200, deezer_genres(&["Alternative"])),
+        ]);
+        let finder = GenreFinder::new(&apple, &deezer, FakeClock::new());
+        let found = finder.find(&album_query("Yorushika", "Magic Lantern")).unwrap().unwrap();
+        assert_eq!(
+            (found.genre.as_str(), found.source.as_str(), found.matched.as_str()),
+            ("Alternative", "Deezer", "Magic Lantern")
+        );
+        assert!(seen.lock().unwrap()[1].starts_with("GET /album/42"));
+    }
+
+    #[test]
+    fn an_empty_genre_counts_as_no_result() {
+        let (apple, _) = fake_server(vec![(200, itunes("")), (200, empty_itunes())]);
+        let (deezer, _) = fake_server(vec![(200, r#"{"data":[]}"#.into())]);
+        let finder = GenreFinder::new(&apple, &deezer, FakeClock::new());
+        assert_eq!(finder.find(&album_query("A", "B")), Ok(None));
+    }
+
+    #[test]
+    fn apple_refusing_pauses_it_for_a_minute_and_deezer_steps_in() {
+        let (apple, apple_seen) = fake_server(vec![(429, "{}".into()), (200, itunes("Anime"))]);
+        let (deezer, _) = fake_server(vec![
+            (200, deezer_album(1, "B")),
+            (200, deezer_genres(&["Pop"])),
+            (200, deezer_album(1, "B")),
+            (200, deezer_genres(&["Pop"])),
+        ]);
+        let clock = FakeClock::new();
+        let finder = GenreFinder::new(&apple, &deezer, clock.clone());
+        assert_eq!(finder.find(&album_query("A", "B")).unwrap().unwrap().source, "Deezer");
+        // Still paused.
+        assert_eq!(finder.find(&album_query("A", "B")).unwrap().unwrap().source, "Deezer");
+        assert_eq!(apple_seen.lock().unwrap().len(), 1);
+        clock.advance(Duration::from_secs(60));
+        assert_eq!(finder.find(&album_query("A", "B")).unwrap().unwrap().genre, "Anime");
+    }
+
+    #[test]
+    fn nothing_reachable_is_an_error_but_a_quota_error_is_not_no_result() {
+        let finder = GenreFinder::new(NOWHERE, NOWHERE, FakeClock::new());
+        assert_eq!(finder.find(&album_query("A", "B")), Err("Couldn't reach Apple or Deezer".into()));
+        let (apple, _) = fake_server(vec![(503, "{}".into()), (503, "{}".into())]);
+        let quota = r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#;
+        let (deezer, _) = fake_server(vec![(200, quota.into())]);
+        let finder = GenreFinder::new(&apple, &deezer, FakeClock::new());
+        assert!(finder.find(&album_query("A", "B")).is_err());
+    }
+
+    #[test]
+    fn itunes_requests_are_three_seconds_apart() {
+        let (apple, _) = fake_server(vec![(200, itunes("Rock")), (200, itunes("Rock"))]);
+        let clock = FakeClock::new();
+        let finder = GenreFinder::new(&apple, NOWHERE, clock.clone());
+        finder.find(&album_query("A", "B")).unwrap();
+        finder.find(&album_query("A", "B")).unwrap();
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(3)]);
+    }
+
+    #[test]
+    fn a_song_without_artist_is_searched_by_title_alone() {
+        let (apple, seen) = fake_server(vec![(200, empty_itunes()), (200, empty_itunes())]);
+        let (deezer, deezer_seen) = fake_server(vec![(200, r#"{"data":[]}"#.into())]);
+        let finder = GenreFinder::new(&apple, &deezer, FakeClock::new());
+        let q = GenreQuery { artist: None, artists: vec![], album: None, title: Some("Natsuzora".into()) };
+        assert_eq!(finder.find(&q), Ok(None));
+        let first = seen.lock().unwrap()[0].clone();
+        assert!(first.contains("term=Natsuzora&") && first.contains("entity=song"), "{first}");
+        let search = deezer_seen.lock().unwrap()[0].clone();
+        assert!(search.starts_with("GET /search/track?") && !search.contains("artist"), "{search}");
+    }
 
     #[test]
     fn normalize_drops_case_punctuation_and_release_suffixes() {
