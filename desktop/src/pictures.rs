@@ -24,11 +24,15 @@ pub const SLOTS: [&str; 4] = ["bluearchive", "megumin", "aqua", "darkness"];
 /// The most pictures one gallery holds.
 pub const MAX_PICTURES: usize = 50;
 
-/// One picture: its id and whether it shows its cutout.
+/// One picture: its id, whether it shows its cutout, and whether a cut was
+/// asked for and hasn't finished (so a cut cut short by closing the app is
+/// noticed at the next start).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub cutout: bool,
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// A gallery's `gallery.json`: the pictures in order and the one shown.
@@ -126,7 +130,7 @@ impl Pictures {
             }
             write_atomic(&self.dir(slot).join(format!("{id}.png")), png)
                 .map_err(|e| format!("Couldn't save the picture: {e}"))?;
-            file.items.push(Item { id: id.clone(), cutout: false });
+            file.items.push(Item { id: id.clone(), cutout: false, pending: false });
             if file.chosen.is_none() {
                 file.chosen = Some(id.clone());
             }
@@ -164,7 +168,6 @@ impl Pictures {
     }
 
     /// Show picture `id`'s cutout (`on`) or its original.
-    #[allow(dead_code)] // TEMP: used by the cutout worker from Task 3
     pub fn set_cutout(&self, slot: &str, id: &str, on: bool) -> Result<GalleryFile, String> {
         self.update(slot, |file| {
             let item = file.items.iter_mut().find(|item| item.id == id).ok_or("That picture is gone")?;
@@ -173,15 +176,26 @@ impl Pictures {
         })
     }
 
-    /// Keep picture `id`'s cutout (PNG bytes).
-    #[allow(dead_code)] // TEMP: used by the cutout worker from Task 3
-    pub fn save_cut(&self, slot: &str, id: &str, png: &[u8]) -> Result<(), String> {
-        slot_ok(slot)?;
-        if !valid_id(id) {
-            return Err("That picture is gone".into());
-        }
-        write_atomic(&self.dir(slot).join(format!("{id}-cut.png")), png)
-            .map_err(|e| format!("Couldn't save the cutout: {e}"))
+    /// Mark picture `id` as waiting for (or done with) its cut.
+    pub fn set_pending(&self, slot: &str, id: &str, pending: bool) -> Result<GalleryFile, String> {
+        self.update(slot, |file| {
+            let item = file.items.iter_mut().find(|item| item.id == id).ok_or("That picture is gone")?;
+            item.pending = pending;
+            Ok(file.clone())
+        })
+    }
+
+    /// Keep picture `id`'s cutout (PNG bytes) and show it, the cut done. A
+    /// picture removed meanwhile gets no cut file.
+    pub fn save_cut(&self, slot: &str, id: &str, png: &[u8]) -> Result<GalleryFile, String> {
+        self.update(slot, |file| {
+            let item = file.items.iter_mut().find(|item| item.id == id).ok_or("That picture is gone")?;
+            write_atomic(&self.dir(slot).join(format!("{id}-cut.png")), png)
+                .map_err(|e| format!("Couldn't save the cutout: {e}"))?;
+            item.cutout = true;
+            item.pending = false;
+            Ok(file.clone())
+        })
     }
 
     /// Where picture `id`'s prepared original is.
@@ -191,6 +205,11 @@ impl Pictures {
             return Err("That picture is gone".into());
         }
         Ok(self.dir(slot).join(format!("{id}.png")))
+    }
+
+    /// Whether picture `id` has been cut out.
+    pub fn has_cut(&self, slot: &str, id: &str) -> bool {
+        slot_ok(slot).is_ok() && valid_id(id) && self.dir(slot).join(format!("{id}-cut.png")).is_file()
     }
 
     /// The file picture `id` shows: its cutout when on and present, else its original.

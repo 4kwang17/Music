@@ -1,7 +1,6 @@
 //! The cutout model: downloaded once into the app's cache folder and checked
 //! against its pinned size and SHA-256 before use. The model is SkyTNT's
 //! anime-segmentation ISNet (Hugging Face `skytnt/anime-seg`, Apache-2.0).
-#![allow(dead_code)] // TEMP: the cutout worker uses these from Task 3
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};

@@ -1,7 +1,6 @@
 //! Cutting a character out of its picture: a segmentation model (behind
 //! `Segmenter`) finds the character, its mask becomes the picture's alpha,
 //! and the picture is trimmed to the character.
-#![allow(dead_code)] // TEMP: the cutout worker uses these from Task 3
 
 use image::imageops::{self, FilterType};
 use image::{GrayImage, Rgb, RgbImage, RgbaImage};

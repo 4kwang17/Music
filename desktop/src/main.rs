@@ -4,6 +4,7 @@
 mod backend;
 mod commands;
 mod cutout;
+mod cutter;
 mod genres;
 mod lobby;
 mod pictures;
@@ -50,8 +51,12 @@ fn main() {
             commands::get_photos,
             commands::set_photo,
             commands::remove_photo,
-            commands::set_lobby_image,
-            commands::remove_lobby_image,
+            commands::pick_images,
+            commands::add_pictures,
+            commands::remove_picture,
+            commands::choose_picture,
+            commands::set_cutout,
+            commands::retry_cutout,
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
