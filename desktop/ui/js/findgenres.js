@@ -12,11 +12,12 @@ function span(className, text) {
 }
 
 /**
- * `find(query)` resolves to `{ genre, source, matched }` or null (not found),
- * and rejects when the stores couldn't be reached; `save(edits)` writes
- * `[{ genre, trackIds }]`.
+ * `newRun()` resolves to the backend's id for a new run of lookups (earlier
+ * runs' lookups stop); `find(query, run)` resolves to `{ genre, source,
+ * matched }` or null (not found), and rejects when the stores couldn't be
+ * reached; `save(edits)` writes `[{ genre, trackIds }]`.
  */
-export function createFindGenres(root, { find, save }) {
+export function createFindGenres(root, { newRun, find, save }) {
   const $ = (id) => root.getElementById(id);
   const status = $("genres-status");
   const list = $("genres-rows");
@@ -24,7 +25,11 @@ export function createFindGenres(root, { find, save }) {
   // Each opening is a run; answers from an earlier run are dropped.
   let run = 0;
   let rows = [];
-  const dialog = modal(root, $("find-genres-dialog"), () => run++);
+  const dialog = modal(root, $("find-genres-dialog"), () => {
+    run++;
+    // The lookup on its way stops asking stores.
+    newRun().catch(() => {});
+  });
 
   const kept = () => rows.filter((r) => r.tick.checked && r.input.value.trim());
 
@@ -34,26 +39,30 @@ export function createFindGenres(root, { find, save }) {
     saveButton.disabled = songs === 0;
   }
 
-  function row(lookup) {
+  /** Status text; only the first, the last and trouble are announced, not every step. */
+  function say(text, announce) {
+    status.setAttribute("aria-live", announce ? "polite" : "off");
+    status.textContent = text;
+  }
+
+  function row(lookup, i) {
     const item = document.createElement("li");
     item.className = "genre-row";
-    const tick = Object.assign(document.createElement("input"), { type: "checkbox" });
-    tick.setAttribute("aria-label", lookup.label);
+    const tick = Object.assign(document.createElement("input"), { type: "checkbox", id: `genre-tick-${i}` });
+    // The album and its artist name the tick box, and clicking them toggles it.
+    const songs = formatCount(lookup.trackIds.length, "song", "songs");
+    const label = Object.assign(document.createElement("label"), { className: "genre-label", htmlFor: tick.id });
+    label.append(span("genre-name", lookup.label), span("genre-meta", [lookup.artist, songs].filter(Boolean).join(" · ")));
     const input = Object.assign(document.createElement("input"), {
       className: "genre-input",
       autocomplete: "off",
       spellcheck: false,
     });
-    input.setAttribute("aria-label", `Genre for ${lookup.label}`);
-    const songs = formatCount(lookup.trackIds.length, "song", "songs");
-    const source = span("genre-source", "Looking up…");
-    item.append(
-      tick,
-      span("genre-name", lookup.label),
-      span("genre-meta", [lookup.artist, songs].filter(Boolean).join(" · ")),
-      input,
-      source,
-    );
+    input.setAttribute("aria-label", `Genre for ${lookup.label}${lookup.artist ? ` by ${lookup.artist}` : ""}`);
+    const source = Object.assign(span("genre-source", "Looking up…"), { id: `genre-source-${i}` });
+    // What the suggestion matched is read with the field.
+    input.setAttribute("aria-describedby", source.id);
+    item.append(tick, label, input, source);
     tick.addEventListener("change", update);
     // Typing a genre keeps the row; clearing it leaves the row out.
     input.addEventListener("input", () => {
@@ -82,13 +91,21 @@ export function createFindGenres(root, { find, save }) {
 
   /** Look the rows up one by one, while run `ticket` lasts. */
   async function lookUp(ticket) {
+    let backendRun;
+    try {
+      backendRun = await newRun();
+    } catch {
+      backendRun = 0;
+    }
     let found = 0;
     let failed = 0;
     for (const [i, r] of rows.entries()) {
-      status.textContent = i > 0 && failed === i ? UNREACHABLE : `Looking up ${i + 1} of ${rows.length}…`;
+      if (ticket !== run) return;
+      const unreachable = i > 0 && failed === i;
+      say(unreachable ? UNREACHABLE : `Looking up ${i + 1} of ${rows.length}…`, i === 0 || unreachable);
       let answer;
       try {
-        answer = await find(r.lookup.query);
+        answer = await find(r.lookup.query, backendRun);
       } catch {
         answer = undefined;
       }
@@ -97,7 +114,7 @@ export function createFindGenres(root, { find, save }) {
       else if (answer) found++;
       show(r, answer);
     }
-    status.textContent = failed === rows.length ? UNREACHABLE : `Found genres for ${found} of ${rows.length}`;
+    if (rows.length) say(failed === rows.length ? UNREACHABLE : `Found genres for ${found} of ${rows.length}`, true);
   }
 
   $("genres-cancel").addEventListener("click", dialog.close);
@@ -116,7 +133,7 @@ export function createFindGenres(root, { find, save }) {
       const ticket = ++run;
       rows = lookups.map(row);
       list.replaceChildren(...rows.map((r) => r.item));
-      status.textContent = "";
+      say("", false);
       update();
       dialog.show(rows[0]?.tick ?? $("genres-cancel"));
       lookUp(ticket);

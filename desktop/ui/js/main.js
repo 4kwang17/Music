@@ -9,7 +9,7 @@ import { createFindGenres } from "./findgenres.js";
 import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
-import { genreLookups } from "./genres.js";
+import { genreLookups, saveFailure } from "./genres.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { pictureOf } from "./pictures.js";
@@ -203,6 +203,7 @@ function setWriting(on) {
   state.saving = state.writes > 0;
   $("rescan-button").disabled = state.saving || !state.library?.root;
   $("folder-button").disabled = state.saving;
+  showGenresSetting();
 }
 
 const settings = createSettings(document, {
@@ -220,12 +221,30 @@ const settings = createSettings(document, {
 // Find genres
 
 const findGenres = createFindGenres(document, {
-  find: (query) => invoke("find_genre", { query }),
+  newRun: () => invoke("new_genre_run"),
+  find: (query, run) => invoke("find_genre", { query, run }),
   save: saveGenres,
 });
 let genresScan = 0; // the scan Find genres' songs were taken from
 
+/** Songs without a genre, and whether a scan or a save is on (Settings → Advanced). */
+function genresSetting() {
+  const missing = genreLookups(state.library?.tracks ?? []).reduce((n, l) => n + l.trackIds.length, 0);
+  return { missing, busy: Boolean(state.library?.scanning) || state.saving };
+}
+
+/** Keep Settings' Find genres row current while Settings is open. */
+function showGenresSetting() {
+  if (settings?.isOpen()) settings.showGenres(genresSetting());
+}
+
 function openFindGenres() {
+  // Settings may have been opened before a scan or a save started.
+  const busy = state.library?.scanning ? "Wait for the scan to finish" : state.saving ? "Wait for the songs to be saved" : null;
+  if (busy) {
+    toast(`${busy}, then find genres`);
+    return;
+  }
   genresScan = generation();
   findGenres.open(genreLookups(state.library?.tracks ?? []));
 }
@@ -242,8 +261,7 @@ async function saveGenres(edits) {
       total.failed.push(...report.failed);
     }
   } catch (e) {
-    const message = String(e);
-    toast(message.startsWith("The library was rescanned") ? "The library changed. Open Find genres again." : message);
+    toast(saveFailure(total.updated, e));
     return;
   } finally {
     setWriting(false);
@@ -342,6 +360,7 @@ async function loadLibrary() {
     playlists: playlistGroups(state.playlists, state.tracksById),
   };
   if (!library.scanning) state.scan = null;
+  showGenresSetting();
   const folder = $("folder-button");
   $("folder-name").textContent = library.rootName ?? "Choose folder";
   folder.title = library.root ? `${library.root}\nClick to choose another folder` : "Choose your music folder";
@@ -956,9 +975,7 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
-  const missing = genreLookups(state.library?.tracks ?? []).reduce((n, l) => n + l.trackIds.length, 0);
-  const busy = Boolean(state.library?.scanning) || state.saving;
-  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, { missing, busy });
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting());
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -1093,6 +1110,7 @@ async function start() {
     listen("library-scan", (progress) => {
       state.scan = progress;
       if (state.library) state.library.scanning = true;
+      showGenresSetting();
       renderStatus();
       renderEmpty();
     }),

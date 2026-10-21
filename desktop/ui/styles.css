@@ -978,12 +978,15 @@ img:not([hidden]) + .cover-placeholder {
   white-space: nowrap;
 }
 
-.genre-name {
-  grid-area: 1 / 2;
+.genre-label {
+  display: grid;
+  grid-area: 1 / 2 / 3 / 3;
+  gap: 2px;
+  min-width: 0;
+  cursor: pointer;
 }
 
 .genre-meta {
-  grid-area: 2 / 2;
   color: var(--muted);
   font-size: 12px;
 }

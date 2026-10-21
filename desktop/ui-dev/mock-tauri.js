@@ -198,6 +198,10 @@
     if (player.output?.mode === "shared") queueMicrotask(() => emit("player-error", { message: BUSY }));
   }
 
+  // Find genres runs, and the run of each lookup asked (window.__genreAsks).
+  let genreRun = 0;
+  const genreAsks = (window.__genreAsks = []);
+
   const handlers = {
     get_library: () => ({
       root: "C:\\Users\\friend\\Music",
@@ -236,8 +240,10 @@
       return settingsDto();
     },
     // Find genres: "Field Notes" can't be reached; a name ending in 0, 3, 6 or 9 isn't found.
-    find_genre: async ({ query }) => {
+    new_genre_run: () => ++genreRun,
+    find_genre: async ({ query, run }) => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("genreDelay") ?? 150)));
+      genreAsks.push(run);
       const name = query.album ?? query.title;
       if (name === "Field Notes") throw "Couldn't reach Apple or Deezer";
       if (/[0369]$/.test(name)) return null;

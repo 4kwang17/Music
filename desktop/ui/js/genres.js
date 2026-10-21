@@ -1,6 +1,7 @@
 // Find genres: which albums and songs to look up, and which genre edits to
 // save. Pure functions; tested with node --test.
 
+import { formatCount } from "./format.js";
 import { albumKeyOf, splitArtists } from "./groups.js";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
@@ -9,7 +10,8 @@ const trimmed = (text) => (text == null || !text.trim() ? null : text.trim());
 
 /**
  * One lookup per album (album + album artist) among the songs without a
- * genre, and one per such song without an album, in library order:
+ * genre, and one per such song without an album, in library order (songs
+ * without an artist last, like Unknown artist):
  * `{ key, label, artist, query: { artist, artists, album, title }, trackIds }`.
  */
 export function genreLookups(tracks) {
@@ -34,7 +36,10 @@ export function genreLookups(tracks) {
     lookup.trackIds.push(t.id);
   }
   return [...lookups.values()].sort(
-    (a, b) => collator.compare(a.artist ?? "", b.artist ?? "") || collator.compare(a.label, b.label),
+    (a, b) =>
+      (a.artist == null) - (b.artist == null) ||
+      collator.compare(a.artist ?? "", b.artist ?? "") ||
+      collator.compare(a.label, b.label),
   );
 }
 
@@ -48,4 +53,11 @@ export function genreEdits(rows) {
     edits.get(name).trackIds.push(...trackIds);
   }
   return [...edits.values()];
+}
+
+/** What to say when saving stopped with `error` after `updated` songs were saved. */
+export function saveFailure(updated, error) {
+  const message = String(error);
+  const reason = message.startsWith("The library was rescanned") ? "The library changed. Open Find genres again." : message;
+  return updated ? `Saved genres to ${formatCount(updated, "song", "songs")}. ${reason}` : reason;
 }
