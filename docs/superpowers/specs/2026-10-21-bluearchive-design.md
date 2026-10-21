@@ -77,9 +77,11 @@ Archive:
 - Choose opens the existing image picker (jpg, jpeg, png, webp, gif, bmp). Picking a file the app can't
   read shows the error in a toast and changes nothing.
 
-**Main window.** The image stands at the bottom right of the window, behind the panels, at up to 85% of
-the window's height (never wider than 45% of the window), like a character in the game's lobby. It isn't
-clickable and screen readers skip it. Without an image, the window looks as in §2.1.
+**Main window.** With the tab column (windows 860 px and wider), the image stands in front, in the column
+under the tabs, filling the space from just below the last tab down to the player (the user's choice on
+2026-10-21, after the first version, behind the right panel, was nearly invisible). In narrower windows it
+stands at the bottom right behind the panels, at up to 85% of the window's height (never wider than 45% of
+the window). It isn't clickable and screen readers skip it. Without an image, the window looks as in §2.1.
 
 **Full lyrics view.** The image stands in the left column in place of the big cover, its bottom on the
 column's bottom. The cover becomes a small thumbnail beside the song's name; opening from the playing

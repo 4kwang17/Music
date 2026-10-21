@@ -722,7 +722,8 @@ body {
 
 /* ---- The person's lobby image (Settings → Appearance) ---- */
 
-/* In the main window: standing at the bottom right, behind the panels */
+/* In the main window: standing at the bottom right, behind the panels
+   (narrow windows; see the tab column below) */
 .app {
   position: relative;
   isolation: isolate;
@@ -738,6 +739,22 @@ body {
   height: min(85vh, calc(100vh - 80px));
   background: var(--lobby) no-repeat right bottom / contain;
   pointer-events: none;
+}
+
+/* With the tab column: standing in front, in the column under the tabs, like
+   the game's lobby character beside its menu. (5 tabs of 44 px, 10 px apart,
+   from 64 px: they end at 324 px.) */
+@media (min-width: 860px) {
+  .has-lobby .app::before {
+    z-index: 1;
+    top: 336px;
+    right: auto;
+    bottom: 84px;
+    left: 6px;
+    width: 156px;
+    height: auto;
+    background-position: center bottom;
+  }
 }
 
 /* In the full lyrics view: standing in the cover's place, the cover a
