@@ -253,12 +253,11 @@ body::after {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 8px rgba(20, 24, 40, 0.12);
   }
 
-  /* The ornament: the controls on a glass bar overlapping the windows' bottom edge */
+  /* The ornament: the controls on a glass bar under the windows, clear of
+     them (overlapping hid the last songs in the list) */
   .player {
     justify-self: center;
     width: min(760px, 100%);
-    /* 20 px over the windows' bottom edge, across the 18 px gap */
-    margin-top: -38px;
     padding: 6px 20px;
     border: 1px solid var(--glass-edge);
     border-radius: 999px;

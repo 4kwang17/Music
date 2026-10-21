@@ -72,8 +72,8 @@ and rows on the shared layout. No image files ship.
   in a slim glass bar at the top of the library window.
 - **Tab bar.** A vertical pill of icon buttons with labels floating left of the library window (Songs, Albums,
   Artists, Genres, Playlists), like visionOS's tab bar.
-- **Ornament.** The player controls are a glass bar overlapping the bottom edge of the now-playing window by
-  20 px.
+- **Ornament.** The player controls are a glass bar under the windows, clear of them (the user chose no
+  overlap on 2026-10-21: overlapping hid the last songs in the list).
 - **Drag bars.** A short rounded bar under each window, as visionOS draws (decoration only).
 - **Full lyrics view.** One large glass window over the blurred cover.
 - **Light / dark.** Light: bright frosted glass, dark text. Dark: smoked glass, light text. Text contrast is
@@ -97,7 +97,7 @@ and rows on the shared layout. No image files ship.
   right, the controls on a wooden guild counter across the bottom, the guild's sign across the top.
 - **Quest board.** A wooden board; each song is a parchment quest notice pinned to it (a pin drawn at the
   top-left): title, artist, and "Reward 2:55" with a coin. Tabs are signboards hanging from chains.
-- **Adventurer card.** The now-playing panel as a guild card: the cover as the portrait, Name = title,
+- **Adventurer card.** The now-playing panel as a guild card (no heading text on it): the cover as the portrait, Name = title,
   Party = artist, Guild = album, Class = the character's class, and an EXP bar that fills as the song plays.
   Up next and lyrics below it as the card's "Quest log".
 - **Character picture.** The person's picture of the chosen character stands beside / behind the card
@@ -106,7 +106,7 @@ and rows on the shared layout. No image files ship.
 
 | | Colors | Class on the card | While playing |
 |---|---|---|---|
-| **Megumin** | crimson, black, gold | Arch Wizard | A magic circle (drawn SVG) turns behind the card. Pressing Play sets off an "EXPLOSION!" burst: a flash and expanding rings, once |
+| **Megumin** | crimson, black, gold | Arch Wizard | A magic circle (drawn SVG) turns behind the card. Pressing Play sets off an explosion: a flash and expanding rings, once, with no words (the user's choice, 2026-10-21) |
 | **Aqua** | water blue, white | Arch Priest | Bubbles rise behind the card. Play sends out a water ripple |
 | **Darkness** | gold, steel, navy | Crusader | Panels are riveted armor plates with a shield crest. Play flashes a glint across the card |
 
