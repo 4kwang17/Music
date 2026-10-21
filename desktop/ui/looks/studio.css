@@ -1,6 +1,27 @@
-/* Studio: calm and precise, like pro audio software. Neutral grays, flat,
-   hairlines, tight corners, numbers that line up; the playing row is marked
-   by a thin bar like a level meter. */
+/* Studio: a home producer's desk. The top bar is the meter bridge (two VU
+   meters and an ON AIR lamp, tabs as scribble strips), the song list is the
+   DAW's arrangement (each song a lane with a clip as long as the song and a
+   playhead in the playing one), monitors stand at both edges, now playing and
+   Up next are rack units, and the player is the mixing console. The meters
+   are decoration: no audio levels reach the window. */
+
+@property --needle-l {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: -45deg;
+}
+
+@property --needle-r {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: -45deg;
+}
+
+@property --cone {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 17px;
+}
 
 :root {
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
@@ -8,14 +29,16 @@
   --font-record: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui,
     "Malgun Gothic", "Yu Gothic UI", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
   --font-numbers: "Bahnschrift", "DIN Alternate", var(--font-ui);
+  --font-tape: "Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
 
-  --bg: #ececec;
-  --surface: #f7f7f7;
-  --raised: #e2e2e2;
-  --line: #d0d0d0;
+  /* Daytime: pale grey gear on a birch desk */
+  --bg: #e7e6e2;
+  --surface: #f4f3f0;
+  --raised: #dddbd5;
+  --line: #c8c5bd;
   --text: #1a1a1a;
-  --muted: #575757;
-  --look-accent: #9a5600;
+  --muted: #545250;
+  --look-accent: #8a4b00;
   --look-on-accent: #ffffff;
   --select: color-mix(in srgb, var(--accent) 12%, transparent);
   --menu-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.08);
@@ -28,44 +51,92 @@
   --radius: 3px;
   --radius-large: 3px;
   --radius-dialog: 4px;
+
+  /* The gear */
+  --gear: linear-gradient(180deg, #d9d8d4, #c9c7c1);
+  --gear-edge: #a9a69e;
+  --desk: linear-gradient(180deg, #dcc39b, #caa977 60%, #bf9d6b);
+  --on-desk: #22180c;
+  --on-desk-muted: #3d2e18;
+  --unit: linear-gradient(180deg, #ecebe8, #dcdad5);
+  --screw: radial-gradient(circle, #8d8a83 0 2px, #c5c2bb 2.5px 3.5px, transparent 4px);
+  --lcd: #13201a;
+  --lcd-text: #c8f5d2;
+  --lcd-muted: #8fc7a0;
+  --meter-face: radial-gradient(120% 120% at 50% 100%, #fff3d2, #f2d79c 70%, #d9b56b);
+  --meter-ink: #3a2a12;
+  --needle: #b3261e;
+  --key: linear-gradient(180deg, #f5f4f1, #dddbd6);
+  --key-edge: #a6a39b;
+  --tape: #f6f2e6;
+  --on-tape: #1d1b17;
+  --cabinet: linear-gradient(90deg, #2b2b2b, #3a3a3a 50%, #2b2b2b);
+  /* A clip is its channel colour mixed into this (opaque, so text over it keeps its contrast) */
+  --clip-base: #ffffff;
+
+  /* Channel colours, picked by the song's genre (8 cues), grey without one */
+  --ch-0: #c2410c;
+  --ch-1: #b45309;
+  --ch-2: #4d7c0f;
+  --ch-3: #047857;
+  --ch-4: #0e7490;
+  --ch-5: #1d4ed8;
+  --ch-6: #7c3aed;
+  --ch-7: #be185d;
+  --ch-none: #8a8780;
 }
 
 @media (prefers-color-scheme: dark) {
+  /* The night session: black anodized gear, amber meter glow */
   :root {
-    --bg: #161616;
-    --surface: #1e1e1e;
-    --raised: #262626;
-    --line: #303030;
-    --text: #e8e8e8;
-    --muted: #a0a0a0;
+    --bg: #121212;
+    --surface: #1a1a1a;
+    --raised: #252525;
+    --line: #313131;
+    --text: #ececec;
+    --muted: #a9a9a9;
     --look-accent: #ffb020;
     --look-on-accent: #1a1205;
     --select: color-mix(in srgb, var(--accent) 14%, transparent);
     --menu-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.5);
     --backdrop: rgba(0, 0, 0, 0.55);
+
+    --gear: linear-gradient(180deg, #1d1d1d, #141414);
+    --gear-edge: #000000;
+    --desk: linear-gradient(180deg, #1b1916, #12110f);
+    --on-desk: #ececec;
+    --on-desk-muted: #b3ab9f;
+    --unit: linear-gradient(180deg, #202020, #171717);
+    --screw: radial-gradient(circle, #5d5d5d 0 2px, #2c2c2c 2.5px 3.5px, transparent 4px);
+    --lcd: #0b0d0c;
+    --lcd-text: #ffc061;
+    --lcd-muted: #d49a4a;
+    --meter-face: radial-gradient(120% 120% at 50% 100%, #ffcf73, #e39a2c 70%, #9a5d12);
+    --meter-ink: #2a1a05;
+    --needle: #1a0d00;
+    --key: linear-gradient(180deg, #2c2c2c, #1d1d1d);
+    --key-edge: #000000;
+    --tape: #e9e3d2;
+    --on-tape: #1d1b17;
+    --cabinet: linear-gradient(90deg, #0b0b0b, #1a1a1a 50%, #0b0b0b);
+    --clip-base: #0d0d0d;
+
+    --ch-0: #fb923c;
+    --ch-1: #fbbf24;
+    --ch-2: #a3e635;
+    --ch-3: #34d399;
+    --ch-4: #22d3ee;
+    --ch-5: #60a5fa;
+    --ch-6: #a78bfa;
+    --ch-7: #f472b6;
+    --ch-none: #7a7a7a;
   }
-}
-
-/* Hairlines instead of fills */
-.row {
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-}
-
-.tabs [role="tab"][aria-selected="true"] {
-  background: none;
-  box-shadow: inset 0 -2px 0 var(--accent);
-  border-radius: 0;
 }
 
 .card-picture,
 .np-cover,
 .page-cover {
   box-shadow: 0 0 0 1px var(--line);
-}
-
-/* The playing row: a level-meter bar at its edge */
-.row.current {
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* Numbers that line up */
@@ -83,4 +154,493 @@
 .np-title,
 .folder-name {
   letter-spacing: 0.01em;
+}
+
+/* ---- The DAW screen: each song a lane ---- */
+
+.row {
+  --ch: var(--ch-none);
+  position: relative;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.row:has(> .cell.genre[data-cue="0"]) { --ch: var(--ch-0); }
+.row:has(> .cell.genre[data-cue="1"]) { --ch: var(--ch-1); }
+.row:has(> .cell.genre[data-cue="2"]) { --ch: var(--ch-2); }
+.row:has(> .cell.genre[data-cue="3"]) { --ch: var(--ch-3); }
+.row:has(> .cell.genre[data-cue="4"]) { --ch: var(--ch-4); }
+.row:has(> .cell.genre[data-cue="5"]) { --ch: var(--ch-5); }
+.row:has(> .cell.genre[data-cue="6"]) { --ch: var(--ch-6); }
+.row:has(> .cell.genre[data-cue="7"]) { --ch: var(--ch-7); }
+
+/* The cells sit above the clip and the playhead. */
+.row > .cell {
+  position: relative;
+}
+
+/* The clip: from the title's column, as long as the song (a 10-minute song
+   fills the lane up to the time), its channel colour at its start */
+.row::before {
+  content: "";
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  left: 46px;
+  width: calc((100% - 138px) * var(--length, 0));
+  border-left: 3px solid var(--ch);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ch) 16%, var(--clip-base));
+  pointer-events: none;
+}
+
+/* The playhead: how far the playing song is, through its clip */
+.row.current::after {
+  content: "";
+  position: absolute;
+  top: 8%;
+  bottom: 8%;
+  left: calc(46px + (100% - 138px) * var(--length, 0) * var(--progress, 0));
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* The lane number where the playing bars aren't */
+.cell.no {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  color: var(--muted);
+  /* Its own text is the album's track number; the lane shows its place. */
+  font-size: 0;
+}
+
+.cell.no::before {
+  content: attr(data-n);
+  font: 12px var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+}
+
+.row.current .cell.no {
+  display: none;
+}
+
+/* ---- The desk (wide windows) ---- */
+
+@media (min-width: 981px) {
+  .app {
+    grid-template-columns: 56px minmax(0, 1fr) 340px 56px;
+    grid-template-rows: 64px minmax(0, 1fr) 92px;
+    grid-template-areas:
+      "top top top top"
+      "left library panel right"
+      "player player player player";
+    position: relative;
+    isolation: isolate;
+    background: var(--bg);
+  }
+
+  /* The monitors: a cabinet with a tweeter and a woofer at each edge */
+  .app::before,
+  .app::after {
+    content: "";
+    position: absolute;
+    top: 64px;
+    bottom: 92px;
+    width: 56px;
+    background:
+      radial-gradient(circle at 50% 22%, #6b6b6b 0 4px, #1c1c1c 5px 9px, #4a4a4a 10px 11px, transparent 12px),
+      radial-gradient(circle at 50% 58%, #5c5c5c 0 5px, #161616 6px var(--cone), #474747 calc(var(--cone) + 1px)
+        calc(var(--cone) + 3px), transparent calc(var(--cone) + 4px)),
+      var(--cabinet);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    pointer-events: none;
+  }
+
+  .app::before {
+    left: 0;
+  }
+
+  .app::after {
+    right: 0;
+  }
+
+  :root[data-playing] .app::before,
+  :root[data-playing] .app::after {
+    animation: studio-cone 0.47s ease-in-out infinite alternate;
+  }
+
+  /* The meter bridge */
+  .topbar {
+    position: relative;
+    padding-left: 214px;
+    border-bottom: 1px solid var(--gear-edge);
+    background: var(--gear);
+  }
+
+  /* Two VU meters: a lit face with its scale, and a needle each */
+  .topbar::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    width: 124px;
+    height: 48px;
+    background:
+      conic-gradient(from var(--needle-l) at 50% 100%, var(--needle) 0 1.6deg, transparent 1.6deg) 0 0 / 58px 48px no-repeat,
+      conic-gradient(from var(--needle-r) at 50% 100%, var(--needle) 0 1.6deg, transparent 1.6deg) 66px 0 / 58px 48px no-repeat,
+      radial-gradient(circle at 50% 100%, transparent 33px, var(--meter-ink) 33.5px 34.5px, transparent 35px) 0 0 / 58px 48px no-repeat,
+      radial-gradient(circle at 50% 100%, transparent 33px, var(--meter-ink) 33.5px 34.5px, transparent 35px) 66px 0 / 58px 48px no-repeat,
+      var(--meter-face) 0 0 / 58px 48px no-repeat,
+      var(--meter-face) 66px 0 / 58px 48px no-repeat;
+    border-radius: 3px;
+    box-shadow: 0 0 0 2px var(--gear-edge);
+    pointer-events: none;
+  }
+
+  :root[data-playing] .topbar::before {
+    animation: studio-needles 1.9s ease-in-out infinite;
+  }
+
+  /* ON AIR: lit while playing */
+  .topbar::after {
+    content: "ON AIR";
+    position: absolute;
+    top: 21px;
+    left: 146px;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 22px;
+    border: 1px solid #000;
+    border-radius: 3px;
+    background: #2a1414;
+    color: #d9a8a8;
+    font: 700 10px/1 var(--font-numbers);
+    letter-spacing: 0.08em;
+    pointer-events: none;
+  }
+
+  :root[data-playing] .topbar::after {
+    background: #d4252a;
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(255, 60, 60, 0.75);
+    animation: studio-glow 2.4s ease-in-out infinite alternate;
+  }
+
+  /* The tabs: scribble strips of white console tape */
+  .tabs [role="tab"] {
+    height: 28px;
+    margin-top: 2px;
+    padding: 0 10px;
+    border-radius: 1px;
+    background: var(--tape);
+    color: var(--on-tape);
+    font: 600 15px/28px var(--font-tape);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transform: rotate(-0.8deg);
+  }
+
+  .tabs [role="tab"]:nth-child(even) {
+    transform: rotate(0.7deg);
+  }
+
+  .tabs [role="tab"]:hover {
+    background: var(--tape);
+    filter: brightness(0.96);
+  }
+
+  /* The chosen one: a strip of coloured tape along its bottom */
+  .tabs [role="tab"][aria-selected="true"] {
+    background: var(--tape);
+    color: var(--on-tape);
+    box-shadow:
+      inset 0 -5px 0 var(--accent),
+      0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  /* The DAW screen */
+  .library {
+    border-inline: 1px solid var(--gear-edge);
+  }
+
+  .tl-head {
+    font-family: var(--font-numbers);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 11.5px;
+  }
+
+  /* The rack: units with a screw in each corner */
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    border-left: 0;
+    background:
+      repeating-linear-gradient(180deg, transparent 0 43px, rgba(0, 0, 0, 0.18) 43px 44px) 0 0 / 10px 100% repeat-y,
+      repeating-linear-gradient(180deg, transparent 0 43px, rgba(0, 0, 0, 0.18) 43px 44px) 100% 0 / 10px 100% repeat-y,
+      var(--gear);
+  }
+
+  .np,
+  .upnext {
+    position: relative;
+    border: 1px solid var(--gear-edge);
+    border-radius: 3px;
+    background:
+      var(--screw) 4px 4px / 10px 10px no-repeat,
+      var(--screw) calc(100% - 4px) 4px / 10px 10px no-repeat,
+      var(--screw) 4px calc(100% - 4px) / 10px 10px no-repeat,
+      var(--screw) calc(100% - 4px) calc(100% - 4px) / 10px 10px no-repeat,
+      var(--unit);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+  }
+
+  /* The top unit: the cover beside an LCD with the title, artist and album */
+  .np {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-auto-rows: auto;
+    column-gap: 12px;
+    row-gap: 4px;
+    align-content: start;
+    padding: 18px 18px 18px;
+  }
+
+  .np::before {
+    content: "";
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    border-radius: 2px;
+    background: var(--lcd);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.6), inset 0 0 12px rgba(0, 0, 0, 0.6);
+  }
+
+  .np-cover {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+    width: 112px;
+    border-radius: 2px;
+  }
+
+  .np-title,
+  .np-artist,
+  .np-album {
+    z-index: 1;
+    grid-column: 2;
+    grid-row: auto;
+    margin: 0;
+    padding-inline: 10px;
+    overflow: hidden;
+    color: var(--lcd-text);
+    font-family: var(--font-numbers);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-title {
+    grid-row: 1;
+    padding-top: 10px;
+    font-size: 16px;
+  }
+
+  .np-artist {
+    grid-row: 2;
+    font-size: 13px;
+  }
+
+  .np-album {
+    grid-row: 3;
+    padding-bottom: 10px;
+    color: var(--lcd-muted);
+    font-size: 12px;
+  }
+
+  /* Up next: the unit below, queue items as numbered patch-bay labels */
+  .upnext {
+    padding-top: 8px;
+  }
+
+  .upnext-list {
+    counter-reset: patch;
+  }
+
+  .un-item {
+    counter-increment: patch;
+  }
+
+  .un-item::before {
+    content: counter(patch, decimal-leading-zero);
+    flex: none;
+    width: 26px;
+    border-radius: 2px;
+    background: var(--tape);
+    color: var(--on-tape);
+    font: 700 11px/18px var(--font-numbers);
+    text-align: center;
+  }
+
+  /* The console on the desk */
+  .player {
+    --text: var(--on-desk);
+    --muted: var(--on-desk-muted);
+    border-top: 1px solid var(--gear-edge);
+    background: var(--desk);
+    color: var(--text);
+  }
+
+  /* Transport keys: square hardware buttons, Play lit green while playing */
+  .transport .icon-button,
+  .play-button {
+    border-radius: 3px;
+    background: var(--key);
+    color: var(--text);
+    box-shadow:
+      0 2px 0 var(--key-edge),
+      0 0 0 1px var(--key-edge);
+  }
+
+  .transport .icon-button {
+    width: 38px;
+    height: 34px;
+  }
+
+  .play-button {
+    width: 46px;
+    height: 40px;
+  }
+
+  :root[data-playing] .play-button {
+    background: #1e7f37;
+    color: #ffffff;
+    box-shadow:
+      0 2px 0 #0f4a1f,
+      0 0 0 1px #0f4a1f,
+      0 0 12px rgba(46, 204, 92, 0.45);
+  }
+
+  .transport .toggle[aria-pressed="true"] {
+    color: var(--accent);
+  }
+
+  /* The playback line: a timeline ruler with tick marks */
+  .horizon::-webkit-slider-runnable-track {
+    background:
+      repeating-linear-gradient(90deg, color-mix(in srgb, var(--on-desk) 45%, transparent) 0 1px, transparent 1px 2.5%),
+      linear-gradient(90deg, transparent var(--p), color-mix(in srgb, var(--on-desk) 25%, transparent) var(--p)),
+      var(--horizon);
+  }
+
+  /* The volume: a long channel fader with a cap and tick marks */
+  .volume {
+    width: 200px;
+    height: 28px;
+  }
+
+  .volume::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 1px;
+    background:
+      repeating-linear-gradient(90deg, color-mix(in srgb, var(--on-desk) 55%, transparent) 0 1px, transparent 1px 10%) 0 100% / 100% 100%,
+      linear-gradient(90deg, var(--accent) var(--v), color-mix(in srgb, var(--on-desk) 30%, transparent) var(--v));
+  }
+
+  .volume::-webkit-slider-thumb {
+    width: 14px;
+    height: 26px;
+    margin-top: -10px;
+    border-radius: 2px;
+    background:
+      linear-gradient(transparent 46%, #1a1a1a 46% 54%, transparent 54%),
+      linear-gradient(180deg, #fafafa, #bdbdbd);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 1px #6b6b6b;
+  }
+
+  .panel :focus-visible,
+  .player :focus-visible,
+  .topbar :focus-visible {
+    outline-color: var(--accent);
+  }
+}
+
+/* ---- The full lyrics view: a teleprompter ---- */
+
+.lyrics-view {
+  --text: #f4f4f4;
+  --muted: #b8b8b8;
+  background: #0a0a0a;
+  color: var(--text);
+}
+
+/* A dark room: no wash of the cover's colour behind it */
+.lyrics-view .lv-backdrop {
+  display: none;
+}
+
+/* The prompter's screen: black glass in a thin frame */
+.lv-glass {
+  border: 6px solid #1f1f1f;
+  border-radius: 4px;
+  background: #000000;
+  box-shadow:
+    0 0 0 1px #3a3a3a,
+    0 20px 60px -20px rgb(0 0 0 / 0.8);
+  backdrop-filter: none;
+}
+
+.lv-glass::before {
+  content: none;
+}
+
+.lv-lines .lyric {
+  color: rgba(244, 244, 244, 0.6);
+}
+
+.lv-lines .lyric.sung {
+  color: #ffffff;
+  font-size: 40px;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.25);
+}
+
+.lv-lines .lyric.sung + .lyric {
+  color: rgba(244, 244, 244, 0.78);
+}
+
+/* ---- Motion ---- */
+
+@keyframes studio-needles {
+  0% { --needle-l: -40deg; --needle-r: -38deg; }
+  14% { --needle-l: 8deg; --needle-r: -2deg; }
+  27% { --needle-l: -12deg; --needle-r: 14deg; }
+  41% { --needle-l: 18deg; --needle-r: 4deg; }
+  55% { --needle-l: -6deg; --needle-r: -14deg; }
+  70% { --needle-l: 12deg; --needle-r: 20deg; }
+  84% { --needle-l: -18deg; --needle-r: 2deg; }
+  100% { --needle-l: -40deg; --needle-r: -38deg; }
+}
+
+@keyframes studio-cone {
+  from { --cone: 17px; }
+  to { --cone: 19px; }
+}
+
+@keyframes studio-glow {
+  from { box-shadow: 0 0 6px rgba(255, 60, 60, 0.55); }
+  to { box-shadow: 0 0 14px rgba(255, 60, 60, 0.9); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-playing] .topbar::before,
+  :root[data-playing] .app::before,
+  :root[data-playing] .app::after,
+  :root[data-playing] .topbar::after {
+    animation: none;
+  }
 }

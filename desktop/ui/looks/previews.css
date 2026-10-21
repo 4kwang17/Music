@@ -93,8 +93,25 @@
   --p-line: #d9deea; --p-text: #14161c; --p-muted: #4b5261; --p-accent: #4a55c8; --p-r: 9px;
 }
 [data-preview="studio"] {
-  --p-bg: #ececec; --p-surface: #f7f7f7; --p-line: #d0d0d0; --p-text: #1a1a1a; --p-muted: #575757;
-  --p-accent: #9a5600; --p-r: 2px; --p-play-r: 2px;
+  --p-bg: #e7e6e2; --p-surface: #f4f3f0; --p-line: #c8c5bd; --p-text: #1a1a1a; --p-muted: #545250;
+  --p-accent: #8a4b00; --p-r: 2px; --p-play-r: 2px;
+  --p-meter: radial-gradient(120% 120% at 50% 100%, #fff3d2, #f2d79c 70%, #d9b56b);
+}
+/* Studio: two VU meters on the bridge above a lane with its clip */
+[data-preview="studio"] .lp-panel {
+  background:
+    var(--p-meter) 6% 8% / 24% 30% no-repeat,
+    var(--p-meter) 34% 8% / 24% 30% no-repeat,
+    var(--p-surface);
+}
+[data-preview="studio"] .lp-title {
+  top: 44%;
+}
+[data-preview="studio"] .lp-line {
+  top: 58%;
+  width: 46%;
+  border-left: 2px solid var(--p-accent);
+  background: color-mix(in srgb, var(--p-accent) 22%, transparent);
 }
 [data-preview="vinyl"] {
   --p-bg: #f2ebe0; --p-surface: #faf6ef; --p-line: #dccfbb; --p-text: #2a1f17; --p-muted: #6b5a4a;
@@ -132,8 +149,9 @@
     --p-line: #2e3342; --p-text: #f4f6fb; --p-muted: #b3bacb; --p-accent: #a8b1ff;
   }
   [data-preview="studio"] {
-    --p-bg: #161616; --p-surface: #1e1e1e; --p-line: #303030; --p-text: #e8e8e8; --p-muted: #a0a0a0;
+    --p-bg: #121212; --p-surface: #1a1a1a; --p-line: #313131; --p-text: #ececec; --p-muted: #a9a9a9;
     --p-accent: #ffb020;
+    --p-meter: radial-gradient(120% 120% at 50% 100%, #ffcf73, #e39a2c 70%, #9a5d12);
   }
   [data-preview="vinyl"] {
     --p-bg: #18120e; --p-surface: #211912; --p-line: #3a2c20; --p-text: #f3e9da; --p-muted: #b9a58c;
