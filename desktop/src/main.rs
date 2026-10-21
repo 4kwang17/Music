@@ -3,11 +3,13 @@
 
 mod backend;
 mod commands;
+mod cutout;
 mod genres;
 mod lobby;
 mod pictures;
 mod lyrics;
 mod media;
+mod model;
 mod photos;
 mod playlists;
 mod settings;
