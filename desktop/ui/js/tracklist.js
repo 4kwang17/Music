@@ -5,7 +5,8 @@
 // list a song twice; a row whose `id` is null is a song that wasn't found.
 // With `onMove`, rows given as movable can be dragged into another order.
 // The look sets the row height (--row-height on .tl-scroll) and whether rows
-// show their song's cover (--row-covers: 1); see looks/bluearchive.css.
+// show their song's cover (--row-covers: 1, given to the cover cell as
+// --cover); see looks/bluearchive.css.
 
 import { formatTime } from "./format.js";
 import { cueOf } from "./groups.js";
@@ -171,8 +172,12 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
     if (t.genre) genre.dataset.cue = cueOf(t.genre);
     else delete genre.dataset.cue;
     time.textContent = formatTime(t.durationMs);
+    // --cover, so the look can draw a placeholder under a cover that fails to load.
     const coverImage = covers && t.id != null && coverOf ? `url("${coverOf(t.id)}")` : "";
-    if (cover.style.backgroundImage !== coverImage) cover.style.backgroundImage = coverImage;
+    if (cover.style.getPropertyValue("--cover") !== coverImage) {
+      if (coverImage) cover.style.setProperty("--cover", coverImage);
+      else cover.style.removeProperty("--cover");
+    }
     const isCurrent = t.id != null && t.id === currentId;
     if (isCurrent) row.style.setProperty("--progress", String(progress));
     else row.style.removeProperty("--progress");

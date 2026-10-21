@@ -1,7 +1,11 @@
 /* Blue Archive: inspired by the game's interface (no game logos, characters
-   or artwork). A pale sky, white panels, slanted buttons and tabs, a halo
-   over the playing cover and under the active tab, the playing title on
-   yellow, and green checkmarks in Settings. */
+   or artwork; the clouds and icons are drawn here). A sky with clouds behind
+   see-through white panels, a lobby bar with a stat chip, the library tabs as
+   the Tasks screen's category column, songs as task cards with a yellow ▶,
+   blue title strips, the player as the bottom menu, slanted buttons and tabs,
+   a halo over the playing cover and under the active tab, the playing title
+   on yellow, and green checkmarks in Settings. The person's own lobby image
+   (Settings → Appearance) stands behind the panels. */
 
 :root {
   --font-ui: "Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Text", "Segoe UI",
@@ -34,6 +38,11 @@
   --halo: #ffd43b;
   --stripe: rgba(10, 114, 194, 0.07);
   --check: #23a55a;
+  /* Panels let the sky (and the lobby image) show through a little. */
+  --pane: color-mix(in srgb, var(--surface) 90%, transparent);
+  --cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 80'%3E%3Cg fill='white' fill-opacity='0.9'%3E%3Cellipse cx='60' cy='52' rx='50' ry='22'/%3E%3Cellipse cx='105' cy='38' rx='42' ry='30'/%3E%3Cellipse cx='150' cy='54' rx='40' ry='20'/%3E%3C/g%3E%3C/svg%3E");
+  --note: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4 1.5 11 0v8.2a2 2 0 1 1-1.4-1.9V2.4L5.4 3.1v6.1A2 2 0 1 1 4 7.3z' fill='%230a72c2'/%3E%3C/svg%3E");
+  --on-halo: #1d2b45;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -54,11 +63,20 @@
     --sky: linear-gradient(180deg, #16294a 0%, #0e1a2e 55%, #0b1424 100%);
     --stripe: rgba(76, 184, 255, 0.06);
     --check: #3ddc84;
+    --cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 80'%3E%3Cg fill='%23284066' fill-opacity='0.85'%3E%3Cellipse cx='60' cy='52' rx='50' ry='22'/%3E%3Cellipse cx='105' cy='38' rx='42' ry='30'/%3E%3Cellipse cx='150' cy='54' rx='40' ry='20'/%3E%3C/g%3E%3C/svg%3E");
+    --note: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4 1.5 11 0v8.2a2 2 0 1 1-1.4-1.9V2.4L5.4 3.1v6.1A2 2 0 1 1 4 7.3z' fill='%234cb8ff'/%3E%3C/svg%3E");
   }
 }
 
+/* The sky, with drawn clouds at a few heights */
 body {
-  background: var(--sky);
+  background:
+    var(--cloud) no-repeat 6% 9% / 240px auto,
+    var(--cloud) no-repeat 58% 4% / 180px auto,
+    var(--cloud) no-repeat 88% 22% / 300px auto,
+    var(--cloud) no-repeat 30% 70% / 260px auto,
+    var(--cloud) no-repeat 96% 88% / 200px auto,
+    var(--sky);
 }
 
 .page-title,
@@ -183,4 +201,438 @@ body {
 .np-cover,
 .page-cover {
   box-shadow: 0 6px 18px rgba(29, 43, 69, 0.14);
+}
+
+/* ---- The lobby bar ---- */
+
+/* The folder name on a slanted white plate with a blue notch */
+.folder-button {
+  position: relative;
+  padding-left: 18px;
+  padding-right: 20px;
+  border-radius: 0;
+  background: var(--pane);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+}
+
+.folder-button::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  background: var(--accent);
+}
+
+.folder-button:not(:disabled):hover {
+  background: var(--surface);
+}
+
+/* The library status as a currency-style stat chip */
+.library-status:not(:empty) {
+  min-width: 0;
+  padding: 5px 16px 5px 30px;
+  background: var(--note) no-repeat 13px center / 12px 12px, var(--pane);
+  color: var(--text);
+  font-weight: 600;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+
+/* A halo accent at the bar's right end */
+.topbar::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 22px;
+  width: 22px;
+  height: 7px;
+  border: 2px solid var(--halo);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.topbar {
+  border-bottom: 0;
+}
+
+/* ---- See-through panels with a blue corner triangle ---- */
+
+.library,
+.panel,
+.dialog {
+  position: relative;
+}
+
+.library {
+  margin: 4px 0 10px 12px;
+  border-radius: var(--radius-dialog);
+  background: var(--pane);
+  box-shadow: 0 6px 18px rgba(29, 43, 69, 0.1);
+}
+
+.panel {
+  margin: 4px 12px 10px 10px;
+  border-left: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--pane);
+  box-shadow: 0 6px 18px rgba(29, 43, 69, 0.1);
+}
+
+.dialog {
+  overflow: hidden;
+}
+
+.library::after,
+.panel::after,
+.dialog::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-top: 14px solid var(--accent);
+  border-right: 14px solid transparent;
+  border-top-left-radius: var(--radius-dialog);
+  pointer-events: none;
+}
+
+/* ---- Title strips: a blue band, white text and a yellow slash ---- */
+
+.dialog-title {
+  position: relative;
+  margin: -22px -24px 18px;
+  padding: 13px 24px 13px 40px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.dialog-title::before {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 20px;
+  width: 6px;
+  background: var(--halo);
+  transform: skewX(-20deg);
+}
+
+.panel-tab {
+  position: relative;
+  padding-left: 22px;
+  border-radius: 0;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+
+.panel-tab[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.panel-tab[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 11px;
+  width: 4px;
+  background: var(--halo);
+  transform: skewX(-20deg);
+}
+
+/* ---- The player as the game's bottom menu: slanted white segments ---- */
+
+.player {
+  background: none;
+}
+
+.player-track,
+.player-controls,
+.player-volume {
+  background: var(--pane);
+  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+}
+
+.player-track {
+  padding: 5px 26px 5px 18px;
+  border-radius: 0;
+}
+
+.player-track:hover {
+  background: var(--surface);
+}
+
+.player-controls {
+  padding: 3px 30px;
+}
+
+.player-volume {
+  justify-self: end;
+  padding: 10px 26px;
+}
+
+/* Play keeps a halo */
+.play-button {
+  box-shadow: 0 0 0 3px var(--halo), 0 0 12px color-mix(in srgb, var(--halo) 55%, transparent);
+}
+
+/* ---- The library tabs as the Tasks screen's category column ---- */
+
+@media (min-width: 860px) {
+  .app {
+    grid-template-columns: 168px minmax(0, 1fr) 320px;
+    grid-template-areas:
+      "top top top"
+      ". library panel"
+      "player player player";
+  }
+
+  /* Fixed, not absolute: .topbar is positioned for its stripes. */
+  .tabs {
+    position: fixed;
+    top: 64px;
+    bottom: 92px;
+    left: 12px;
+    width: 144px;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+  }
+
+  .tabs [role="tab"] {
+    flex: none;
+    height: 44px;
+    padding: 0 16px 0 22px;
+    text-align: left;
+    font-weight: 600;
+  }
+
+  .tabs [role="tab"]::before {
+    background: var(--pane);
+    box-shadow: 0 2px 8px rgba(29, 43, 69, 0.1);
+  }
+
+  .tabs [role="tab"]:hover::before {
+    background: var(--surface);
+  }
+
+  .tabs [role="tab"][aria-selected="true"] {
+    color: var(--on-accent);
+  }
+
+  .tabs [role="tab"][aria-selected="true"]::before {
+    background: var(--accent);
+  }
+
+  .library {
+    margin-left: 0;
+  }
+}
+
+/* Narrow: the tabs are back in the header, so it needs every pixel. */
+@media (max-width: 859px) {
+  .folder-button {
+    padding-right: 16px;
+    padding-left: 14px;
+  }
+
+  .search {
+    min-width: 0;
+  }
+
+  .search input {
+    width: 0;
+  }
+
+  .topbar::after {
+    display: none;
+  }
+}
+
+@media (min-width: 860px) and (max-width: 980px) {
+  .app {
+    grid-template-columns: 168px minmax(0, 1fr) 0;
+  }
+}
+
+/* ---- Songs as task cards (tracklist.js reads the height and covers) ---- */
+
+.tl-scroll {
+  --row-height: 72px;
+  --row-covers: 1;
+  padding: 8px 10px 0;
+}
+
+.tl-head {
+  display: flex;
+  gap: 6px;
+  height: auto;
+  padding: 10px 12px 4px 20px;
+  border-bottom: 0;
+}
+
+.tl-head .mark {
+  display: none;
+}
+
+.tl-head .sort {
+  height: 24px;
+  padding: 0 12px;
+  background: var(--raised);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+
+.tl-head .sort[aria-sort] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 64 px cards 8 px apart: one bottom margin, so no margins collapse. */
+.row {
+  position: relative;
+  height: 64px;
+  margin: 0 0 8px;
+  padding: 0 12px 0 6px;
+  grid-template-columns: 28px minmax(0, max-content) minmax(0, 1fr) auto 40px 48px 44px;
+  grid-template-rows: auto auto;
+  grid-template-areas:
+    "mark title title genre cover time go"
+    "mark artist album genre cover time go";
+  align-content: center;
+  row-gap: 2px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(29, 43, 69, 0.1);
+  overflow: hidden;
+}
+
+.row:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.row.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.row .mark {
+  grid-area: mark;
+}
+
+.row .title {
+  grid-area: title;
+  font-weight: 700;
+}
+
+.row .artist {
+  grid-area: artist;
+  font-size: 12.5px;
+}
+
+.row .album {
+  grid-area: album;
+  font-size: 12.5px;
+}
+
+/* Right after the artist, with a dot between */
+.row .artist:not(:empty) + .album {
+  margin-left: -8px;
+}
+
+.row .artist:not(:empty) + .album:not(:empty)::before {
+  content: "· ";
+}
+
+/* No artist: the album starts where the artist would have */
+.row .artist:empty + .album {
+  margin-left: -12px;
+}
+
+.row .genre {
+  grid-area: genre;
+  justify-self: end;
+  max-width: 140px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.row .genre:not(:empty) {
+  padding: 2px 10px;
+  background: var(--raised);
+  color: var(--text);
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+
+/* The cover as the card's "reward" icon; a note tile when there's none */
+.row .cover {
+  display: block;
+  grid-area: cover;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-small);
+  background: var(--cover, none) center / cover no-repeat, var(--note) center / 14px 14px no-repeat, var(--raised);
+}
+
+.row .time {
+  grid-area: time;
+}
+
+/* ▶ like the game's Claim button */
+.row .go {
+  display: grid;
+  grid-area: go;
+  place-items: center;
+  height: 32px;
+  background: var(--halo);
+  color: var(--on-halo);
+  font-size: 12px;
+  cursor: pointer;
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+}
+
+.row .go:hover {
+  filter: brightness(1.06);
+}
+
+/* The playing song: a blue edge and a gauge along the bottom */
+.row.current {
+  box-shadow: inset 4px 0 0 var(--accent), 0 2px 10px rgba(29, 43, 69, 0.14);
+}
+
+.row.current::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--progress, 0) * 100%);
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.row.missing {
+  background: var(--raised);
+  box-shadow: none;
+}
+
+.row.missing .go {
+  visibility: hidden;
+}
+
+.tl-scroll:focus-visible .row.focused {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The drop line sits in the gap between cards */
+.drop-line {
+  margin-top: -5px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .library,
+  .panel,
+  .row,
+  .tabs [role="tab"]::before {
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  }
 }
