@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keepTopRow, rowRange, scrollToShow } from "../../ui/js/tracklist.js";
+import { keepTopRow, rowNumbers, rowRange, scrollToShow } from "../../ui/js/tracklist.js";
 
 test("rowRange draws the rows in view plus overscan, for any row height", () => {
   assert.deepEqual(rowRange(0, 320, 345, 32, 6), { first: 0, last: 16 });
@@ -20,4 +20,9 @@ test("scrollToShow scrolls just enough to show a row", () => {
 test("keepTopRow keeps the first visible row when the height changes", () => {
   assert.equal(keepTopRow(3200, 32, 72), 7200);
   assert.equal(keepTopRow(7250, 72, 32), 3200);
+});
+
+test("rowNumbers gives the place in the list, the jukebox number and the track number", () => {
+  assert.deepEqual(rowNumbers(0, { trackNo: 3 }), { n: 1, sel: 100, no: "3" });
+  assert.deepEqual(rowNumbers(12, { trackNo: null }), { n: 13, sel: 112, no: "" });
 });

@@ -281,13 +281,15 @@ button {
 }
 
 /* Looks may make rows taller (--row-height) and show covers (--row-covers: 1)
-   with a ▶ to play; see tracklist.js. */
+   with a ▶ to play, and numbers (.no: track number, data-n, data-sel); see
+   tracklist.js. */
 .tl-scroll {
   --row-height: 32px;
 }
 
 .row .cover,
-.row .go {
+.row .go,
+.row .no {
   display: none;
 }
 

@@ -32,6 +32,14 @@ export function scrollToShow(index, rowHeight, scrollTop, viewport) {
   return scrollTop;
 }
 
+/**
+ * A row's numbers, for looks that show them: its place in the list (`n`, from
+ * 1), a jukebox selection number (`sel`, from 100) and the song's track number.
+ */
+export function rowNumbers(index, track) {
+  return { n: index + 1, sel: index + 100, no: track.trackNo == null ? "" : String(track.trackNo) };
+}
+
 /** The scroll position that keeps the first visible row on top when rows change height. */
 export function keepTopRow(scrollTop, oldHeight, newHeight) {
   return Math.floor(scrollTop / oldHeight) * newHeight;
@@ -154,13 +162,14 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
       '<span class="cell mark"><span class="bars"><i></i><i></i><i></i></span></span>' +
       '<span class="cell title"></span><span class="cell artist"></span>' +
       '<span class="cell album"></span><span class="cell genre"></span><span class="cell time"></span>' +
-      '<span class="cell cover"></span><span class="cell go" aria-hidden="true">▶</span>';
+      '<span class="cell cover"></span><span class="cell go" aria-hidden="true">▶</span>' +
+      '<span class="cell no"></span>';
     return row;
   }
 
   function fillRow(row, index) {
     const t = view[index];
-    const [, title, artist, album, genre, time, cover] = row.children;
+    const [, title, artist, album, genre, time, cover, , no] = row.children;
     row.hidden = false;
     row.dataset.row = index;
     title.textContent = t.title;
@@ -172,6 +181,11 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
     if (t.genre) genre.dataset.cue = cueOf(t.genre);
     else delete genre.dataset.cue;
     time.textContent = formatTime(t.durationMs);
+    // On the cell itself: CSS attr() reads only an element's own attributes.
+    const numbers = rowNumbers(index, t);
+    no.textContent = numbers.no;
+    no.dataset.n = numbers.n;
+    no.dataset.sel = numbers.sel;
     // --cover, so the look can draw a placeholder under a cover that fails to load.
     const coverImage = covers && t.id != null && coverOf ? `url("${coverOf(t.id)}")` : "";
     if (cover.style.getPropertyValue("--cover") !== coverImage) {
