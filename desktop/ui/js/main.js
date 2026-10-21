@@ -623,11 +623,12 @@ function renderPlayer() {
   spinner.setPlaying(playing);
   if (current !== state.shownSong) {
     state.shownSong = current;
-    // A look's start-of-song animation on the title (Neon's blink) plays again.
-    for (const animation of $("np-title").getAnimations()) {
-      animation.cancel();
-      animation.play();
-    }
+    // A look's start-of-song animation on the title (Neon's blink) plays
+    // again; a finished one isn't in getAnimations(), so restart them all.
+    const title = $("np-title");
+    title.style.animation = "none";
+    void title.offsetWidth;
+    title.style.animation = "";
   }
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
