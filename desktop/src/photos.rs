@@ -165,6 +165,10 @@ fn named_photo(
 }
 
 pub fn artwork_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
+    // The lobby image lives in the config folder, not the music folder.
+    if request_path == "/lobby" {
+        return crate::lobby::lobby_response(&app.state::<AppState>().paths.lobby_file);
+    }
     let root = music_root(&app.state::<AppState>());
     artwork_response(root.as_deref(), request_path)
 }

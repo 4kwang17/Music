@@ -4,6 +4,7 @@
 mod backend;
 mod commands;
 mod genres;
+mod lobby;
 mod lyrics;
 mod media;
 mod photos;
@@ -46,6 +47,8 @@ fn main() {
             commands::get_photos,
             commands::set_photo,
             commands::remove_photo,
+            commands::set_lobby_image,
+            commands::remove_lobby_image,
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
