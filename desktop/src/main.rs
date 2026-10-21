@@ -14,6 +14,7 @@ mod model;
 mod photos;
 mod playlists;
 mod settings;
+mod video;
 
 use tauri::{Manager, RunEvent};
 
@@ -38,8 +39,9 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
+            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
             std::thread::spawn(move || {
-                responder.respond(photos::artwork_response_for(&app, &path));
+                responder.respond(photos::artwork_response_for(&app, &path, range.as_deref()));
             });
         })
         .invoke_handler(tauri::generate_handler![

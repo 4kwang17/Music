@@ -84,6 +84,8 @@ pub struct TrackDto {
     /// File name, so search can match it.
     pub file: String,
     pub folder: String,
+    /// Whether a video plays in place of its cover (video.rs).
+    pub has_video: bool,
 }
 
 impl From<&Track> for TrackDto {
@@ -101,6 +103,7 @@ impl From<&Track> for TrackDto {
             genre: meta.genre,
             file: file_name(&track.path),
             folder: track.folder.clone(),
+            has_video: track.video.is_some(),
         }
     }
 }
@@ -749,6 +752,10 @@ mod tests {
         assert_eq!(v["albumArtist"], "Various");
         assert_eq!(v["folder"], "Album");
         assert!(v["durationMs"].as_u64().unwrap() > 0);
+        assert_eq!(v["hasVideo"], false);
+        std::fs::write(dir.path().join("Album/one.video.webm"), b"webm").unwrap();
+        let library = scan(dir.path(), None, |_, _| {});
+        assert_eq!(serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap()["hasVideo"], true);
     }
 
     #[test]
