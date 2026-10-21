@@ -784,6 +784,15 @@ body {
   }
 }
 
+/* The slants clip rings drawn outside the box, so these draw theirs inside */
+.folder-button:focus-visible,
+.panel-tab:focus-visible,
+.player-track:focus-visible,
+.tl-head .sort:focus-visible,
+.lyrics-tools .icon-button:focus-visible {
+  outline-offset: -3px;
+}
+
 /* The Lyrics tab's tools sit on a plate, so bubbles scrolling under them don't hide them */
 .lyrics-tools {
   background: var(--pane);
