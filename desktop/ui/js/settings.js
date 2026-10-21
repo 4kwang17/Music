@@ -50,7 +50,7 @@ function buildChoices(root) {
   if (navigator.platform.startsWith("Mac")) root.getElementById("match-system").textContent = "Match system";
 }
 
-export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres }) {
+export function createSettings(root, { onChange, onAppearance, onLossless, onLyricsOnline, onFindGenres, onChooseLobby, onRemoveLobby }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("settings-dialog");
@@ -79,8 +79,11 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       onChange(input.name.replace("view-", ""), input.value);
     } else {
       onAppearance({ colorMode: checked("color-mode"), accent: checked("accent"), look: checked("look") });
+      showLobby({ ...lobbyShown, look: checked("look") });
     }
   });
+  $("lobby-choose").addEventListener("click", () => onChooseLobby());
+  $("lobby-remove").addEventListener("click", () => onRemoveLobby());
   $("settings-close").addEventListener("click", close);
   $("find-genres").addEventListener("click", () => {
     close();
@@ -117,6 +120,19 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     $("find-genres").disabled = missing === 0 || busy;
   }
 
+  let lobbyShown = { look: null, lobby: false, url: null };
+
+  /** The Lobby image row: only for Blue Archive; a preview, Change… and Remove once there is an image. */
+  function showLobby({ look, lobby, url }) {
+    lobbyShown = { look, lobby, url };
+    $("lobby-row").hidden = look !== "bluearchive";
+    const preview = $("lobby-preview");
+    preview.hidden = !lobby;
+    preview.style.backgroundImage = lobby && url ? `url("${url}")` : "";
+    $("lobby-choose").textContent = lobby ? "Change…" : "Choose image…";
+    $("lobby-remove").hidden = !lobby;
+  }
+
   /** Check the inputs that show `appearance`. */
   function showAppearance({ colorMode, accent, look }) {
     for (const [name, value] of [["color-mode", colorMode], ["accent", accent], ["look", look]]) {
@@ -129,10 +145,12 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     showAppearance,
     showLyricsProgress,
     showGenres,
+    showLobby,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
      *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and
-     *  `genres` ({ missing: songs without a genre, busy: scanning or saving }). */
-    open(views, appearance, sound, lyrics, genres) {
+     *  `genres` ({ missing: songs without a genre, busy: scanning or saving }) and
+     *  `lobby` ({ look, lobby: whether there is a lobby image, url }). */
+    open(views, appearance, sound, lyrics, genres, lobby) {
       for (const tab of TABS) {
         for (const input of backdrop.querySelectorAll(`input[name=view-${tab}]`)) {
           input.checked = input.value === views[tab];
@@ -144,6 +162,7 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       $("lyrics-online").checked = lyrics.online;
       showLyricsProgress(lyrics.checked, lyrics.total);
       showGenres(genres);
+      showLobby(lobby);
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;

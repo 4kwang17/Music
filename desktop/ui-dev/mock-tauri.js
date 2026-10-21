@@ -111,6 +111,7 @@
     lyricsOnline,
     lyricsChecked: 812,
     lyricsTotal: 5031,
+    lobby,
   });
   const FOUND = [
     { id: 11, title: "Far Away", artist: "Someone", album: "Long", durationMs: 400000, synced: true,
@@ -129,6 +130,8 @@
   };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
+  // ?lobby starts with a lobby image; ?lobbyFails makes choosing one fail.
+  let lobby = params.has("lobby");
   const photos = {
     artists: new Set(params.has("artistPhoto") ? [photoKey(params.get("artistPhoto"))] : []),
     genres: new Set(),
@@ -266,6 +269,15 @@
     pick_image: async () => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
       return params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg";
+    },
+    set_lobby_image: () => {
+      if (params.has("lobbyFails")) throw "Couldn't open that image: The image format could not be determined";
+      lobby = true;
+      return ++photoVersion;
+    },
+    remove_lobby_image: () => {
+      lobby = false;
+      return ++photoVersion;
     },
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
@@ -458,6 +470,14 @@
     return `data:image/svg+xml,${encodeURIComponent(svg)}#artwork`;
   }
 
+  // The lobby image: a standing figure with a halo on a transparent background.
+  const LOBBY_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 140">' +
+    '<ellipse cx="30" cy="7" rx="12" ry="3.5" fill="none" stroke="#ffd43b" stroke-width="2"/>' +
+    '<circle cx="30" cy="22" r="11" fill="#f2d3c2"/><path d="M18 20q12-16 24 0v8q-12-6-24 0z" fill="#2b4f86"/>' +
+    '<path d="M16 38q14-6 28 0l4 46H12z" fill="#1d6fd1"/><path d="M12 84h36l6 26H6z" fill="#173d73"/>' +
+    '<rect x="20" y="110" width="7" height="28" fill="#f2d3c2"/><rect x="33" y="110" width="7" height="28" fill="#f2d3c2"/></svg>';
+
   const dropHandlers = [];
   window.__mockDrop = (payload) => dropHandlers.forEach((handler) => handler({ payload }));
 
@@ -477,7 +497,12 @@
         }
         return result ?? null;
       },
-      convertFileSrc: (path, protocol) => (protocol === "artwork" ? artworkUrl(path) : coverUrl(Number(path))),
+      convertFileSrc: (path, protocol) =>
+        protocol === "artwork"
+          ? path === "lobby"
+            ? `data:image/svg+xml,${encodeURIComponent(LOBBY_SVG)}#lobby`
+            : artworkUrl(path)
+          : coverUrl(Number(path)),
     },
     webview: {
       getCurrentWebview: () => ({

@@ -1,7 +1,7 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen, photoVersion, setPhotoVersion } from "./api.js";
-import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } from "./appearance.js";
+import { coverUrl, invoke, listen, lobbyUrl, photoVersion, setPhotoVersion } from "./api.js";
+import { applyAppearance, cacheAppearance, normalizeAppearance, showsLobby, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -62,6 +62,8 @@ const state = {
   lyricsSettings: { online: true, checked: 0, total: 0 },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
+  lobby: false, // whether there is a lobby image (Blue Archive's picture)
+  lobbyVersion: null, // the photo version its address carries; null: the current one
 };
 
 const search = $("search");
@@ -216,7 +218,43 @@ const settings = createSettings(document, {
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
   onFindGenres: openFindGenres,
+  onChooseLobby: chooseLobby,
+  onRemoveLobby: removeLobby,
 });
+
+// The lobby image
+
+function lobbySetting() {
+  const url = lobbyUrl(state.lobbyVersion ?? photoVersion());
+  return { look: state.appearance.look, lobby: state.lobby, url };
+}
+
+/** Show or hide the lobby image: only the Blue Archive look shows it. */
+function applyLobby() {
+  const root = document.documentElement;
+  const on = showsLobby(state.appearance.look, state.lobby);
+  root.classList.toggle("has-lobby", on);
+  if (on) root.style.setProperty("--lobby", `url("${lobbySetting().url}")`);
+  else root.style.removeProperty("--lobby");
+}
+
+async function chooseLobby() {
+  const imagePath = await run("pick_image");
+  if (!imagePath) return;
+  const version = await run("set_lobby_image", { imagePath });
+  if (version == null) return;
+  Object.assign(state, { lobby: true, lobbyVersion: version });
+  applyLobby();
+  settings.showLobby(lobbySetting());
+}
+
+async function removeLobby() {
+  const version = await run("remove_lobby_image");
+  if (version == null) return;
+  Object.assign(state, { lobby: false, lobbyVersion: version });
+  applyLobby();
+  settings.showLobby(lobbySetting());
+}
 
 // Find genres
 
@@ -387,6 +425,7 @@ async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
   state.views = loaded.views;
+  state.lobby = Boolean(loaded.lobby);
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
@@ -403,6 +442,7 @@ async function setAppearance(appearance, { cache = true } = {}) {
   }
   state.appearance = next;
   if (cache) cacheAppearance(windowStorage(), next);
+  applyLobby();
   return true;
 }
 
@@ -411,6 +451,7 @@ async function loadPhotos() {
   const photos = await run("get_photos");
   if (!photos) return;
   setPhotoVersion(photos.version);
+  applyLobby();
   state.photos = {
     artists: new Set(photos.artists.map((key) => key.normalize("NFC"))),
     genres: new Set(photos.genres.map((key) => key.normalize("NFC"))),
@@ -975,7 +1016,7 @@ function clearSearch() {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
-  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting());
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), lobbySetting());
 }
 
 $("settings-button").addEventListener("click", openSettings);

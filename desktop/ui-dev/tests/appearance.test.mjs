@@ -8,6 +8,7 @@ import {
   cacheAppearance,
   normalizeAppearance,
   readCachedAppearance,
+  showsLobby,
 } from "../../ui/js/appearance.js";
 
 test("normalizeAppearance keeps known ids and replaces the rest", () => {
@@ -44,4 +45,10 @@ test("the lists hold exactly the spec's ids", () => {
     ACCENTS.map((a) => a.id),
     ["own", "rose", "red", "orange", "amber", "lime", "green", "teal", "sky", "blue", "violet"],
   );
+});
+
+test("showsLobby is only for Blue Archive with an image", () => {
+  assert.equal(showsLobby("bluearchive", true), true);
+  assert.equal(showsLobby("bluearchive", false), false);
+  assert.equal(showsLobby("dusk", true), false);
 });

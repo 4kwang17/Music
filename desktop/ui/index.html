@@ -306,6 +306,15 @@
             <span id="look-label">Look</span>
             <div class="look-tiles" id="look-tiles" role="radiogroup" aria-labelledby="look-label"></div>
           </div>
+          <div class="setting-row lobby-row" id="lobby-row" hidden>
+            <span id="lobby-label">Lobby image</span>
+            <div class="lobby-choice">
+              <span class="lobby-preview" id="lobby-preview" aria-hidden="true" hidden></span>
+              <button class="button-secondary" id="lobby-choose" type="button" aria-describedby="lobby-label">Choose image…</button>
+              <button class="button-secondary" id="lobby-remove" type="button" aria-describedby="lobby-label" hidden>Remove</button>
+            </div>
+            <p class="setting-help" id="lobby-help">Kept on this PC only. Transparent PNGs look best.</p>
+          </div>
         </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>
           <h3 class="settings-heading" id="sound-heading">Sound</h3>

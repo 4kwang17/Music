@@ -1859,6 +1859,24 @@ img:not([hidden]) + .cover-placeholder {
   align-items: center;
 }
 
+/* Settings → Appearance → Lobby image (Blue Archive only) */
+.lobby-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-preview {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-small);
+  background: var(--raised) center / contain no-repeat;
+}
+
+.lobby-preview[hidden] {
+  display: none;
+}
+
 .setting-help {
   grid-column: 1 / -1;
   margin: 0;
