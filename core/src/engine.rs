@@ -1,16 +1,14 @@
 //! Plays tracks through rodio in the order a [`PlayQueue`] decides.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rodio::{Decoder, Source};
+use rodio::Source;
 use serde::Serialize;
 
 use crate::deck::{Deck, IdleDeck, SharedDeck};
-use crate::exclusive::{ExclusiveDeck, ExclusiveOutput, Fallback};
+use crate::exclusive::{BoxedSource, ExclusiveDeck, ExclusiveOutput, Fallback};
 use crate::format::{Choice, SourceFormat, format_rate, read_source_format};
 use crate::{AudioOutput, Jump, Library, PlayQueue, Repeat, TrackId, UpNext};
 
@@ -425,7 +423,7 @@ impl Engine {
         if let (Ok(source), Ok(format)) = opened {
             preloaded.duration =
                 source.total_duration().or(track.meta.duration_ms.map(Duration::from_millis));
-            preloaded.queued = exclusive.preload(Box::new(source), format);
+            preloaded.queued = exclusive.preload(source, format);
         }
         self.preloaded = Some(preloaded);
     }
@@ -508,7 +506,7 @@ impl Engine {
                 .map_err(Fallback::Other)
                 .and_then(|format| {
                     let source = source.take().expect("not yet used");
-                    Ok((exclusive.load(Box::new(source), format)?, format))
+                    Ok((exclusive.load(source, format)?, format))
                 });
             match loaded {
                 Ok(((deck, choice), format)) => {
@@ -573,10 +571,8 @@ impl Engine {
     }
 }
 
-fn open_track(path: &std::path::Path) -> Result<Decoder<BufReader<File>>, String> {
-    File::open(path)
-        .map_err(|e| e.to_string())
-        .and_then(|file| Decoder::try_from(file).map_err(|e| e.to_string()))
+fn open_track(path: &std::path::Path) -> Result<BoxedSource, String> {
+    crate::opus::open_source(path)
 }
 
 #[cfg(test)]
