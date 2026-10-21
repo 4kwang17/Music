@@ -60,6 +60,7 @@ fn main() {
             commands::choose_picture,
             commands::set_cutout,
             commands::retry_cutout,
+            commands::set_show_videos,
             commands::youtube_status,
             commands::youtube_search,
             commands::youtube_add,

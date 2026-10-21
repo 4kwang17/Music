@@ -1,6 +1,6 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion } from "./api.js";
+import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
@@ -20,6 +20,7 @@ import { createSettings } from "./settings.js";
 import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
+import { createCoverVideos } from "./video.js";
 import { createYouTube } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
@@ -223,6 +224,7 @@ const settings = createSettings(document, {
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
+  onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
   onGallery: {
     add: addPictures,
@@ -232,6 +234,20 @@ const settings = createSettings(document, {
     retry: (id) => changeGallery("retry_cutout", { id }),
   },
 });
+
+// A song's video in place of its cover (the panel's and the lyrics view's)
+
+const coverVideos = createCoverVideos(
+  [$("np-cover").parentElement, $("lv-cover").parentElement],
+  videoUrl,
+);
+
+/** The playing song's video, or its cover. */
+function showVideo() {
+  const current = state.player?.current ?? null;
+  coverVideos.show(state.tracksById.get(current), Boolean(state.player?.playing), state.showVideos ?? true);
+  coverVideos.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
+}
 
 // The YouTube tab
 
@@ -380,6 +396,17 @@ async function chooseLyricsOnline(on) {
   if (on) loadLyrics(state.player?.current ?? null);
 }
 
+/** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */
+async function chooseShowVideos(on) {
+  state.showVideos = on;
+  showVideo();
+  try {
+    await invoke("set_show_videos", { on });
+  } catch {
+    toast("Couldn't save the Show videos setting");
+  }
+}
+
 /** Lossless switched in Settings: lock the volume at once, then save. */
 async function chooseLossless(on) {
   state.sound = { ...state.sound, lossless: on };
@@ -493,6 +520,8 @@ async function loadSettings() {
   state.galleries = loaded.pictures ?? {};
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
+  state.showVideos = loaded.showVideos ?? true;
+  settings.showVideos(state.showVideos);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
   await setAppearance(loaded.appearance);
@@ -696,6 +725,7 @@ function renderPlayer() {
   }
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
+  showVideo();
   showProgress(state.player?.positionMs ?? 0, state.player?.durationMs ?? 0);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
@@ -1287,6 +1317,7 @@ async function start() {
       player.renderPosition(positionMs, durationMs);
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
+      coverVideos.position(positionMs, Boolean(state.player?.playing));
     }),
     listen("lyrics-progress", ({ checked, total }) => {
       state.lyricsSettings = { ...state.lyricsSettings, checked, total };

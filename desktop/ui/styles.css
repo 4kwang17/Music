@@ -968,12 +968,23 @@ button {
 
 .np-cover img,
 .pt-cover img,
-.picture img {
+.picture img,
+.cover-video {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* A song's video, over its cover (video.js) */
+.cover-video {
+  border-radius: inherit;
+  background: #000;
+}
+
+.cover-video[hidden] {
+  display: none;
 }
 
 /* The playing cover's image, in a layer that looks can turn (spin.js) */

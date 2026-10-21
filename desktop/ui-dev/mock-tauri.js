@@ -48,6 +48,7 @@
       folder: album,
       // Song 3 came from YouTube (the mock's search finds it again).
       youtubeId: i === 3 ? "ytlibrary01" : null,
+      hasVideo: params.has("video") && i === 1,
     };
   });
 
@@ -105,12 +106,23 @@
     return { trackId, state: "none", lines: [], text: "", source: null };
   };
   let lyricsOnline = !params.has("lyricsOff");
+  // ?video: the test clip, held in memory so it can be seeked (a plain test
+  // server doesn't answer byte ranges; the app's own server does).
+  let videoBlob = null;
+  if (params.has("video")) {
+    fetch(new URL("../ui-dev/fixtures/test-clip.webm", location.href))
+      .then((r) => r.blob())
+      .then((blob) => (videoBlob = URL.createObjectURL(blob)))
+      .catch(() => {});
+  }
+  let showVideos = !params.has("videosOff");
   const settingsDto = () => ({
     views: { ...views },
     appearance: { ...appearance },
     lossless,
     losslessAvailable,
     lyricsOnline,
+    showVideos,
     lyricsChecked: 812,
     lyricsTotal: 5031,
     pictures: structuredClone(galleries),
@@ -428,6 +440,10 @@
       cutLater(slot, id, { fails: false });
       return changed(slot);
     },
+    set_show_videos: ({ on }) => {
+      showVideos = on;
+      return settingsDto();
+    },
     youtube_status: () => {
       startYtTools();
       return { tools: { ...ytTools }, jobs: structuredClone(ytJobs) };
@@ -709,7 +725,9 @@
       },
       convertFileSrc: (path, protocol) =>
         protocol === "artwork"
-          ? path.startsWith("picture/")
+          ? path.startsWith("video/")
+            ? (videoBlob ?? new URL("../ui-dev/fixtures/test-clip.webm", location.href).href)
+            : path.startsWith("picture/")
             ? `data:image/svg+xml,${encodeURIComponent(lobbySvg(path))}#${path}`
             : artworkUrl(path)
           : coverUrl(Number(path)),

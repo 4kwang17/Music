@@ -234,6 +234,7 @@ pub struct SettingsDto {
     /// Exclusive output exists only on Windows for now.
     pub lossless_available: bool,
     pub lyrics_online: bool,
+    pub show_videos: bool,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
@@ -250,6 +251,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless: settings.lossless,
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
+        show_videos: settings.show_videos,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
         pictures: pictures::SLOTS
@@ -694,6 +696,14 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
     state.lyrics.pass.set_enabled(on);
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// Play songs' videos in place of their covers, or not. Saved at once.
+#[tauri::command]
+pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.show_videos = on);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
     Ok(settings_dto(&state))
 }
 

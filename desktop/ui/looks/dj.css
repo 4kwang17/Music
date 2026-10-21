@@ -283,7 +283,8 @@
   }
 
   .np-cover img,
-  .lv-cover img {
+  .lv-cover img,
+  .cover-video {
     inset: 18%;
     width: 64%;
     height: 64%;
