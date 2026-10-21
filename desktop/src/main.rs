@@ -14,6 +14,7 @@ mod model;
 mod photos;
 mod playlists;
 mod settings;
+mod youtube;
 mod video;
 
 use tauri::{Manager, RunEvent};
