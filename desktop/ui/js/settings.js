@@ -110,6 +110,13 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     $("lyrics-progress").textContent = text;
   }
 
+  /** The Advanced row: how many songs have no genre, and whether Find genres can start. */
+  function showGenres({ missing, busy }) {
+    $("genres-missing").textContent =
+      missing === 0 ? "Every song has a genre" : `${formatCount(missing, "song has", "songs have")} no genre`;
+    $("find-genres").disabled = missing === 0 || busy;
+  }
+
   /** Check the inputs that show `appearance`. */
   function showAppearance({ colorMode, accent, look }) {
     for (const [name, value] of [["color-mode", colorMode], ["accent", accent], ["look", look]]) {
@@ -121,6 +128,7 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
     isOpen: () => !backdrop.hidden,
     showAppearance,
     showLyricsProgress,
+    showGenres,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
      *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and
      *  `genres` ({ missing: songs without a genre, busy: scanning or saving }). */
@@ -135,11 +143,7 @@ export function createSettings(root, { onChange, onAppearance, onLossless, onLyr
       $("lossless").checked = sound.lossless;
       $("lyrics-online").checked = lyrics.online;
       showLyricsProgress(lyrics.checked, lyrics.total);
-      $("genres-missing").textContent =
-        genres.missing === 0
-          ? "Every song has a genre"
-          : `${formatCount(genres.missing, "song has", "songs have")} no genre`;
-      $("find-genres").disabled = genres.missing === 0 || genres.busy;
+      showGenres(genres);
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;

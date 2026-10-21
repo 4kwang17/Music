@@ -418,11 +418,21 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
     }
 }
 
-/// Look up the genre of one album or song (Find genres).
+/// Start a run of Find genres lookups; lookups of earlier runs stop asking.
 #[tauri::command]
-pub async fn find_genre(state: State<'_, AppState>, query: GenreQuery) -> Result<Option<GenreFound>, String> {
+pub fn new_genre_run(state: State<'_, AppState>) -> u64 {
+    state.genres.new_run()
+}
+
+/// Look up the genre of one album or song for Find genres run `run`.
+#[tauri::command]
+pub async fn find_genre(
+    state: State<'_, AppState>,
+    query: GenreQuery,
+    run: u64,
+) -> Result<Option<GenreFound>, String> {
     let finder = Arc::clone(&state.genres);
-    tauri::async_runtime::spawn_blocking(move || finder.find(&query)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
 }
 
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
