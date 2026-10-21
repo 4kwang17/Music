@@ -139,6 +139,14 @@ body {
   color: var(--accent);
 }
 
+/* Narrow windows: no room for the brackets beside the search */
+@media (max-width: 980px) {
+  .tabs [role="tab"]::before,
+  .tabs [role="tab"]::after {
+    content: none;
+  }
+}
+
 /* ---- The data feed: songs as telemetry lines ---- */
 
 .tl-head,

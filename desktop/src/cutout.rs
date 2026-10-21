@@ -48,9 +48,12 @@ pub fn cut_out(img: &RgbaImage, seg: &mut dyn Segmenter) -> Result<RgbaImage, St
     Ok(trim(&out))
 }
 
-/// Faint mask values below this count as background, so stray specks don't
-/// stretch the trim.
-const NOISE_FLOOR: u8 = 16;
+/// Where the model is unsure, between a strand of hair and the background
+/// behind it: mask values up to `UNSURE.0` count as background (so the
+/// background doesn't show through faintly, and stray specks don't stretch
+/// the trim), values from `UNSURE.1` as character, and those between are
+/// stretched to fill 0–255.
+const UNSURE: (u8, u8) = (64, 192);
 
 /// The model's mask for `img`, at the picture's size.
 fn character_mask(img: &RgbaImage, seg: &mut dyn Segmenter) -> Result<GrayImage, String> {
@@ -62,10 +65,10 @@ fn character_mask(img: &RgbaImage, seg: &mut dyn Segmenter) -> Result<GrayImage,
     if kept * 1000 < mask.pixels().len() * 5 {
         return Err("No character found in this picture".into());
     }
+    let (low, high) = (UNSURE.0 as u32, UNSURE.1 as u32);
     for p in mask.pixels_mut() {
-        if p[0] < NOISE_FLOOR {
-            p[0] = 0;
-        }
+        let v = (p[0] as u32).clamp(low, high);
+        p[0] = (((v - low) * 255 + (high - low) / 2) / (high - low)) as u8;
     }
     Ok(mask)
 }
@@ -255,5 +258,16 @@ mod tests {
         assert_eq!(out.get_pixel(0, out.height() / 2)[3], 0);
         assert_eq!(out.get_pixel(out.width() / 2, out.height() / 2)[3], 255);
         assert!(out.width() < 120, "width {}", out.width());
+    }
+
+    #[test]
+    fn faint_mask_values_are_dropped_and_the_rest_stretched() {
+        // Thirds of the picture: a faint haze (40), unsure (128), sure (255).
+        let mask = GrayImage::from_fn(1024, 1024, |x, _| Luma([if x < 341 { 40 } else if x < 683 { 128 } else { 255 }]));
+        let mut seg = Fake(mask);
+        let out = character_mask(&opaque(1024, 1024), &mut seg).unwrap();
+        assert_eq!(out.get_pixel(170, 500)[0], 0);
+        assert!((126..=130).contains(&out.get_pixel(512, 500)[0]), "{}", out.get_pixel(512, 500)[0]);
+        assert_eq!(out.get_pixel(850, 500)[0], 255);
     }
 }

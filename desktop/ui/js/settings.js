@@ -91,7 +91,9 @@ export function createSettings(
   });
   // The gallery row: Add…, and on each tile choose, ×, ✂ and Try again
   // (Delete on a tile removes it).
-  $("gallery-add").addEventListener("click", () => onGallery.add());
+  $("gallery-add").addEventListener("click", (event) => {
+    if (event.currentTarget.getAttribute("aria-disabled") !== "true") onGallery.add();
+  });
   const tiles = $("gallery-tiles");
   tiles.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-act]");
@@ -198,6 +200,14 @@ export function createSettings(
     return li;
   }
 
+  /** Add… while pictures are being picked and prepared: "Adding…", and it waits. */
+  function showGalleryBusy(busy) {
+    const add = $("gallery-add");
+    add.textContent = busy ? "Adding…" : "Add…";
+    if (busy) add.setAttribute("aria-disabled", "true");
+    else add.removeAttribute("aria-disabled");
+  }
+
   /** The gallery row's line about the model's download (the tiles stay as they are). */
   function showGalleryStatus(status) {
     $("gallery-status").textContent = status ?? "";
@@ -247,6 +257,7 @@ export function createSettings(
     showLyricsProgress,
     showGenres,
     showGallery,
+    showGalleryBusy,
     showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
      *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, checked, total }) and

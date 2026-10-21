@@ -447,14 +447,15 @@ pub async fn find_genre(
     tauri::async_runtime::spawn_blocking(move || finder.find(&query, run)).await.map_err(|e| e.to_string())?
 }
 
-/// Pick images for a gallery (several; none when cancelled).
+/// Pick images for a gallery (several; none when cancelled). The picker
+/// belongs to the window, so the window waits while it's open.
 #[tauri::command]
 pub async fn pick_images(app: AppHandle) -> Result<Vec<String>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
-        .blocking_pick_files();
+    let mut dialog = app.dialog().file().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let picked = dialog.blocking_pick_files();
     Ok(picked
         .unwrap_or_default()
         .into_iter()

@@ -12,7 +12,7 @@ import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
-import { galleryLabel, galleryTiles, nextChosen } from "./gallery.js";
+import { galleryLabel, galleryTiles, isNewer, nextChosen } from "./gallery.js";
 import { pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
@@ -265,22 +265,32 @@ function applyLobby() {
   else root.style.removeProperty("--lobby");
 }
 
-/** Keep `gallery` as `slot`'s and show it. */
+/** Keep `gallery` as `slot`'s and show it, unless a newer copy is already here. */
 function setGallery(slot, gallery, focus) {
+  if (!isNewer(state.galleries[slot], gallery)) return;
   state.galleries = { ...state.galleries, [slot]: gallery };
   applyLobby();
   settings.showGallery(gallerySetting(focus));
 }
 
+let adding = false; // a picker or an add is under way; Add… waits for it
+
 async function addPictures() {
   const { slot } = currentGallery();
-  if (!slot) return;
-  const paths = await run("pick_images");
-  if (!paths?.length) return;
-  const gallery = await run("add_pictures", { slot, paths });
-  if (!gallery) return;
-  for (const message of gallery.skipped ?? []) toast(message);
-  setGallery(slot, gallery);
+  if (!slot || adding) return;
+  adding = true;
+  settings.showGalleryBusy(true);
+  try {
+    const paths = await run("pick_images");
+    if (!paths?.length) return;
+    const gallery = await run("add_pictures", { slot, paths });
+    if (!gallery) return;
+    for (const message of gallery.skipped ?? []) toast(message);
+    setGallery(slot, gallery);
+  } finally {
+    adding = false;
+    settings.showGalleryBusy(false);
+  }
 }
 
 /** Run a gallery command on picture `args.id` of the current gallery and show the result. */

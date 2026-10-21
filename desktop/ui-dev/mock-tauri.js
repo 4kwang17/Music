@@ -135,9 +135,13 @@
   // later (?cutFails: the cut fails; ?modelProgress: the model downloads
   // first); ?addFails makes adding fail.
   const galleries = Object.fromEntries(
-    ["bluearchive", "megumin", "aqua", "darkness"].map((slot) => [slot, { slot, chosen: null, items: [] }]),
+    ["bluearchive", "megumin", "aqua", "darkness"].map((slot) => [slot, { slot, chosen: null, items: [], revision: 0 }]),
   );
   let pictureCount = 0;
+  const changed = (slot) => {
+    galleries[slot].revision += 1;
+    return structuredClone(galleries[slot]);
+  };
   const newPicture = (slot, state) => {
     const id = `p${String(++pictureCount).padStart(7, "0")}`;
     galleries[slot].items.push({ id, cutout: false, cut: false, state, error: null });
@@ -170,7 +174,7 @@
       if (!item) return;
       if (fails) Object.assign(item, { state: "failed", error: "Couldn't download the cutout model: offline" });
       else Object.assign(item, { state: "ready", error: null, cut: true, cutout: true });
-      emit("picture-changed", { slot, gallery: structuredClone(galleries[slot]) });
+      emit("picture-changed", { slot, gallery: changed(slot) });
     }, wait);
   };
   const photos = {
@@ -326,28 +330,28 @@
         }
         cutLater(slot, newPicture(slot, "cutting"));
       }
-      return { ...structuredClone(gallery), ...(skipped.length ? { skipped } : {}) };
+      return { ...changed(slot), ...(skipped.length ? { skipped } : {}) };
     },
     remove_picture: ({ slot, id }) => {
       const gallery = galleries[slot];
       const at = gallery.items.indexOf(pictureItem(slot, id));
       gallery.items.splice(at, 1);
       if (gallery.chosen === id) gallery.chosen = (gallery.items[at] ?? gallery.items[at - 1])?.id ?? null;
-      return structuredClone(gallery);
+      return changed(slot);
     },
     choose_picture: ({ slot, id }) => {
       pictureItem(slot, id);
       galleries[slot].chosen = id;
-      return structuredClone(galleries[slot]);
+      return changed(slot);
     },
     set_cutout: ({ slot, id, on }) => {
       pictureItem(slot, id).cutout = on;
-      return structuredClone(galleries[slot]);
+      return changed(slot);
     },
     retry_cutout: ({ slot, id }) => {
       Object.assign(pictureItem(slot, id), { state: "cutting", error: null });
       cutLater(slot, id, { fails: false });
-      return structuredClone(galleries[slot]);
+      return changed(slot);
     },
     set_photo: ({ target }) => changePhoto(target, true),
     remove_photo: ({ target }) => changePhoto(target, false),
