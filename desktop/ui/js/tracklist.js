@@ -40,6 +40,11 @@ export function rowNumbers(index, track) {
   return { n: index + 1, sel: index + 100, no: track.trackNo == null ? "" : String(track.trackNo) };
 }
 
+/** A song's length as a share of ten minutes (at most 1; 0 when unknown), for looks that draw it (Studio's clips). */
+export function laneLength(durationMs) {
+  return durationMs > 0 ? Math.min(1, durationMs / 600000) : 0;
+}
+
 /** The scroll position that keeps the first visible row on top when rows change height. */
 export function keepTopRow(scrollTop, oldHeight, newHeight) {
   return Math.floor(scrollTop / oldHeight) * newHeight;
@@ -192,6 +197,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
       if (coverImage) cover.style.setProperty("--cover", coverImage);
       else cover.style.removeProperty("--cover");
     }
+    row.style.setProperty("--length", String(laneLength(t.durationMs)));
     const isCurrent = t.id != null && t.id === currentId;
     if (isCurrent) row.style.setProperty("--progress", String(progress));
     else row.style.removeProperty("--progress");
