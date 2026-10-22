@@ -58,5 +58,5 @@ export function choosable(tracks) {
 export function searchSongs(tracks, query) {
   const wanted = query.trim().toLowerCase();
   if (!wanted) return tracks;
-  return tracks.filter((t) => [t.title, t.artist, t.album].some((name) => name?.toLowerCase().includes(wanted)));
+  return tracks.filter((t) => [t.title, t.artist, t.album, t.aliasTerms].some((name) => name?.toLowerCase().includes(wanted)));
 }
