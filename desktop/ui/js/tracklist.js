@@ -50,6 +50,11 @@ export function keepTopRow(scrollTop, oldHeight, newHeight) {
   return Math.floor(scrollTop / oldHeight) * newHeight;
 }
 
+/** Whether `track` shows under the video filter: "all", "with" (has a video) or "without". */
+export function passesVideoFilter(track, mode) {
+  return mode === "all" || (mode === "with") === Boolean(track.hasVideo);
+}
+
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 const SORT_VALUES = {
@@ -82,6 +87,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
   let tracks = []; // library order
   let view = []; // filtered and sorted
   let query = "";
+  let videos = "all"; // the video filter (passesVideoFilter)
   let sortKey = null;
   let sortDir = 1;
   let selection = new Set(); // row keys
@@ -115,7 +121,8 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
     if (drag) endDrag({ type: "cancel" });
     const focusKey = view[focus]?.key;
     const anchorKey = view[anchor]?.key;
-    view = query ? tracks.filter((t) => t.search.includes(query)) : tracks.slice();
+    const shown = (t) => (!query || t.search.includes(query)) && passesVideoFilter(t, videos);
+    view = query || videos !== "all" ? tracks.filter(shown) : tracks.slice();
     if (sortKey) view.sort(compareBy(sortKey, sortDir));
     // Hidden songs drop out of the selection, so actions only touch what you see.
     const visible = new Set(view.map((t) => t.key));
@@ -242,7 +249,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
   }
 
   /** Rows move only in their own order: not sorted, not searched. */
-  const canMove = () => Boolean(onMove) && movable && !sortKey && !query;
+  const canMove = () => Boolean(onMove) && movable && !sortKey && !query && videos === "all";
 
   // Dragging rows: a press becomes a drag once it moves DRAG_START px; the
   // selected rows (or the pressed one, if it isn't selected) then go where a
@@ -390,6 +397,17 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
       scroller.scrollTop = 0;
       rebuild();
     },
+    /** Show every song ("all"), those with a video ("with") or those without ("without"). */
+    setVideoFilter(mode) {
+      if (mode === videos) return;
+      videos = mode;
+      scroller.scrollTop = 0;
+      rebuild();
+    },
+    /** Whether a filter (search or video) hides songs. */
+    filtered() {
+      return Boolean(query) || videos !== "all";
+    },
     /** Ascending, then descending, then back to library order. */
     sortBy(key) {
       if (sortKey !== key) {
@@ -461,7 +479,7 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
     },
     /** Whether the rows show in their own order: not sorted, not searched. */
     inOrder() {
-      return !sortKey && !query;
+      return !sortKey && !query && videos === "all";
     },
     /** Move the focus and select only that song. */
     moveSelection(delta) {
