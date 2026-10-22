@@ -75,6 +75,11 @@
 
       <main class="library" id="library">
         <section class="view" id="songs-view">
+          <div class="video-filter" id="video-filter" role="radiogroup" aria-label="Show songs" hidden>
+            <button type="button" role="radio" data-videos="all" aria-checked="true">All</button>
+            <button type="button" role="radio" data-videos="with" aria-checked="false">With video</button>
+            <button type="button" role="radio" data-videos="without" aria-checked="false">Without video</button>
+          </div>
           <div class="tl-head" role="row">
             <span class="cell mark"></span>
             <button class="cell sort" type="button" data-sort="title">Title</button>

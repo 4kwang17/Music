@@ -76,6 +76,8 @@ const state = {
 };
 
 const search = $("search");
+/** The Songs tab's video filter: "all", "with" (songs with a video) or "without". */
+let videoFilter = "all";
 
 function savedTab() {
   try {
@@ -539,6 +541,7 @@ async function loadLibrary() {
       : null,
   );
   tracklist.setTracks(library.tracks);
+  showVideoFilter(library.tracks);
   if (state.page) refreshPage();
   if (!sameScan) {
     tracklist.setSelection([]);
@@ -1110,7 +1113,7 @@ function watchDrops() {
 function renderStatus() {
   const status = $("library-status");
   const library = state.library;
-  const filtered = search.value.trim() !== "";
+  const filtered = search.value.trim() !== "" || (state.tab === "songs" && !state.page && tracklist.filtered());
   const counted = (shown, total, one, many) =>
     filtered ? `${shown.toLocaleString()} of ${formatCount(total, one, many)}` : formatCount(total, one, many);
   if (library?.scanning) {
@@ -1162,8 +1165,12 @@ function renderEmpty() {
       "Choose another folder",
       chooseFolder,
     );
-  } else if (state.tab === "songs" && !state.page && tracklist.count() === 0) {
+  } else if (state.tab === "songs" && !state.page && tracklist.count() === 0 && search.value.trim()) {
     show("No matches", `Nothing in your library matches “${search.value.trim()}”.`, "Clear search", clearSearch);
+  } else if (state.tab === "songs" && !state.page && tracklist.count() === 0) {
+    const which = videoFilter === "with" ? "with" : "without";
+    const text = "Songs get videos from YouTube downloads and Match videos.";
+    show(`No songs ${which} a video`, text, "Show all songs", () => setVideoFilter("all"));
   } else {
     $("empty").hidden = true;
   }
@@ -1187,6 +1194,28 @@ function clearSearch() {
   search.value = "";
   onSearch();
 }
+
+function setVideoFilter(mode) {
+  videoFilter = mode;
+  for (const button of $("video-filter").querySelectorAll("[data-videos]")) {
+    button.setAttribute("aria-checked", String(button.dataset.videos === mode));
+  }
+  tracklist.setVideoFilter(mode);
+  renderStatus();
+  renderEmpty();
+}
+
+/** The filter shows only when some song has a video; without any, every song shows. */
+function showVideoFilter(tracks) {
+  const any = tracks.some((t) => t.hasVideo);
+  $("video-filter").hidden = !any;
+  if (!any && videoFilter !== "all") setVideoFilter("all");
+}
+
+$("video-filter").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-videos]");
+  if (button) setVideoFilter(button.dataset.videos);
+});
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {

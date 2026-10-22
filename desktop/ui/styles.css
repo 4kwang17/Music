@@ -228,6 +228,37 @@ button {
   text-align: right;
 }
 
+/* Songs: All / With video / Without video (shown once some song has a video) */
+.video-filter {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 10px 16px 6px 8px;
+}
+
+.video-filter[hidden] {
+  display: none;
+}
+
+.video-filter button {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.video-filter button:hover {
+  color: var(--text);
+}
+
+.video-filter button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--select);
+  color: var(--text);
+}
+
 /* Track table */
 
 .tl-head,
