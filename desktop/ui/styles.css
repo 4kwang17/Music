@@ -1369,7 +1369,8 @@ img:not([hidden]) + .cover-placeholder {
   font-size: 13px;
 }
 
-.match-verdict[data-verdict="same"] {
+.match-verdict[data-verdict="same"],
+.match-verdict[data-verdict="matched"] {
   color: var(--accent);
 }
 
@@ -1405,11 +1406,6 @@ img:not([hidden]) + .cover-placeholder {
 .match-result:hover,
 .match-result:focus-visible {
   background: var(--line);
-}
-
-.match-subheading {
-  margin: 14px 0 6px;
-  font-size: 13px;
 }
 
 /* Find lyrics… */
