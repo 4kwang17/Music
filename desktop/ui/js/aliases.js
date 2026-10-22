@@ -155,6 +155,67 @@ export function rowMatches(row, query) {
   return !wanted || namesOf(row).some((name) => nameKey(name).includes(wanted));
 }
 
+const cleanAlias = (alias) => Object.fromEntries(LANGUAGES.map((lang) => [lang, nonBlank(alias?.[lang])]));
+
+/**
+ * Edit song's alias lines for a song's tags: its title, each credited artist,
+ * its album and its genre, each name once (and an alias once, when two of the
+ * song's names are in it). A line holds the name's alias, else the name in
+ * the column its script suggests.
+ */
+export function songAliasLines(rows, tags) {
+  const lines = [];
+  const seenNames = new Set();
+  const seenRows = new Set();
+  const add = (label, text) => {
+    const name = nonBlank(text);
+    if (!name || seenNames.has(nameKey(name))) return;
+    const found = findName(rows, name);
+    if (found && seenRows.has(found.row)) return;
+    seenNames.add(nameKey(name));
+    if (found) seenRows.add(found.row);
+    const alias = found ? cleanAlias(rows[found.row]) : { ...cleanAlias({}), [scriptColumn(name)]: name };
+    lines.push({ label, name, alias });
+  };
+  add("Title", tags.title);
+  for (const artist of splitArtists(tags.artist)) add("Artist", artist);
+  add("Album", tags.album);
+  add("Genre", tags.genre);
+  return lines;
+}
+
+/**
+ * `rows` with Edit song's alias lines (`{ name, alias }`) applied: a name's
+ * alias is replaced, or added; a line left with fewer than two names is no
+ * alias (its row goes). `problems` has each line's problem, if any.
+ */
+export function applyAliasEdits(rows, edits) {
+  const changed = new Map(); // row → { alias or null, line }
+  const added = [];
+  edits.forEach((edit, line) => {
+    const alias = cleanAlias(edit.alias);
+    const enough = namesOf(alias).length >= 2;
+    const found = findName(rows, edit.name);
+    if (found) changed.set(found.row, { alias: enough ? alias : null, line });
+    else if (enough) added.push({ alias, line });
+  });
+  const entries = [];
+  rows.forEach((row, i) => {
+    const change = changed.get(i);
+    if (!change) entries.push({ alias: row });
+    else if (change.alias) entries.push(change);
+  });
+  entries.push(...added);
+  // Lines edited now count after the others, so a name another alias has flags the line.
+  const order = [...entries.filter((e) => e.line === undefined), ...entries.filter((e) => e.line !== undefined)];
+  const found = validate(order.map((e) => e.alias));
+  const problems = edits.map(() => undefined);
+  order.forEach((e, i) => {
+    if (e.line !== undefined && found.has(i)) problems[e.line] = found.get(i);
+  });
+  return { rows: entries.map((e) => e.alias), problems };
+}
+
 /** Settings' line under Aliases. */
 export function aliasesText(count) {
   if (count === 0) return "No aliases yet. Add other-language names so search finds them.";

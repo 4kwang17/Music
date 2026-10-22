@@ -5,6 +5,8 @@ import { test } from "node:test";
 
 import {
   aliasesText,
+  applyAliasEdits,
+  songAliasLines,
   aliasWords,
   createAliasIndex,
   creditKey,
@@ -159,4 +161,44 @@ test("merge keys don't depend on the rows' order", () => {
   const b = createAliasIndex([{ en: "Kasane Teto", jp: "重音テト" }, { en: "Hatsune Miku", jp: "初音ミク" }]);
   assert.equal(mergeKey(a, "初音ミク"), mergeKey(b, "Hatsune Miku"));
   assert.notEqual(mergeKey(a, "初音ミク"), mergeKey(b, "重音テト"));
+});
+
+test("a song's alias lines: title, each credited artist, album, genre, each name and alias once", () => {
+  const rows = [{ en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" }];
+  const lines = songAliasLines(rows, {
+    title: "忘れてください",
+    artist: "Tak feat. Hatsune Miku & 初音ミク",
+    album: null,
+    genre: "J-Pop",
+  });
+  assert.deepEqual(
+    lines.map((l) => [l.label, l.name, l.alias]),
+    [
+      ["Title", "忘れてください", { en: null, kr: null, jp: "忘れてください" }],
+      ["Artist", "Tak", { en: "Tak", kr: null, jp: null }],
+      ["Artist", "Hatsune Miku", { en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" }],
+      ["Genre", "J-Pop", { en: "J-Pop", kr: null, jp: null }],
+    ],
+  );
+});
+
+test("alias edits from Edit song replace, add or remove rows; one-name lines aren't aliases", () => {
+  const rows = [{ en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" }, { en: "Ui", kr: null, jp: "雨衣" }];
+  const { rows: next, problems } = applyAliasEdits(rows, [
+    { name: "Hatsune Miku", alias: { en: "Hatsune Miku", kr: "하츠네미쿠", jp: "初音ミク" } }, // changed
+    { name: "Ui", alias: { en: "Ui", kr: null, jp: "" } }, // emptied to one name: no alias
+    { name: "Tak", alias: { en: "Tak", kr: "탁", jp: null } }, // new
+    { name: "J-Pop", alias: { en: "J-Pop", kr: null, jp: null } }, // one name: nothing
+  ]);
+  assert.deepEqual(next, [
+    { en: "Hatsune Miku", kr: "하츠네미쿠", jp: "初音ミク" },
+    { en: "Tak", kr: "탁", jp: null },
+  ]);
+  assert.deepEqual(problems, [undefined, undefined, undefined, undefined]);
+});
+
+test("an alias edit using a name another alias has is refused on its line", () => {
+  const rows = [{ en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" }];
+  const { problems } = applyAliasEdits(rows, [{ name: "Miku", alias: { en: "Miku", kr: null, jp: "初音ミク" } }]);
+  assert.deepEqual(problems, ["初音ミク is already in another alias"]);
 });
