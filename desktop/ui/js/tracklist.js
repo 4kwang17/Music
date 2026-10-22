@@ -380,7 +380,8 @@ export function createTrackList(root, { onPlay, onMenu, onMove, coverOf }) {
       tracks = list.map((t) => ({
         ...t,
         key: t.key ?? t.id,
-        search: [t.title, t.artist, t.album, t.genre, t.file]
+        // Shown names, the tags behind them, and the aliases that find them (aliases.js)
+        search: [t.title, t.artist, t.album, t.genre, t.file, ...Object.values(t.tags ?? {}), t.aliasTerms]
           .filter(Boolean)
           .join("\n")
           .normalize("NFC")

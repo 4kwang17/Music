@@ -116,6 +116,35 @@
       .catch(() => {});
   }
   let showVideos = !params.has("videosOff");
+  // ?language=kr (or en, jp) is the saved Language; ?aliases starts with two aliases for mock artists.
+  let language = params.get("language") ?? "system";
+  let aliases = params.has("aliases")
+    ? [
+        { en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" },
+        { en: "The Night Shift", kr: "더 나이트 시프트", jp: "ナイトシフト" },
+      ]
+    : [];
+  /** save_aliases' checks, as aliases.rs makes them. */
+  const checkAliases = (rows) => {
+    const seen = new Set();
+    const kept = [];
+    for (const row of rows) {
+      const clean = (name) => (name == null || !String(name).trim() ? null : String(name).trim());
+      const next = { en: clean(row.en), kr: clean(row.kr), jp: clean(row.jp) };
+      const names = [next.en, next.kr, next.jp].filter(Boolean);
+      if (!names.length) continue;
+      if (names.length === 1) throw `Add at least two names to ${names[0]}`;
+      const own = new Set();
+      for (const name of names) {
+        const key = name.normalize("NFC").toLowerCase();
+        if (seen.has(key) && !own.has(key)) throw `${name} is already in another alias`;
+        own.add(key);
+      }
+      own.forEach((key) => seen.add(key));
+      kept.push(next);
+    }
+    return kept;
+  };
   const settingsDto = () => ({
     views: { ...views },
     appearance: { ...appearance },
@@ -123,6 +152,7 @@
     losslessAvailable,
     lyricsOnline,
     showVideos,
+    language,
     lyricsChecked: 812,
     lyricsTotal: 5031,
     pictures: structuredClone(galleries),
@@ -495,6 +525,19 @@
     set_show_videos: ({ on }) => {
       showVideos = on;
       return settingsDto();
+    },
+    set_language: ({ language: next }) => {
+      if (params.has("languageFails")) throw "Couldn't save the Language setting";
+      language = next;
+      return settingsDto();
+    },
+    get_aliases: () => structuredClone(aliases),
+    save_aliases: ({ rows }) => {
+      aliases = checkAliases(rows);
+      return structuredClone(aliases);
+    },
+    set_shown_names: (names) => {
+      window.__mockShownNames = names;
     },
     youtube_status: () => {
       startYtTools();

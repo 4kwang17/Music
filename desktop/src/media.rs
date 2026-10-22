@@ -31,6 +31,41 @@ thread_local! {
 #[derive(Default)]
 pub struct MediaState {
     shown_track: Mutex<Option<Option<TrackId>>>,
+    /// The names the interface shows for a song (its aliases in the chosen language).
+    shown_names: Mutex<Option<ShownNames>>,
+}
+
+/// A song's names as the interface shows them; `None` keeps the tag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownNames {
+    pub track_id: TrackId,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+/// The title, artist and album to tell the OS for song `id`: the shown names
+/// when they're for that song, else its tags.
+pub fn names_for(
+    id: TrackId,
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    shown: Option<&ShownNames>,
+) -> (String, Option<String>, Option<String>) {
+    match shown.filter(|s| s.track_id == id) {
+        Some(s) => (s.title.clone(), s.artist.clone().or(artist), s.album.clone().or(album)),
+        None => (title, artist, album),
+    }
+}
+
+/// The interface shows song `track_id` with these names: tell the OS them.
+pub fn set_shown_names(app: &AppHandle, names: ShownNames) {
+    if let Some(media) = app.try_state::<MediaState>() {
+        *lock(&media.shown_names) = Some(names);
+        media.refresh();
+    }
+    backend::emit_state(app);
 }
 
 impl MediaState {
@@ -194,10 +229,13 @@ fn now_playing(app: &AppHandle, id: TrackId) -> Option<NowPlaying> {
         fs::write(&path, &cover.data).ok()?;
         Some(cover_file_url(&path))
     });
+    let shown = app.try_state::<MediaState>().and_then(|media| lock(&media.shown_names).clone());
+    let (title, artist, album) =
+        names_for(id, track.meta.title.clone(), track.meta.artist.clone(), track.meta.album.clone(), shown.as_ref());
     Some(NowPlaying {
-        title: track.meta.title.clone(),
-        artist: track.meta.artist.clone(),
-        album: track.meta.album.clone(),
+        title,
+        artist,
+        album,
         cover_url,
         duration: track.meta.duration_ms.map(Duration::from_millis),
     })
@@ -230,6 +268,18 @@ pub fn encode_file_url(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_names_are_used_only_for_their_song() {
+        let shown = ShownNames { track_id: 7, title: "잊어주세요".into(), artist: Some("요루시카".into()), album: None };
+        let tags = ("忘れてください".to_string(), Some("Yorushika".to_string()), Some("LIVE".to_string()));
+        assert_eq!(
+            names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)),
+            ("잊어주세요".into(), Some("요루시카".into()), Some("LIVE".into()))
+        );
+        assert_eq!(names_for(8, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)), tags);
+        assert_eq!(names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), None), tags);
+    }
 
     #[test]
     fn a_refresh_tells_the_os_about_the_playing_song_again() {

@@ -75,3 +75,14 @@ test("songs to choose from aren't YouTube downloads or songs with a video, and s
   assert.deepEqual(searchSongs(choosable(tracks), "설").map((t) => t.id), [4]);
   assert.equal(searchSongs(choosable(tracks), "").length, 2);
 });
+
+test("Choose song… finds a song by its aliases", () => {
+  const tracks = [{ id: 1, title: "Science", artist: "MIMI", aliasTerms: "카사네 테토\n重音テト" }, { id: 2, title: "Other" }];
+  assert.deepEqual(searchSongs(tracks, "테토").map((t) => t.id), [1]);
+});
+
+test("Choose song… still finds a song by its tags when it shows in another language", () => {
+  const tracks = [{ id: 1, title: "잊어주세요", artist: "하츠네 미쿠", tags: { title: "忘れてください", artist: "Hatsune Miku" }, aliasTerms: "" }];
+  assert.deepEqual(searchSongs(tracks, "miku").map((t) => t.id), [1]);
+  assert.deepEqual(searchSongs(tracks, "忘れて").map((t) => t.id), [1]);
+});

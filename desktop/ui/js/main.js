@@ -2,6 +2,8 @@
 
 import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
+import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
+import { createAliasDialog } from "./aliasdialog.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -12,10 +14,10 @@ import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
-import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
+import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, findGroup, groupAlbums, groupArtists, groupGenres, splitArtists } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { galleryLabel, galleryTiles, isNewer, nextChosen } from "./gallery.js";
-import { pictureOf } from "./pictures.js";
+import { photoNames, pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
 import { createSettings } from "./settings.js";
@@ -45,7 +47,14 @@ const PLACEHOLDERS = {
 };
 
 const state = {
-  library: null,
+  library: null, // as the backend gave it: names as tagged
+  shownTracks: [], // its songs as shown: names through the aliases (aliases.js shownTrack)
+  aliases: [], // the alias rows (Settings → Language & aliases)
+  aliasIndex: createAliasIndex([]),
+  languageSetting: "system", // "system", "en", "kr" or "jp"
+  language: "en", // the language names show in
+  namesReady: null, // the aliases and the language, loaded before the library first shows
+  shownNamesKey: null, // the playing song's names last told to the OS media controls
   lyricsTrack: undefined, // the song whose lyrics are shown; undefined until the first render
   lyricsKey: undefined, // that song and its tags
   lyricsCoverKey: undefined, // that song, scan and photo version, for the full view's cover
@@ -157,6 +166,7 @@ function songMenu(list, track, index, x, y, label) {
       disabled: none || Boolean(state.library?.scanning),
       action: () => editSongs(ids, scan),
     },
+    ...songAliasItems(track),
   ];
   if (list === pageList && state.page?.kind === "playlists") {
     items.push({ separator: true }, { label: "Remove from playlist", action: removeFromPlaylist });
@@ -185,7 +195,8 @@ function editSongs(ids, scan) {
     toast(RESCANNED);
     return;
   }
-  const songs = ids.map((id) => state.tracksById.get(id)).filter(Boolean);
+  // The editor shows and changes the file's tags, not the shown names.
+  const songs = ids.map((id) => state.tracksById.get(id)).filter(Boolean).map((t) => ({ ...t, ...t.tags }));
   editor.open(songs, (edit) =>
     invoke("edit_tracks", { trackIds: songs.map((t) => t.id), edit, generation: scan }),
   );
@@ -194,9 +205,9 @@ function editSongs(ids, scan) {
 const editor = createEditor(document, {
   toast,
   suggestions: () => ({
-    artist: state.groups.artists.map((g) => g.name).filter((name) => name !== UNKNOWN_ARTIST),
-    album: [...new Set(state.groups.albums.map((g) => g.title))].filter((title) => title !== UNKNOWN_ALBUM),
-    genre: state.groups.genres.map((g) => g.name).filter((name) => name !== NO_GENRE),
+    artist: state.groups.artists.flatMap((g) => g.names).filter((name) => name !== UNKNOWN_ARTIST),
+    album: [...new Set(state.groups.albums.flatMap((g) => g.names))].filter((title) => title !== UNKNOWN_ALBUM),
+    genre: state.groups.genres.flatMap((g) => g.names).filter((name) => name !== NO_GENRE),
   }),
   onSaving: setWriting,
 });
@@ -231,6 +242,8 @@ const settings = createSettings(document, {
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
   onMatchVideos: () => matchVideos.open(),
+  onLanguage: chooseLanguage,
+  onEditAliases: () => openAliases(),
   onGallery: {
     add: addPictures,
     choose: (id) => changeGallery("choose_picture", { id }),
@@ -347,7 +360,7 @@ const matchVideos = createMatchVideos(document, {
   compare: (video, songId) => invoke("compare_video", { video, songId, generation: generation() }),
   apply: (rows) => invoke("apply_video_matches", { rows, generation: generation() }),
   unmatch: (songId, linksGeneration) => invoke("unmatch_video", { songId, generation: linksGeneration }),
-  tracks: () => state.library?.tracks ?? [],
+  tracks: () => state.shownTracks,
   generation,
   thumbUrl: (video) =>
     video.trackId != null ? coverUrl(video.trackId, generation()) : video.thumb ? artworkUrl("video-thumb", video.thumb) : null,
@@ -429,6 +442,57 @@ async function chooseLyricsOnline(on) {
 }
 
 /** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */
+/** Language chosen in Settings: names change at once, then it's saved; a failed save puts it back. */
+async function chooseLanguage(setting) {
+  const before = state.languageSetting;
+  setLanguage(setting);
+  applyNames();
+  try {
+    await invoke("set_language", { language: setting });
+  } catch {
+    toast("Couldn't save the Language setting");
+    setLanguage(before);
+    applyNames();
+    settings.showLanguage(before);
+  }
+}
+
+/** The Edit aliases dialog, at `name`'s row when given (a right-click's Aliases…). */
+function openAliases(name = null) {
+  aliasDialog?.open(state.aliases, name);
+}
+
+const aliasDialog = createAliasDialog(document, {
+  save: async (rows) => {
+    const saved = await invoke("save_aliases", { rows });
+    state.aliases = saved;
+    state.aliasIndex = createAliasIndex(saved);
+    applyNames();
+  },
+  // Names as tagged: an alias matches the files' names.
+  suggestions: () =>
+    (state.library?.tracks ?? []).flatMap((t) => [
+      t.title,
+      t.album,
+      t.genre,
+      ...splitArtists(t.artist),
+      ...splitArtists(t.albumArtist),
+    ]),
+});
+
+/** The Aliases… item for a tagged `name`, or none for a label ("Unknown artist", …). */
+function aliasItems(name) {
+  if (!name || [UNKNOWN_ARTIST, UNKNOWN_ALBUM, NO_GENRE].includes(name)) return [];
+  return [{ label: "Aliases…", action: () => openAliases(name) }];
+}
+
+/** A song's Aliases…: its title and each credited artist, as tagged. */
+function songAliasItems(track) {
+  const names = track?.tags ? [track.tags.title, ...splitArtists(track.tags.artist)].filter(Boolean) : [];
+  if (names.length <= 1) return aliasItems(names[0]);
+  return [{ label: "Aliases…", items: names.map((name) => ({ label: name, action: () => openAliases(name) })) }];
+}
+
 async function chooseShowVideos(on) {
   state.showVideos = on;
   showVideo();
@@ -507,6 +571,7 @@ const upNext = createUpNext($("upnext-list"), {
 async function loadLibrary() {
   const library = await run("get_library");
   if (!library) return;
+  await state.namesReady;
   // Keep the selection across reloads (e.g. after editing those songs). A scan
   // numbers the songs anew, so the song list's selection follows the files
   // (a download finishing rescans while you're choosing songs).
@@ -516,17 +581,11 @@ async function loadLibrary() {
   const fileOf = (t) => t && `${t.folder}/${t.file}`;
   const keptFiles = !sameScan && list === tracklist ? keys.map((key) => fileOf(state.tracksById.get(key))).filter(Boolean) : [];
   state.library = library;
-  state.tracksById = new Map(library.tracks.map((t) => [t.id, t]));
+  buildNames();
   const byFile = keptFiles.length ? new Map(library.tracks.map((t) => [fileOf(t), t.id])) : null;
   const kept = sameScan ? keys : keptFiles.map((file) => byFile.get(file)).filter((id) => id != null);
   state.youtubeIds = new Set(library.tracks.map((t) => t.youtubeId).filter(Boolean));
   youtube.refresh();
-  state.groups = {
-    albums: groupAlbums(library.tracks),
-    artists: groupArtists(library.tracks),
-    genres: groupGenres(library.tracks),
-    playlists: playlistGroups(state.playlists, state.tracksById),
-  };
   if (!library.scanning) state.scan = null;
   showGenresSetting();
   showMatchVideosSetting();
@@ -540,8 +599,8 @@ async function loadLibrary() {
       ? "Music Player can't find a sound output. Connect speakers or headphones, then restart Music Player."
       : null,
   );
-  tracklist.setTracks(library.tracks);
-  showVideoFilter(library.tracks);
+  tracklist.setTracks(state.shownTracks);
+  showVideoFilter(state.shownTracks);
   if (state.page) refreshPage();
   if (!sameScan) {
     tracklist.setSelection([]);
@@ -554,6 +613,51 @@ async function loadLibrary() {
   renderEmpty();
 }
 
+/** The shown songs and the groups, from the library as tagged, the aliases and the language. */
+function buildNames() {
+  const tracks = state.library?.tracks ?? [];
+  const lang = state.language;
+  state.shownTracks = tracks.map((t) => shownTrack(state.aliasIndex, lang, t));
+  state.tracksById = new Map(state.shownTracks.map((t) => [t.id, t]));
+  const names = naming(state.aliasIndex, lang);
+  state.groups = {
+    albums: groupAlbums(tracks, names),
+    artists: groupArtists(tracks, names),
+    genres: groupGenres(tracks, names),
+    playlists: playlistGroups(state.playlists, state.tracksById),
+  };
+}
+
+/** The aliases or the language changed: show every name anew, keeping the selection, page and music. */
+function applyNames() {
+  if (!state.library) return;
+  const list = activeList();
+  const kept = list?.selectedKeys() ?? [];
+  buildNames();
+  tracklist.setTracks(state.shownTracks);
+  showVideoFilter(state.shownTracks);
+  if (state.page) refreshPage();
+  list?.setSelection(kept);
+  matchVideos.libraryChanged();
+  renderBrowse();
+  renderPlayer();
+  renderStatus();
+  renderEmpty();
+}
+
+/** The language setting ("system", "en", "kr" or "jp") and the language it means here. */
+function setLanguage(setting) {
+  state.languageSetting = setting ?? "system";
+  state.language = resolveLanguage(state.languageSetting, navigator.languages ?? [navigator.language]);
+}
+
+async function loadAliases() {
+  const rows = await run("get_aliases");
+  if (!rows) return;
+  state.aliases = rows;
+  state.aliasIndex = createAliasIndex(rows);
+}
+
 async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
@@ -563,6 +667,7 @@ async function loadSettings() {
   state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
+  setLanguage(loaded.language);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
   await setAppearance(loaded.appearance);
@@ -722,7 +827,8 @@ const findLyrics = createFindLyrics(document, {
 
 function openFindLyrics() {
   const track = state.tracksById.get(state.player?.current);
-  if (track) findLyrics.open(track);
+  // Lyrics are looked up by the file's tags, not the shown names.
+  if (track) findLyrics.open({ ...track, ...track.tags });
 }
 try {
   if (windowStorage()?.getItem(PANEL_TAB_KEY) === "lyrics") setPanelTab("lyrics");
@@ -732,8 +838,9 @@ try {
 
 /** The song, then up to three more from its album, whose covers can stand in for its own. */
 function coverIdsFor(id, track) {
-  if (!track?.album?.trim() || !state.library) return [id];
-  const album = albumKeyOf(track);
+  const tagged = track?.tags ?? track;
+  if (!tagged?.album?.trim() || !state.library) return [id];
+  const album = albumKeyOf(tagged);
   const others = state.library.tracks.filter((t) => t.id !== id && albumKeyOf(t) === album);
   return [id, ...others.slice(0, 3).map((t) => t.id)];
 }
@@ -772,18 +879,29 @@ function renderPlayer() {
   upNext.render(state.player, state.tracksById, state.contextLabel);
   const track = state.tracksById.get(current);
   lyrics.setTrack(track);
+  sendShownNames(current, track);
   const coverKey = current == null ? null : `${current}:${generation()}:${photoVersion()}`;
   if (coverKey !== state.lyricsCoverKey) {
     state.lyricsCoverKey = coverKey;
     lyrics.setCover(current == null ? [] : coverIdsFor(current, track).map((id) => coverUrl(id, generation())));
   }
   // Another song, or new tags for this one (lyrics are found by title, artist and album).
-  const key = current == null ? null : [current, track?.title, track?.artist, track?.album].join(" ");
+  const key = current == null ? null : [current, track?.tags?.title, track?.tags?.artist, track?.tags?.album].join(" ");
   if (key !== state.lyricsKey) {
     state.lyricsKey = key;
     loadLyrics(current);
   }
   lyrics.position(state.player?.positionMs ?? 0, playing);
+}
+
+/** Tell the OS media controls the playing song's names as shown here, when they change. */
+function sendShownNames(current, track) {
+  const key = track ? [current, track.title, track.artist, track.album].join("\u0000") : null;
+  if (!track || key === state.shownNamesKey) return;
+  state.shownNamesKey = key;
+  invoke("set_shown_names", { trackId: current, title: track.title, artist: track.artist ?? null, album: track.album ?? null }).catch(
+    () => {},
+  );
 }
 
 // Tabs, the browse lists and group pages
@@ -824,7 +942,12 @@ function renderBrowse() {
   const all = state.groups[state.tab];
   const query = normalized(search.value);
   state.shown = query
-    ? all.filter((g) => normalized([g.title, g.artist, g.name].filter(Boolean).join("\n")).includes(query))
+    ? all.filter((g) => {
+        const names = g.names ?? [];
+        const shown = [g.title, g.artist, g.name, ...names];
+        const text = [...shown, ...aliasWords(state.aliasIndex, shown)];
+        return normalized(text.filter(Boolean).join("\n")).includes(query);
+      })
     : all;
   const empty = query
     ? `Nothing matches “${search.value.trim()}”.`
@@ -854,11 +977,8 @@ function openPage(kind, group) {
 /** Show the open page's group again after the library changed, or close it if it's gone. */
 function refreshPage() {
   const { kind, group } = state.page;
-  const same =
-    kind === "albums"
-      ? (g) => g.key === group.key
-      : (g) => normalized(g.name) === normalized(group.name);
-  const updated = state.groups[kind].find(same);
+  // The same album, artist or genre, even when its names changed (aliases)
+  const updated = findGroup(kind, group, state.groups[kind]);
   if (updated) {
     state.page = { kind, group: updated };
     showPage();
@@ -905,10 +1025,15 @@ function closePage() {
 
 const PHOTO_TARGET = { artists: "artist", genres: "genre", playlists: "playlist" };
 
-/** Whose photo, for set_photo and remove_photo; an album's songs are from scan `scan`. */
-function photoTarget(kind, group, scan) {
+/**
+ * Whose photo, for set_photo and remove_photo; an album's songs are from scan
+ * `scan`. A merged group (aliases) has its photo under one of its spellings:
+ * `name`, else the one whose photo shows, else its first.
+ */
+function photoTarget(kind, group, scan, name = null) {
   if (kind === "albums") return { kind: "album", trackIds: group.trackIds, generation: scan };
-  return { kind: PHOTO_TARGET[kind], name: group.name };
+  const named = name ?? photoNames(kind, group, state.photos)[0] ?? group.names?.[0] ?? group.name;
+  return { kind: PHOTO_TARGET[kind], name: named };
 }
 
 /**
@@ -933,7 +1058,7 @@ function groupMenu(kind, group, x, y) {
     { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds, scan) },
     { separator: true },
     ...photoItems(kind, group, scan),
-    ...(kind === "playlists" ? playlistActions(group) : []),
+    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
   ]);
 }
 
@@ -1063,7 +1188,11 @@ async function savePhoto(kind, group, imagePath, scan) {
 async function removePhoto(kind, group, scan) {
   const target = photoTarget(kind, group, scan);
   if (kind !== "albums") {
-    await run("remove_photo", { target });
+    // Every spelling's photo goes, so an older one doesn't show up in its place.
+    const names = photoNames(kind, group, state.photos);
+    for (const name of names.length ? names : [target.name]) {
+      await run("remove_photo", { target: photoTarget(kind, group, scan, name) });
+    }
     return;
   }
   const songs = formatCount(group.trackIds.length, "song", "songs");
@@ -1219,6 +1348,8 @@ $("video-filter").addEventListener("click", (e) => {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
+  settings.showLanguage(state.languageSetting);
+  settings.showAliases(aliasesText(state.aliases.length));
   settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
   showMatchVideosSetting();
 }
@@ -1227,7 +1358,10 @@ $("settings-button").addEventListener("click", openSettings);
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
-  const items = [...photoItems(kind, group, generation()), ...(kind === "playlists" ? playlistActions(group) : [])];
+  const items = [
+    ...photoItems(kind, group, generation()),
+    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
+  ];
   showMenu(button.left, button.bottom + 4, items);
 });
 $("new-playlist").addEventListener("click", () => newPlaylist());
@@ -1409,7 +1543,7 @@ async function start() {
   watchDrops();
   showView();
   if (state.tab === "youtube") youtube.open();
-  loadSettings();
+  state.namesReady = Promise.allSettled([loadSettings(), loadAliases()]);
   loadPhotos();
   loadLibrary();
   loadPlaylists();

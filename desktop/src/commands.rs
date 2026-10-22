@@ -17,6 +17,7 @@ use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
+use crate::aliases;
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
@@ -32,7 +33,7 @@ use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyri
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
-use crate::settings::{self, Appearance, View, Views};
+use crate::settings::{self, Appearance, Language, View, Views};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -238,6 +239,7 @@ pub struct SettingsDto {
     pub lossless_available: bool,
     pub lyrics_online: bool,
     pub show_videos: bool,
+    pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
@@ -255,6 +257,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
         show_videos: settings.show_videos,
+        language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
         pictures: pictures::SLOTS
@@ -768,6 +771,27 @@ pub fn unmatch_video(app: AppHandle, state: State<'_, AppState>, song_id: TrackI
     Ok(())
 }
 
+/// The names the interface shows for song `track_id`, for the OS media controls.
+#[tauri::command]
+pub fn set_shown_names(app: AppHandle, track_id: TrackId, title: String, artist: Option<String>, album: Option<String>) {
+    media::set_shown_names(&app, media::ShownNames { track_id, title, artist, album });
+}
+
+/// Other-language names for search and display.
+#[tauri::command]
+pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
+    aliases::load(&state.paths.aliases_file)
+}
+
+/// Save every alias (the Edit aliases dialog's rows): checked, then saved;
+/// what was saved comes back.
+#[tauri::command]
+pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
+    let rows = aliases::check(rows)?;
+    aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
+    Ok(rows)
+}
+
 /// Scan the music folder again without stopping the music.
 fn refresh_library(app: &AppHandle) {
     let root = lock(&app.state::<AppState>().root).clone();
@@ -781,6 +805,14 @@ fn refresh_library(app: &AppHandle) {
 pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
     update_settings(&state, |settings| settings.show_videos = on);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// The language names show in. Saved at once.
+#[tauri::command]
+pub async fn set_language(state: State<'_, AppState>, language: Language) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.language = language);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the Language setting".to_string())?;
     Ok(settings_dto(&state))
 }
 

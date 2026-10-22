@@ -310,6 +310,21 @@
       </div>
     </div>
 
+    <div class="dialog-backdrop" id="alias-dialog" hidden>
+      <div class="dialog alias-dialog" role="dialog" aria-modal="true" aria-labelledby="alias-heading">
+        <h2 class="dialog-title" id="alias-heading">Aliases</h2>
+        <input class="genre-input alias-search" id="alias-search" type="search" placeholder="Search aliases" aria-label="Search aliases" autocomplete="off" spellcheck="false" />
+        <ul class="genres-rows alias-rows" id="alias-rows" aria-label="Aliases"></ul>
+        <datalist id="alias-names"></datalist>
+        <p class="genres-status alias-status" id="alias-status" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button class="button-secondary alias-add" id="alias-add" type="button">Add alias</button>
+          <button class="button-secondary" id="alias-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="alias-save" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+
     <div class="dialog-backdrop" id="match-videos-dialog" hidden>
       <div class="dialog genres-dialog match-dialog" role="dialog" aria-modal="true" aria-labelledby="match-heading">
         <h2 class="dialog-title" id="match-heading">Match videos</h2>
@@ -393,6 +408,24 @@
           <div class="setting-row switch-row" id="match-videos-row" hidden>
             <span id="match-videos-text"></span>
             <button class="button-secondary" id="match-videos" type="button" aria-describedby="match-videos-text">Match videos…</button>
+          </div>
+        </section>
+        <section class="settings-section" id="language-settings" aria-labelledby="language-heading">
+          <h3 class="settings-heading" id="language-heading">Language &amp; aliases</h3>
+          <div class="setting-row switch-row">
+            <label for="language">Language</label>
+            <select class="setting-select" id="language" aria-describedby="language-help">
+              <option value="system">System</option>
+              <option value="en">English</option>
+              <option value="kr" lang="ko">한국어</option>
+              <option value="jp" lang="ja">日本語</option>
+            </select>
+            <p class="setting-help" id="language-help">Names that have an alias in this language show in it.</p>
+          </div>
+          <div class="setting-row switch-row">
+            <span>Aliases</span>
+            <button class="button-secondary" id="edit-aliases" type="button" aria-describedby="aliases-count">Edit aliases…</button>
+            <p class="setting-help" id="aliases-count"></p>
           </div>
         </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>

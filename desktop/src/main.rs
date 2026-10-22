@@ -1,6 +1,7 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aliases;
 mod backend;
 mod commands;
 mod cutout;
@@ -62,12 +63,16 @@ fn main() {
             commands::set_cutout,
             commands::retry_cutout,
             commands::set_show_videos,
+            commands::set_language,
+            commands::set_shown_names,
             commands::video_match_summary,
             commands::new_video_match_run,
             commands::suggest_video_match,
             commands::compare_video,
             commands::apply_video_matches,
             commands::unmatch_video,
+            commands::get_aliases,
+            commands::save_aliases,
             commands::youtube_status,
             commands::youtube_search,
             commands::youtube_add,
