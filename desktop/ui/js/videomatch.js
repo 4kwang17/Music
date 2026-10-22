@@ -7,6 +7,7 @@ import { formatDuration } from "./format.js";
 import {
   answerIsStale,
   choosable,
+  droppedRows,
   matchRows,
   offsetText,
   searchSongs,
@@ -260,6 +261,8 @@ export function createMatchVideos(
     }
     const chosen = matchRows(rows.map(state));
     if (!chosen.length) return;
+    const dropped = new Set(droppedRows(rows.map(state)));
+    const left = rows.filter((r) => dropped.has(r.video.video)).map((r) => `${r.video.title}: That song already has a video`);
     matchButton.disabled = true;
     say("Matching…");
     let report;
@@ -270,7 +273,7 @@ export function createMatchVideos(
       update();
       return;
     }
-    const lines = [`${report.matched} matched`, ...report.failed.map((f) => `${f.title}: ${f.reason}`)];
+    const lines = [`${report.matched} matched`, ...report.failed.map((f) => `${f.title}: ${f.reason}`), ...left];
     await refresh().catch(() => {});
     say(lines.join(" · "));
   });
