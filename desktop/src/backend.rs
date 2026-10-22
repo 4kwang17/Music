@@ -466,7 +466,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
             state.library_generation.store(generation, Ordering::SeqCst);
         }
         if let Some(engine) = lock(&state.engine).as_mut() {
-            let moved = std::mem::take(&mut *lock(&state.pending_moves));
+            let moved = take_moves(&mut lock(&state.pending_moves), &library);
             if origin == ScanOrigin::Refresh {
                 engine.refresh_library_moving(library, &moved);
             } else {
@@ -489,6 +489,18 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         let _ = app.emit("photos-changed", ());
         emit_state(&app);
     });
+}
+
+/// The moves (Match videos) a refreshed `library` carries playback over:
+/// those whose old file it no longer has. A scan that read the folder before
+/// a file went leaves that move for the refresh after it.
+fn take_moves(
+    pending: &mut HashMap<PathBuf, (PathBuf, i64)>,
+    library: &Library,
+) -> HashMap<PathBuf, (PathBuf, i64)> {
+    let present: std::collections::HashSet<&Path> = library.tracks.iter().map(|t| t.path.as_path()).collect();
+    let gone: Vec<PathBuf> = pending.keys().filter(|from| !present.contains(from.as_path())).cloned().collect();
+    gone.into_iter().filter_map(|from| pending.remove_entry(&from)).collect()
 }
 
 /// Scan `root` once no music file is being written, since the scan reads
@@ -883,6 +895,22 @@ mod tests {
         std::fs::write(dir.path().join("Album/one.video.webm"), b"webm").unwrap();
         let library = scan(dir.path(), None, |_, _| {});
         assert_eq!(serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap()["hasVideo"], true);
+    }
+
+    #[test]
+    fn a_refresh_takes_only_the_moves_whose_old_file_it_no_longer_has() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("still.wav"), 0.2, 440.0);
+        let library = scan(dir.path(), None, |_, _| {});
+        let (still, gone) = (dir.path().join("still.wav"), dir.path().join("gone.wav"));
+        let mut pending = HashMap::from([
+            (still.clone(), (dir.path().join("x.wav"), 0)),
+            (gone.clone(), (dir.path().join("y.wav"), 1500)),
+        ]);
+        // A refresh that scanned before still.wav was recycled leaves its move for the next one.
+        let taken = take_moves(&mut pending, &library);
+        assert_eq!(taken.keys().collect::<Vec<_>>(), vec![&gone]);
+        assert_eq!(pending.keys().collect::<Vec<_>>(), vec![&still]);
     }
 
     /// `Album/a.wav`, a YouTube video, and a link file between them (offset 3.1 s).
