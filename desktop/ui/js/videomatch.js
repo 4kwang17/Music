@@ -39,7 +39,6 @@ export function createMatchVideos(
   const $ = (id) => root.getElementById(id);
   const status = $("match-status");
   const list = $("match-rows");
-  const matchedList = $("matched-rows");
   const matchButton = $("match-apply");
   const chooser = $("match-chooser");
   const search = $("match-search");
@@ -152,38 +151,36 @@ export function createMatchVideos(
     if (mine !== ticket && dialog.isOpen()) pump(ticket);
   }
 
-  function showMatched(links) {
+  /** The rows of the matched videos, listed after those still to match. */
+  function matchedRows(links) {
     const tracksById = byId();
-    matchedList.replaceChildren(
-      ...links.map((link) => {
-        const item = el("li", "match-row matched-row");
-        const track = tracksById.get(link.songId);
-        // The song's own tags first: a YouTube title is rarely the song's name.
-        const text = el("div", "match-text");
-        const title = el("span", "match-title", track?.title || link.title);
-        title.title = title.textContent;
-        const details = track ? [track.artist, track.album, track.durationMs ? formatDuration(track.durationMs) : null] : [];
-        const video = el("span", "match-verdict", track ? `Video: ${link.title}` : "");
-        video.title = link.title;
-        text.append(title, el("span", "match-song", details.filter(Boolean).join(" · ")), video);
-        const button = el("button", "button-secondary match-choose", "Unmatch");
-        button.type = "button";
-        button.addEventListener("click", async () => {
-          button.disabled = true;
-          try {
-            await unmatch(link.songId, linksGeneration);
-            await refresh();
-          } catch (e) {
-            say(String(e));
-            button.disabled = false;
-          }
-        });
-        item.append(el("span", "match-spacer"), picture(link), text, button);
-        return item;
-      }),
-    );
-    matchedList.hidden = !links.length;
-    $("matched-heading").hidden = !links.length;
+    return links.map((link) => {
+      const item = el("li", "match-row matched-row");
+      const track = tracksById.get(link.songId);
+      // The song's own tags first: a YouTube title is rarely the song's name.
+      const text = el("div", "match-text");
+      const title = el("span", "match-title", track?.title || link.title);
+      title.title = title.textContent;
+      const details = track ? [track.artist, track.album, track.durationMs ? formatDuration(track.durationMs) : null] : [];
+      const video = el("span", "match-verdict", track ? `Matched · Video: ${link.title}` : "Matched");
+      video.title = link.title;
+      video.dataset.verdict = "matched";
+      text.append(title, el("span", "match-song", details.filter(Boolean).join(" · ")), video);
+      const button = el("button", "button-secondary match-choose", "Unmatch");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await unmatch(link.songId, linksGeneration);
+          await refresh();
+        } catch (e) {
+          say(String(e));
+          button.disabled = false;
+        }
+      });
+      item.append(el("span", "match-spacer"), picture(link), text, button);
+      return item;
+    });
   }
 
   /** Read the videos and links again: rows of videos still there keep their state. */
@@ -198,10 +195,9 @@ export function createMatchVideos(
       chooser.hidden = true;
       choosing = null;
     }
-    list.replaceChildren(...rows.map((r) => r.item));
+    list.replaceChildren(...rows.map((r) => r.item), ...matchedRows(links));
     if (choosing) choosing.item.after(chooser);
-    list.hidden = !rows.length;
-    showMatched(links);
+    list.hidden = !rows.length && !links.length;
     if (!rows.length) say(links.length ? "All YouTube videos are matched." : "No YouTube videos to match.");
     update();
     pump(mine);
@@ -290,7 +286,6 @@ export function createMatchVideos(
       const mine = ++ticket;
       rows = [];
       list.replaceChildren();
-      matchedList.replaceChildren();
       chooser.hidden = true;
       choosing = null;
       say("");
