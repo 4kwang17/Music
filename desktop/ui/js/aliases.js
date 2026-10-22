@@ -37,13 +37,14 @@ export function scriptColumn(name) {
   return "en";
 }
 
-/** The rows ready to look names up in; row `i` merges under `alias:i`. */
+/** The rows ready to look names up in; a row merges under a key made of its names, whatever its place. */
 export function createAliasIndex(rows) {
   const byName = new Map();
   const entries = (rows ?? []).map((row, i) => {
     const names = namesOf(row);
     for (const name of names) if (!byName.has(nameKey(name))) byName.set(nameKey(name), i);
-    return { row, names, matchers: names.map(matcherFor) };
+    const key = `alias:${[...new Set(names.map(nameKey))].sort().join("\u0001")}`;
+    return { row, names, key, matchers: names.map(matcherFor) };
   });
   return { entries, byName };
 }
@@ -72,7 +73,7 @@ export function shownCredit(index, credit, lang) {
 /** What `name` groups by: its row, else the name itself (nameKey). */
 export function mergeKey(index, name) {
   const row = rowOf(index, name);
-  return row === undefined ? nameKey(name ?? "") : `alias:${row}`;
+  return row === undefined ? nameKey(name ?? "") : index.entries[row].key;
 }
 
 /** What a credit groups by: its artists' merge keys, each once, in order. */

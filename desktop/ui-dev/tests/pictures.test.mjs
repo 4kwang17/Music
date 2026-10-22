@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { nameKey } from "../../ui/js/groups.js";
-import { mosaicIds, pictureOf } from "../../ui/js/pictures.js";
+import { mosaicIds, photoNames, pictureOf } from "../../ui/js/pictures.js";
 
 const photos = ({ artists = [], genres = [], playlists = [] } = {}) => ({
   artists: new Set(artists),
@@ -64,4 +64,12 @@ test("pictureOf finds a photo under any of the group's spellings", () => {
   const miku = { name: "하츠네 미쿠", names: ["Hatsune Miku"], coverId: 1 };
   assert.equal(pictureOf("artists", miku, photos({ artists: ["hatsune miku"] })).photo, "hatsune miku");
   assert.equal(pictureOf("artists", miku, photos()).photo, null);
+});
+
+test("photoNames lists a merged group's spellings that have a photo, in order", () => {
+  const miku = { name: "하츠네 미쿠", names: ["Hatsune Miku", "初音ミク"] };
+  assert.deepEqual(photoNames("artists", miku, photos({ artists: ["初音ミク"] })), ["初音ミク"]);
+  assert.deepEqual(photoNames("artists", miku, photos({ artists: ["初音ミク", "hatsune miku"] })), ["Hatsune Miku", "初音ミク"]);
+  assert.deepEqual(photoNames("artists", miku, photos()), []);
+  assert.deepEqual(photoNames("playlists", { name: "Rainy Days" }, photos({ playlists: ["rainy days"] })), ["Rainy Days"]);
 });

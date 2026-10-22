@@ -9,6 +9,11 @@ import { albumKeyOf, nameKey } from "./groups.js";
  * photo, or null; `covers` are the songs whose covers stand in for it.
  * `photos` holds the keys of the photos that exist, as a set per kind.
  */
+/** A group's tagged spellings that have a photo, in order (a merged group may have several). */
+export function photoNames(kind, group, photos) {
+  return (group.names ?? [group.name]).filter((name) => photos[kind]?.has(nameKey(name)));
+}
+
 export function pictureOf(kind, group, photos) {
   if (kind === "albums") return { round: false, photo: null, covers: [group.coverId] };
   // A merged group (aliases) may have its photo under any of its spellings.

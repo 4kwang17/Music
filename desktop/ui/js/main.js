@@ -14,10 +14,10 @@ import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
-import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres, splitArtists } from "./groups.js";
+import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, findGroup, groupAlbums, groupArtists, groupGenres, splitArtists } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { galleryLabel, galleryTiles, isNewer, nextChosen } from "./gallery.js";
-import { pictureOf } from "./pictures.js";
+import { photoNames, pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
 import { createSettings } from "./settings.js";
@@ -977,9 +977,8 @@ function openPage(kind, group) {
 /** Show the open page's group again after the library changed, or close it if it's gone. */
 function refreshPage() {
   const { kind, group } = state.page;
-  // Albums, artists and genres keep their key when names change (aliases); playlists go by name.
-  const same = kind === "playlists" ? (g) => normalized(g.name) === normalized(group.name) : (g) => g.key === group.key;
-  const updated = state.groups[kind].find(same);
+  // The same album, artist or genre, even when its names changed (aliases)
+  const updated = findGroup(kind, group, state.groups[kind]);
   if (updated) {
     state.page = { kind, group: updated };
     showPage();
@@ -1026,11 +1025,15 @@ function closePage() {
 
 const PHOTO_TARGET = { artists: "artist", genres: "genre", playlists: "playlist" };
 
-/** Whose photo, for set_photo and remove_photo; an album's songs are from scan `scan`. */
-function photoTarget(kind, group, scan) {
+/**
+ * Whose photo, for set_photo and remove_photo; an album's songs are from scan
+ * `scan`. A merged group (aliases) has its photo under one of its spellings:
+ * `name`, else the one whose photo shows, else its first.
+ */
+function photoTarget(kind, group, scan, name = null) {
   if (kind === "albums") return { kind: "album", trackIds: group.trackIds, generation: scan };
-  // A merged group (aliases) keeps its photo under its first tagged spelling.
-  return { kind: PHOTO_TARGET[kind], name: group.names?.[0] ?? group.name };
+  const named = name ?? photoNames(kind, group, state.photos)[0] ?? group.names?.[0] ?? group.name;
+  return { kind: PHOTO_TARGET[kind], name: named };
 }
 
 /**
@@ -1185,7 +1188,11 @@ async function savePhoto(kind, group, imagePath, scan) {
 async function removePhoto(kind, group, scan) {
   const target = photoTarget(kind, group, scan);
   if (kind !== "albums") {
-    await run("remove_photo", { target });
+    // Every spelling's photo goes, so an older one doesn't show up in its place.
+    const names = photoNames(kind, group, state.photos);
+    for (const name of names.length ? names : [target.name]) {
+      await run("remove_photo", { target: photoTarget(kind, group, scan, name) });
+    }
     return;
   }
   const songs = formatCount(group.trackIds.length, "song", "songs");

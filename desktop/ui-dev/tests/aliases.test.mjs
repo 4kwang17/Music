@@ -149,3 +149,10 @@ test("in the dialog, a row just added is the one flagged for a name a saved row 
     undefined,
   ]);
 });
+
+test("merge keys don't depend on the rows' order", () => {
+  const a = createAliasIndex([{ en: "Hatsune Miku", jp: "初音ミク" }, { en: "Kasane Teto", jp: "重音テト" }]);
+  const b = createAliasIndex([{ en: "Kasane Teto", jp: "重音テト" }, { en: "Hatsune Miku", jp: "初音ミク" }]);
+  assert.equal(mergeKey(a, "初音ミク"), mergeKey(b, "Hatsune Miku"));
+  assert.notEqual(mergeKey(a, "初音ミク"), mergeKey(b, "重音テト"));
+});

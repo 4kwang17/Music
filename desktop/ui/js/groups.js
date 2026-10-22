@@ -133,6 +133,20 @@ export function groupAlbums(tracks, naming = PLAIN) {
     .sort((a, b) => byArtist(a.artist, b.artist) || byAlbumTitle(a.title, b.title));
 }
 
+/**
+ * `group` (an open page's) among `groups` built anew: by its key, else, when
+ * its names changed (aliases), an album by its first song and an artist or
+ * genre by a spelling they share; a playlist by its name.
+ */
+export function findGroup(kind, group, groups) {
+  if (kind === "playlists") return groups.find((g) => nameKey(g.name) === nameKey(group.name));
+  const same = groups.find((g) => g.key === group.key);
+  if (same) return same;
+  if (kind === "albums") return groups.find((g) => g.trackIds.includes(group.trackIds?.[0]));
+  const spellings = new Set((group.names ?? [group.name]).map(nameKey));
+  return groups.find((g) => (g.names ?? [g.name]).some((name) => spellings.has(nameKey(name))));
+}
+
 /** Every credited artist, each with their songs (library order) and album count. */
 export function groupArtists(tracks, naming = PLAIN) {
   const groups = new Map();

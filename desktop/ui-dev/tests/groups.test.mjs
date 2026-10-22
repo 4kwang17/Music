@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cueOf, groupAlbums, groupArtists, groupGenres, splitArtists } from "../../ui/js/groups.js";
+import { cueOf, findGroup, groupAlbums, groupArtists, groupGenres, splitArtists } from "../../ui/js/groups.js";
 
 /** A naming where 初音ミク and Hatsune Miku are one and show in Korean. */
 const MIKU = new Set(["初音ミク", "hatsune miku"]);
@@ -167,4 +167,25 @@ test("genres merge through the naming", () => {
   const genreNaming = { ...naming, key: (n) => (["j-pop", "제이팝"].includes(n.toLowerCase()) ? "jpop" : n.toLowerCase()), show: (n) => n };
   const groups = groupGenres([track(0, { genre: "J-Pop" }), track(1, { genre: "제이팝" })], genreNaming);
   assert.deepEqual(groups.map((g) => [g.key, g.name, g.names, g.trackIds]), [["jpop", "J-Pop", ["J-Pop", "제이팝"], [0, 1]]]);
+});
+
+test("an open page finds its group again after its names change", () => {
+  const tracks = [track(0, { artist: "Yorushika", album: "Plagiarism", genre: "J-Pop" }), track(1, { artist: "Tak" })];
+  const before = { artists: groupArtists(tracks), albums: groupAlbums(tracks), genres: groupGenres(tracks) };
+  // Yorushika and J-Pop get an alias: their keys and names change.
+  const keyOf = (n) => (["yorushika", "j-pop"].includes(n.toLowerCase()) ? `alias:${n.toLowerCase()}` : n.toLowerCase());
+  const renamed = {
+    key: keyOf,
+    show: (n) => (n?.toLowerCase() === "yorushika" ? "요루시카" : n),
+    showCredit: (c) => (c?.toLowerCase() === "yorushika" ? "요루시카" : c),
+    creditKey: (c) => keyOf(c),
+  };
+  const after = { artists: groupArtists(tracks, renamed), albums: groupAlbums(tracks, renamed), genres: groupGenres(tracks, renamed) };
+  const yorushika = before.artists.find((g) => g.name === "Yorushika");
+  assert.equal(findGroup("artists", yorushika, after.artists).name, "요루시카");
+  assert.equal(findGroup("albums", before.albums.find((g) => g.title === "Plagiarism"), after.albums).artist, "요루시카");
+  assert.deepEqual(findGroup("genres", before.genres.find((g) => g.name === "J-Pop"), after.genres).trackIds, [0]);
+  assert.equal(findGroup("artists", { key: "gone", names: ["Gone"], trackIds: [9] }, after.artists), undefined);
+  const playlists = [{ name: "Mix", rows: [] }];
+  assert.equal(findGroup("playlists", { name: "mix" }, playlists), playlists[0]);
 });
