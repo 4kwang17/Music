@@ -4,6 +4,7 @@ mod cache;
 pub mod artwork;
 pub mod cover;
 pub mod deck;
+pub mod fingerprint;
 pub mod format;
 pub mod engine;
 pub mod exclusive;
