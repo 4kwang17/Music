@@ -169,6 +169,10 @@ pub fn artwork_response_for(app: &AppHandle, request_path: &str, range: Option<&
     if let Some(response) = crate::video::video_response(&loaded_library(&app.state::<AppState>()), request_path, range) {
         return response;
     }
+    // Kept thumbnails of matched videos live in the cache folder.
+    if let Some(response) = crate::videomatch::run::thumb_response(&app.state::<AppState>().video_match, request_path) {
+        return response;
+    }
     // The looks' pictures live in the config folder, not the music folder.
     if let Some(response) = crate::pictures::picture_response(&app.state::<AppState>().pictures, request_path) {
         return response;

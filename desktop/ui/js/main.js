@@ -1,11 +1,13 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
+import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
 import { createFindGenres } from "./findgenres.js";
+import { createMatchVideos } from "./videomatch.js";
+import { summaryText } from "./videomatches.js";
 import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
@@ -226,6 +228,7 @@ const settings = createSettings(document, {
   onLyricsOnline: chooseLyricsOnline,
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
+  onMatchVideos: () => matchVideos.open(),
   onGallery: {
     add: addPictures,
     choose: (id) => changeGallery("choose_picture", { id }),
@@ -331,6 +334,33 @@ async function changeGallery(command, args, focus) {
 function removePicture(id) {
   const items = currentGallery().gallery?.items ?? [];
   return changeGallery("remove_picture", { id }, nextChosen(items, id, id) ?? "add");
+}
+
+// Match videos
+
+const matchVideos = createMatchVideos(document, {
+  summary: () => invoke("video_match_summary"),
+  newRun: () => invoke("new_video_match_run"),
+  suggest: (video, run) => invoke("suggest_video_match", { video, run }),
+  compare: (video, songId) => invoke("compare_video", { video, songId, generation: generation() }),
+  apply: (rows) => invoke("apply_video_matches", { rows, generation: generation() }),
+  unmatch: (songId, linksGeneration) => invoke("unmatch_video", { songId, generation: linksGeneration }),
+  tracks: () => state.library?.tracks ?? [],
+  generation,
+  thumbUrl: (video) =>
+    video.trackId != null ? coverUrl(video.trackId, generation()) : video.thumb ? artworkUrl("video-thumb", video.thumb) : null,
+  busy: () => (state.library?.scanning ? "Wait for the scan to finish" : null),
+});
+
+/** Keep Settings' Match videos row current while Settings is open. */
+async function showMatchVideosSetting() {
+  if (!settings?.isOpen()) return;
+  try {
+    const { videos, links } = await invoke("video_match_summary");
+    settings.showMatchVideos(summaryText(videos.length, links));
+  } catch {
+    settings.showMatchVideos(null);
+  }
 }
 
 // Find genres
@@ -497,6 +527,8 @@ async function loadLibrary() {
   };
   if (!library.scanning) state.scan = null;
   showGenresSetting();
+  showMatchVideosSetting();
+  matchVideos.libraryChanged();
   const folder = $("folder-button");
   $("folder-name").textContent = library.rootName ?? "Choose folder";
   folder.title = library.root ? `${library.root}\nClick to choose another folder` : "Choose your music folder";
@@ -1159,6 +1191,7 @@ function clearSearch() {
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
   settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
+  showMatchVideosSetting();
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -1206,7 +1239,7 @@ $("detail-shuffle").addEventListener("click", async () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if ([editor, settings, reports, names, confirms, findLyrics, findGenres].some((dialog) => dialog.isOpen())) return;
+  if ([editor, settings, reports, names, confirms, findLyrics, findGenres, matchVideos].some((dialog) => dialog.isOpen())) return;
   // Text fields keep their keys; the sliders are not text fields.
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;

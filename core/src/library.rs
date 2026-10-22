@@ -32,6 +32,9 @@ pub struct Track {
     pub meta: TrackMeta,
     /// The song's video beside it (`<stem>.video.webm` / `.mp4`), if any.
     pub video: Option<PathBuf>,
+    /// The video's time at the song's start, in ms (a matched video, see
+    /// the desktop's videomatch); 0 for a video beside its song.
+    pub video_offset_ms: i64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,7 +101,7 @@ pub fn scan(root: &Path, cache: Option<&Path>, mut progress: impl FnMut(usize, u
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let video = video_for(&path);
-            Track { id: 0, path, folder, meta, video }
+            Track { id: 0, path, folder, meta, video, video_offset_ms: 0 }
         })
         .collect();
 

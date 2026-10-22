@@ -110,6 +110,7 @@ mod tests {
                 folder: String::new(),
                 meta: TrackMeta::default(),
                 video,
+                video_offset_ms: 0,
             }],
         }
     }

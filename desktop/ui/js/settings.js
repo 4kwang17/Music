@@ -52,7 +52,7 @@ function buildChoices(root) {
 
 export function createSettings(
   root,
-  { onChange, onAppearance, onLossless, onLyricsOnline, onShowVideos, onFindGenres, onGallery },
+  { onChange, onAppearance, onLossless, onLyricsOnline, onShowVideos, onFindGenres, onMatchVideos, onGallery },
 ) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
@@ -120,6 +120,10 @@ export function createSettings(
   $("find-genres").addEventListener("click", () => {
     close();
     onFindGenres();
+  });
+  $("match-videos").addEventListener("click", () => {
+    close();
+    onMatchVideos();
   });
   backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) close();
@@ -261,6 +265,11 @@ export function createSettings(
     showLyricsProgress,
     showGenres,
     showGallery,
+    /** The Match videos row's line (summaryText); null hides the row. */
+    showMatchVideos(text) {
+      $("match-videos-row").hidden = text == null;
+      $("match-videos-text").textContent = text ?? "";
+    },
     /** Check the Show videos switch. */
     showVideos(on) {
       $("show-videos").checked = on;
