@@ -25,12 +25,17 @@ const nonBlank = (text) => (text == null || !text.trim() ? null : text.trim());
 // Separators between credited artists, matched at the current position.
 const SEPARATOR = /^(?:, | & | feat\. | ft\. | featuring )/i;
 
-/** "Tak, Hatsune Miku" → ["Tak", "Hatsune Miku"]. Separators inside brackets don't count. */
-export function splitArtists(credit) {
+/**
+ * A credit's artists in order, each with the separator before it ("" for the
+ * first), untrimmed: joining `sep + name` gives the credit back. Separators
+ * inside brackets don't count.
+ */
+export function creditParts(credit) {
   if (credit == null) return [];
   const parts = [];
   let depth = 0;
   let start = 0;
+  let sep = "";
   for (let i = 0; i < credit.length; i++) {
     const ch = credit[i];
     if ("([{".includes(ch)) {
@@ -40,17 +45,22 @@ export function splitArtists(credit) {
     } else if (depth === 0) {
       const separator = SEPARATOR.exec(credit.slice(i));
       if (separator) {
-        parts.push(credit.slice(start, i));
+        parts.push({ name: credit.slice(start, i), sep });
+        sep = separator[0];
         start = i + separator[0].length;
         i = start - 1;
       }
     }
   }
-  parts.push(credit.slice(start));
+  parts.push({ name: credit.slice(start), sep });
+  return parts;
+}
 
+/** "Tak, Hatsune Miku" → ["Tak", "Hatsune Miku"]. Separators inside brackets don't count. */
+export function splitArtists(credit) {
   const seen = new Set();
-  return parts
-    .map((part) => part.trim())
+  return creditParts(credit)
+    .map((part) => part.name.trim())
     .filter((part) => {
       const key = nameKey(part);
       if (!part || seen.has(key)) return false;
