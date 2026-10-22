@@ -43,6 +43,12 @@ export function matchRows(rows) {
     .map((r) => ({ video: r.video, songId: r.songId, offsetMs: r.offsetMs ?? 0 }));
 }
 
+/** The videos of ticked rows Match leaves out, because an earlier row has their song. */
+export function droppedRows(rows) {
+  const sent = new Set(matchRows(rows).map((r) => r.video));
+  return rows.filter((r) => r.ticked && r.songId != null && !sent.has(r.video)).map((r) => r.video);
+}
+
 /** Songs a video can be given: not YouTube downloads, not songs that have a video. */
 export function choosable(tracks) {
   return tracks.filter((t) => !t.youtubeId && !t.hasVideo);

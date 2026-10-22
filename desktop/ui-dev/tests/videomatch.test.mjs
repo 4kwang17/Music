@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { answerIsStale, choosable, matchRows, offsetText, searchSongs, summaryText, tickedByDefault, verdictText } from "../../ui/js/videomatches.js";
+import { answerIsStale, choosable, droppedRows, matchRows, offsetText, searchSongs, summaryText, tickedByDefault, verdictText } from "../../ui/js/videomatches.js";
 
 test("the Settings row counts the videos to match, or says they're all matched", () => {
   assert.equal(summaryText(3, []), "3 YouTube videos could belong to songs you already have.");
@@ -49,6 +49,17 @@ test("Match sends ticked rows with a song, the first per song, offset 0 when unk
     { video: "a", songId: 4, offsetMs: 3100 },
     { video: "e", songId: 6, offsetMs: 0 },
   ]);
+});
+
+test("ticked rows left out because another row has their song are named", () => {
+  const rows = [
+    { ticked: true, video: "a", songId: 4, offsetMs: 3100 },
+    { ticked: true, video: "b", songId: 4, offsetMs: 0 },
+    { ticked: false, video: "c", songId: 4, offsetMs: 0 },
+    { ticked: true, video: "d", songId: 6, offsetMs: null },
+  ];
+  assert.deepEqual(droppedRows(rows), ["b"]);
+  assert.deepEqual(droppedRows([]), []);
 });
 
 test("songs to choose from aren't YouTube downloads or songs with a video, and search finds them", () => {
