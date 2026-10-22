@@ -11,8 +11,9 @@ import { albumKeyOf, nameKey } from "./groups.js";
  */
 export function pictureOf(kind, group, photos) {
   if (kind === "albums") return { round: false, photo: null, covers: [group.coverId] };
-  const key = nameKey(group.name);
-  const photo = photos[kind]?.has(key) ? key : null;
+  // A merged group (aliases) may have its photo under any of its spellings.
+  const keys = (group.names ?? [group.name]).map(nameKey);
+  const photo = keys.find((key) => photos[kind]?.has(key)) ?? null;
   if (kind === "artists") {
     return { round: true, photo, covers: group.coverId == null ? [] : [group.coverId] };
   }

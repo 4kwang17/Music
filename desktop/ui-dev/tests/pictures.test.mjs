@@ -59,3 +59,9 @@ test("mosaicIds takes the first song of four different albums", () => {
   assert.deepEqual(mosaicIds([song(1, "Elma"), song(2, "Magic"), song(3, "Elma")]), [1]);
   assert.deepEqual(mosaicIds([]), []);
 });
+
+test("pictureOf finds a photo under any of the group's spellings", () => {
+  const miku = { name: "하츠네 미쿠", names: ["Hatsune Miku"], coverId: 1 };
+  assert.equal(pictureOf("artists", miku, photos({ artists: ["hatsune miku"] })).photo, "hatsune miku");
+  assert.equal(pictureOf("artists", miku, photos()).photo, null);
+});

@@ -5,6 +5,16 @@ import { test } from "node:test";
 
 import { cueOf, groupAlbums, groupArtists, groupGenres, splitArtists } from "../../ui/js/groups.js";
 
+/** A naming where 初音ミク and Hatsune Miku are one and show in Korean. */
+const MIKU = new Set(["初音ミク", "hatsune miku"]);
+const keyOf = (name) => (MIKU.has(name.normalize("NFC").toLowerCase()) ? "miku" : name.toLowerCase());
+const naming = {
+  key: keyOf,
+  show: (name) => (name != null && keyOf(name) === "miku" ? "하츠네 미쿠" : name),
+  showCredit: (credit) => (credit == null ? credit : splitArtists(credit).map((n) => (keyOf(n) === "miku" ? "하츠네 미쿠" : n)).join(", ")),
+  creditKey: (credit) => [...new Set(splitArtists(credit).map(keyOf))].join(""),
+};
+
 /** A track as the backend sends it, with defaults for the fields a test doesn't care about. */
 const track = (id, fields = {}) => ({
   id,
@@ -83,13 +93,20 @@ test("groupArtists lists a song under each credited artist and merges spellings"
   ];
 
   assert.deepEqual(groupArtists(tracks), [
-    { name: "Fallback Artist", trackIds: [4], albumCount: 1, coverId: 4 },
-    { name: "Hatsune Miku", trackIds: [0], albumCount: 1, coverId: 0 },
-    { name: "Tak", trackIds: [0, 1], albumCount: 2, coverId: 0 },
-    { name: "Ui", trackIds: [3], albumCount: 1, coverId: 3 },
-    { name: "yoshimoto ojisan", trackIds: [2, 3], albumCount: 1, coverId: 2 },
-    { name: nfdBada, trackIds: [6, 7], albumCount: 0, coverId: 6 },
-    { name: "Unknown artist", trackIds: [5], albumCount: 0, coverId: 5 },
+    { key: "fallback artist", name: "Fallback Artist", names: ["Fallback Artist"], trackIds: [4], albumCount: 1, coverId: 4 },
+    { key: "hatsune miku", name: "Hatsune Miku", names: ["Hatsune Miku"], trackIds: [0], albumCount: 1, coverId: 0 },
+    { key: "tak", name: "Tak", names: ["Tak"], trackIds: [0, 1], albumCount: 2, coverId: 0 },
+    { key: "ui", name: "Ui", names: ["Ui"], trackIds: [3], albumCount: 1, coverId: 3 },
+    {
+      key: "yoshimoto ojisan",
+      name: "yoshimoto ojisan",
+      names: ["yoshimoto ojisan", "Yoshimoto Ojisan"],
+      trackIds: [2, 3],
+      albumCount: 1,
+      coverId: 2,
+    },
+    { key: "바다", name: nfdBada, names: [nfdBada, "바다"], trackIds: [6, 7], albumCount: 0, coverId: 6 },
+    { key: "unknown artist", name: "Unknown artist", names: ["Unknown artist"], trackIds: [5], albumCount: 0, coverId: 5 },
   ]);
 });
 
@@ -103,9 +120,9 @@ test("groupGenres merges case, sorts, and puts No genre last", () => {
   ];
 
   assert.deepEqual(groupGenres(tracks), [
-    { name: "Piano", trackIds: [3] },
-    { name: "Rock", trackIds: [0, 1] },
-    { name: "No genre", trackIds: [2, 4] },
+    { key: "piano", name: "Piano", names: ["Piano"], trackIds: [3] },
+    { key: "rock", name: "Rock", names: ["Rock", "rock"], trackIds: [0, 1] },
+    { key: "no genre", name: "No genre", names: ["No genre"], trackIds: [2, 4] },
   ]);
 });
 
@@ -114,4 +131,40 @@ test("cueOf gives a genre the same slot however it's written", () => {
   assert.equal(cueOf("Café"), cueOf("Café"));
   for (const name of ["Piano", "Pop", "J-Pop", "Live", "재즈"]) assert.ok(cueOf(name) >= 0 && cueOf(name) < 8);
   assert.ok(new Set(["Piano", "Rock", "Pop", "Live", "Jazz", "Anime", "Classical"].map(cueOf)).size > 3);
+});
+
+test("artists merge across spellings and show the shown name", () => {
+  const tracks = [track(0, { artist: "Tak, Hatsune Miku" }), track(1, { artist: "初音ミク" })];
+  const miku = groupArtists(tracks, naming).find((g) => g.key === "miku");
+  assert.deepEqual(
+    { name: miku.name, names: miku.names, trackIds: miku.trackIds },
+    { name: "하츠네 미쿠", names: ["Hatsune Miku", "初音ミク"], trackIds: [0, 1] },
+  );
+});
+
+test("a credit naming one artist in two scripts counts once", () => {
+  const groups = groupArtists([track(0, { artist: "Hatsune Miku & 初音ミク" })], naming);
+  assert.deepEqual(groups.map((g) => [g.key, g.trackIds]), [["miku", [0]]]);
+});
+
+test("albums merge when album and album artist both match", () => {
+  const tracks = [
+    track(0, { album: "Album", artist: "Hatsune Miku" }),
+    track(1, { album: "Album", artist: "初音ミク" }),
+    track(2, { album: "Album", artist: "Tak" }),
+  ];
+  const albums = groupAlbums(tracks, naming);
+  assert.deepEqual(
+    albums.map((a) => [a.title, a.artist, a.trackIds]),
+    [
+      ["Album", "Tak", [2]],
+      ["Album", "하츠네 미쿠", [0, 1]],
+    ],
+  );
+});
+
+test("genres merge through the naming", () => {
+  const genreNaming = { ...naming, key: (n) => (["j-pop", "제이팝"].includes(n.toLowerCase()) ? "jpop" : n.toLowerCase()), show: (n) => n };
+  const groups = groupGenres([track(0, { genre: "J-Pop" }), track(1, { genre: "제이팝" })], genreNaming);
+  assert.deepEqual(groups.map((g) => [g.key, g.name, g.names, g.trackIds]), [["jpop", "J-Pop", ["J-Pop", "제이팝"], [0, 1]]]);
 });
