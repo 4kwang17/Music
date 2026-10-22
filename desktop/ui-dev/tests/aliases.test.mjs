@@ -4,9 +4,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  aliasesText,
   aliasWords,
   createAliasIndex,
   creditKey,
+  dialogProblems,
+  findName,
+  rowMatches,
   mergeKey,
   resolveLanguage,
   scriptColumn,
@@ -110,4 +114,38 @@ test("scriptColumn picks the column a name's script suggests", () => {
   assert.equal(scriptColumn("初音ミク"), "jp");
   assert.equal(scriptColumn("ひらがな"), "jp");
   assert.equal(scriptColumn("Miku"), "en");
+});
+
+test("aliasesText counts the aliases for Settings", () => {
+  assert.equal(aliasesText(0), "No aliases yet. Add other-language names so search finds them.");
+  assert.equal(aliasesText(1), "1 alias. Search finds a name in any of its languages.");
+  assert.equal(aliasesText(12), "12 aliases. Search finds a name in any of its languages.");
+});
+
+test("findName finds the row and column holding a name, whatever its case or form", () => {
+  const rows = [{ en: "Ui", kr: null, jp: "雨衣" }, { en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" }];
+  assert.deepEqual(findName(rows, "HATSUNE MIKU"), { row: 1, lang: "en" });
+  assert.deepEqual(findName(rows, "하츠네 미쿠".normalize("NFD")), { row: 1, lang: "kr" });
+  assert.equal(findName(rows, "Tak"), null);
+});
+
+test("rowMatches filters the dialog's rows by any of their names", () => {
+  const row = { en: "Hatsune Miku", kr: "하츠네 미쿠", jp: "初音ミク" };
+  assert.ok(rowMatches(row, ""));
+  assert.ok(rowMatches(row, "miku"));
+  assert.ok(rowMatches(row, "하츠네"));
+  assert.ok(!rowMatches(row, "teto"));
+});
+
+test("in the dialog, a row just added is the one flagged for a name a saved row has", () => {
+  const saved = { alias: { en: "Hatsune Miku", kr: null, jp: "初音ミク" }, fresh: false };
+  const added = { alias: { en: "Miku", kr: null, jp: "初音ミク" }, fresh: true };
+  // New rows show on top.
+  assert.deepEqual(dialogProblems([added, saved]), ["初音ミク is already in another alias", undefined]);
+  const second = { alias: { en: "Miku2", kr: null, jp: "初音ミク" }, fresh: true };
+  assert.deepEqual(dialogProblems([second, added, saved]), [
+    "初音ミク is already in another alias",
+    "初音ミク is already in another alias",
+    undefined,
+  ]);
 });
