@@ -65,6 +65,39 @@ pub fn current_library(state: &AppState, wanted: Option<u64>) -> Result<(u64, Ar
     Ok((generation, Arc::clone(&loaded)))
 }
 
+/// Send `path` to the Recycle Bin, only where there is one: Windows deletes
+/// files on other drives (USB sticks, network shares) for good without asking.
+pub fn recycle(path: &Path) -> Result<(), String> {
+    if !has_recycle_bin(path) {
+        return Err("This drive has no Recycle Bin, so the YouTube copy was left as it is".into());
+    }
+    trash::delete(path).map_err(|e| format!("Couldn't move it to the Recycle Bin: {e}"))
+}
+
+/// Whether files deleted at `path` go to a Recycle Bin: on Windows, only on
+/// fixed drives (macOS has a Trash on every volume).
+pub fn has_recycle_bin(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let Some(root) = path.ancestors().last() else { return false };
+        let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call.
+        let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) };
+        drive_type_has_recycle_bin(kind)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+#[cfg(windows)]
+fn drive_type_has_recycle_bin(kind: u32) -> bool {
+    kind == windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED
+}
+
 /// Whether `video` is a song's video inside the library's `YouTube` folder.
 fn in_youtube_folder(library: &Library, video: &Path) -> bool {
     let folder = format!("{}/", path_key(&library.root.join("YouTube")));
@@ -224,6 +257,20 @@ mod tests {
         assert!(saved[0].song.ends_with("Album/two.wav"));
         let moves = lock(&s.state.pending_moves);
         assert_eq!(moves.get(&s.audio).map(|(to, offset)| (to.ends_with("Album/two.wav"), *offset)), Some((true, 3000)));
+    }
+
+    #[test]
+    fn only_fixed_drives_have_a_recycle_bin() {
+        // A folder on this PC's own disk.
+        assert!(has_recycle_bin(&std::env::temp_dir()));
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_REMOTE, DRIVE_REMOVABLE};
+            assert!(drive_type_has_recycle_bin(DRIVE_FIXED));
+            for kind in [DRIVE_REMOVABLE, DRIVE_REMOTE, DRIVE_CDROM, 0, 1] {
+                assert!(!drive_type_has_recycle_bin(kind), "{kind}");
+            }
+        }
     }
 
     #[test]

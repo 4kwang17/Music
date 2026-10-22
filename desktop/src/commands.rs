@@ -750,8 +750,7 @@ pub async fn apply_video_matches(app: AppHandle, rows: Vec<MatchRow>, generation
     let worker = app.clone();
     let report = tauri::async_runtime::spawn_blocking(move || {
         let state = worker.state::<AppState>();
-        let recycle = |path: &Path| trash::delete(path).map_err(|e| format!("Couldn't move it to the Recycle Bin: {e}"));
-        video_apply::apply(&state, &rows, generation, &recycle)
+        video_apply::apply(&state, &rows, generation, &video_apply::recycle)
     })
     .await
     .map_err(|e| e.to_string())?;
