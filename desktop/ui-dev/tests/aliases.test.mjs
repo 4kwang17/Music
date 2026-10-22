@@ -44,10 +44,11 @@ test("shown names follow the language and fall back to the tag", () => {
   assert.equal(shownName(index, null, "kr"), null);
 });
 
-test("credits keep their order and separators, & shown as a comma", () => {
+test("credits show as a comma-separated list, in order", () => {
   assert.equal(shownCredit(index, "Tak, Hatsune Miku & Ui", "jp"), "Tak, 初音ミク, 雨衣");
   assert.equal(shownCredit(index, "Marlow & Finch", "en"), "Marlow, Finch");
-  assert.equal(shownCredit(index, "Tak feat. Ui", "en"), "Tak feat. Ui");
+  assert.equal(shownCredit(index, "Tak feat. Ui", "en"), "Tak, Ui");
+  assert.equal(shownCredit(index, "Tak ft. Ui featuring Hatsune Miku", "kr"), "Tak, Ui, 하츠네 미쿠");
   assert.equal(shownCredit(index, "Simon & Garfunkel (Live & Loud)", "en"), "Simon, Garfunkel (Live & Loud)");
   assert.equal(shownCredit(index, "Science (feat. Hatsune Miku)", "kr"), "Science (feat. Hatsune Miku)");
 });

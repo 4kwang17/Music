@@ -58,15 +58,14 @@ export function shownName(index, text, lang) {
   return nonBlank(index.entries[row].row[lang]) ?? text;
 }
 
-/** A credit with each artist shown in `lang`, in order, its separators kept except " & ", shown as ", ". */
+/** A credit with each artist shown in `lang`, in order, as a comma-separated list ("Tak feat. Ui & Miku" → "Tak, Ui, Miku"). */
 export function shownCredit(index, credit, lang) {
   if (nonBlank(credit) == null) return credit;
   return creditParts(credit)
     .map(({ name, sep }) => {
       const trimmed = name.trim();
       const shown = shownName(index, trimmed, lang);
-      const shownSep = sep.trim() === "&" ? ", " : sep;
-      return shownSep + (shown === trimmed ? name : name.replace(trimmed, shown));
+      return (sep ? ", " : "") + (shown === trimmed ? name : name.replace(trimmed, shown));
     })
     .join("");
 }
