@@ -44,6 +44,8 @@ pub struct Paths {
     pub config_dir: PathBuf,
     /// Which songs play which YouTube videos (videomatch::links).
     pub video_links_file: PathBuf,
+    /// Other-language names for search and display (aliases.rs).
+    pub aliases_file: PathBuf,
     /// Match videos' fingerprints of songs (videomatch::run).
     pub fingerprints_dir: PathBuf,
 }
@@ -322,6 +324,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         settings_file: config_dir.join("settings.json"),
         cache_file: cache_dir.join("library-cache.json"),
         video_links_file: config_dir.join("video-links.json"),
+        aliases_file: config_dir.join("aliases.json"),
         fingerprints_dir: cache_dir.join("fingerprints"),
         cache_dir,
         config_dir,
@@ -838,6 +841,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             cache_dir: PathBuf::new(),
             config_dir: PathBuf::new(),
             video_links_file: PathBuf::new(),
+            aliases_file: PathBuf::new(),
             fingerprints_dir: PathBuf::new(),
         },
     }

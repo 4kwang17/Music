@@ -17,6 +17,7 @@ use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
+use crate::aliases;
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
@@ -766,6 +767,21 @@ pub fn unmatch_video(app: AppHandle, state: State<'_, AppState>, song_id: TrackI
     video_apply::unmatch(&state, song_id, generation)?;
     refresh_library(&app);
     Ok(())
+}
+
+/// Other-language names for search and display.
+#[tauri::command]
+pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
+    aliases::load(&state.paths.aliases_file)
+}
+
+/// Save every alias (the Edit aliases dialog's rows): checked, then saved;
+/// what was saved comes back.
+#[tauri::command]
+pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
+    let rows = aliases::check(rows)?;
+    aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
+    Ok(rows)
 }
 
 /// Scan the music folder again without stopping the music.
