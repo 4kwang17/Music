@@ -26,13 +26,18 @@ const MAX_PIECES: usize = 30;
 /// Offsets tried, in frames (video time − song time): −30 s to +90 s.
 const EARLIEST: i64 = -300;
 const LATEST: i64 = 900;
+// Tuned on real audio (2026-10-22): a YouTube MV's Opus audio against the
+// studio FLAC of the same recording fits 0.99–1.00 in 20 of 22 pieces; live
+// recordings (played to a click, so they stay aligned with the studio ones)
+// fit 0.30–0.85, medians 0.62–0.77; unrelated songs by the same band fit at
+// most 0.47, medians at most 0.42.
 /// A piece that fits this well is the same recording at that offset...
-const SAME_SCORE: f32 = 0.85;
+const SAME_SCORE: f32 = 0.92;
 /// ...when this share of the pieces agree on the offset, within ±2 frames.
 const SAME_SHARE: f32 = 0.6;
 const SAME_SPREAD: i64 = 2;
 /// Otherwise a median piece fitting this well is another version of the song.
-const OTHER_SCORE: f32 = 0.60;
+const OTHER_SCORE: f32 = 0.55;
 
 const MAGIC: &[u8; 4] = b"VMF1";
 
@@ -181,6 +186,31 @@ fn centred(fingerprint: &Fingerprint) -> Vec<Option<[f32; 12]>> {
 /// Compare a video's audio with a song: cut the video into 10 s pieces, find
 /// where each fits the song best, and see whether they agree.
 pub fn compare(video: &Fingerprint, song: &Fingerprint) -> Verdict {
+    let fits = piece_fits(video, song);
+    if fits.is_empty() {
+        return Verdict::None;
+    }
+    let strong: Vec<i64> = fits.iter().filter(|(score, _)| *score >= SAME_SCORE).map(|&(_, o)| o).collect();
+    if !strong.is_empty() {
+        let offset = median(&strong);
+        let agree = strong.iter().filter(|&&o| (o - offset).abs() <= SAME_SPREAD).count();
+        if agree as f32 >= SAME_SHARE * fits.len() as f32 {
+            return Verdict::Same { offset_ms: offset * FRAME_MS };
+        }
+    }
+    let mut scores: Vec<f32> = fits.iter().map(|&(score, _)| score).collect();
+    scores.sort_by(f32::total_cmp);
+    let score = scores[scores.len() / 2];
+    if score >= OTHER_SCORE {
+        Verdict::Other { score: (score.clamp(0.0, 1.0) * 1000.0) as u16 }
+    } else {
+        Verdict::None
+    }
+}
+
+/// Each sounding 10 s piece of the video: how well it fits the song at its
+/// best offset (−1 to 1), and that offset in frames.
+fn piece_fits(video: &Fingerprint, song: &Fingerprint) -> Vec<(f32, i64)> {
     let v = centred(video);
     let s = centred(song);
     let mut fits: Vec<(f32, i64)> = Vec::new();
@@ -209,25 +239,7 @@ pub fn compare(video: &Fingerprint, song: &Fingerprint) -> Verdict {
         }
         fits.extend(best);
     }
-    if fits.is_empty() {
-        return Verdict::None;
-    }
-    let strong: Vec<i64> = fits.iter().filter(|(score, _)| *score >= SAME_SCORE).map(|&(_, o)| o).collect();
-    if !strong.is_empty() {
-        let offset = median(&strong);
-        let agree = strong.iter().filter(|&&o| (o - offset).abs() <= SAME_SPREAD).count();
-        if agree as f32 >= SAME_SHARE * fits.len() as f32 {
-            return Verdict::Same { offset_ms: offset * FRAME_MS };
-        }
-    }
-    let mut scores: Vec<f32> = fits.iter().map(|&(score, _)| score).collect();
-    scores.sort_by(f32::total_cmp);
-    let score = scores[scores.len() / 2];
-    if score >= OTHER_SCORE {
-        Verdict::Other { score: (score.clamp(0.0, 1.0) * 1000.0) as u16 }
-    } else {
-        Verdict::None
-    }
+    fits
 }
 
 fn median(values: &[i64]) -> i64 {
@@ -308,6 +320,20 @@ mod tests {
         assert_eq!(verdict, Verdict::None);
     }
 
+    /// Real audio, for tuning: `VM_VIDEO` (a video's audio) against each of
+    /// `VM_SONGS` (paths separated by `|`). Prints every piece's fit.
+    #[test]
+    #[ignore]
+    fn real_pairs() {
+        let video = from_file(Path::new(&std::env::var("VM_VIDEO").unwrap())).unwrap();
+        for song_path in std::env::var("VM_SONGS").unwrap().split('|') {
+            let song = from_file(Path::new(song_path)).unwrap();
+            let fits = piece_fits(&video, &song);
+            let pieces: Vec<String> = fits.iter().map(|(score, offset)| format!("{score:.2}@{offset}")).collect();
+            println!("{song_path}\n  {:?}\n  {}", compare(&video, &song), pieces.join(" "));
+        }
+    }
+
     #[test]
     fn bytes_round_trip() {
         let fingerprint = from_samples(&chords(3, 20, 1.0));
@@ -329,3 +355,4 @@ mod tests {
         assert_eq!(strongest, 9, "{middle:?}"); // A, with C = 0
     }
 }
+

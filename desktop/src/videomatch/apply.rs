@@ -257,6 +257,20 @@ mod tests {
         assert_eq!(unmatch(&s.state, song), Err("That song has no matched video".to_string()));
     }
 
+    /// The real Recycle Bin takes a file the player has open (the YouTube copy
+    /// playing while it's matched). Ignored: it leaves a small file there.
+    #[test]
+    #[ignore]
+    fn the_recycle_bin_takes_a_playing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("music-player-recycle-check.wav");
+        music_core::testutil::write_wav(&song, 1.0, 440.0);
+        let playing = music_core::opus::open_source(&song).unwrap();
+        trash::delete(&song).unwrap();
+        assert!(!song.exists());
+        drop(playing);
+    }
+
     fn scan_after_writes_for_tests(state: &AppState) -> Library {
         let root = loaded_library(state).root.clone();
         let mut library = scan(&root, None, |_, _| {});

@@ -429,6 +429,23 @@ pub(crate) mod tests {
         assert!((found.offset_ms.unwrap() - 3000).abs() <= 100, "{found:?}");
     }
 
+    /// A real library, for checking by hand: every video in `VM_ROOT` (a
+    /// music folder) and the song suggested for it. Fingerprints go to `VM_CACHE`.
+    #[test]
+    #[ignore]
+    fn real_library() {
+        let root = PathBuf::from(std::env::var("VM_ROOT").unwrap());
+        let library = scan(&root, None, |_, _| {});
+        let m = VideoMatcher::new(PathBuf::from(std::env::var("VM_CACHE").unwrap()));
+        let run = m.new_run();
+        for video in m.videos(&library, &[]) {
+            let started = std::time::Instant::now();
+            let found = m.suggest(&library, &[], Path::new(&video.video), run).unwrap();
+            let song = found.song_id.and_then(|id| library.get(id)).map(|t| t.path.display().to_string());
+            println!("{}\n  -> {song:?} {} {:?} ({:.1} s)", video.title, found.verdict, found.offset_ms, started.elapsed().as_secs_f32());
+        }
+    }
+
     #[test]
     fn a_superseded_run_stops() {
         let dir = tempfile::tempdir().unwrap();
