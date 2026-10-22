@@ -26,6 +26,9 @@ pub struct Settings {
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
+    /// The language names show in, through aliases (System follows Windows).
+    #[serde(deserialize_with = "or_default")]
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -40,8 +43,20 @@ impl Default for Settings {
             lossless: false,
             lyrics_online: true,
             show_videos: true,
+            language: Language::System,
         }
     }
+}
+
+/// The language names show in: Windows' own, or one chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    Kr,
+    Jp,
 }
 
 /// How a grouped tab shows its albums, artists, genres or playlists.
@@ -301,6 +316,24 @@ mod tests {
     }
 
     #[test]
+    fn language_defaults_to_system_and_round_trips() {
+        assert_eq!(Settings::default().language, Language::System);
+        let missing: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(missing.language, Language::System);
+        let kr = Settings { language: Language::Kr, ..Settings::default() };
+        let text = serde_json::to_string(&kr).unwrap();
+        assert!(text.contains("\"language\":\"kr\""), "{text}");
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap().language, Language::Kr);
+    }
+
+    #[test]
+    fn an_unknown_language_reads_as_system() {
+        let s: Settings = serde_json::from_str(r#"{"language":"fr","showVideos":false}"#).unwrap();
+        assert_eq!(s.language, Language::System);
+        assert!(!s.show_videos);
+    }
+
+    #[test]
     fn lossless_round_trips() {
         assert!(!Settings::default().lossless);
         let settings = Settings { lossless: true, ..Settings::default() };
@@ -414,6 +447,7 @@ mod tests {
             lossless: true,
             lyrics_online: false,
             show_videos: true,
+            language: Language::Jp,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);

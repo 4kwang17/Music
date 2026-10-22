@@ -63,6 +63,7 @@ fn main() {
             commands::set_cutout,
             commands::retry_cutout,
             commands::set_show_videos,
+            commands::set_language,
             commands::video_match_summary,
             commands::new_video_match_run,
             commands::suggest_video_match,

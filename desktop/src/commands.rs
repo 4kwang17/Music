@@ -33,7 +33,7 @@ use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyri
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
-use crate::settings::{self, Appearance, View, Views};
+use crate::settings::{self, Appearance, Language, View, Views};
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
@@ -239,6 +239,7 @@ pub struct SettingsDto {
     pub lossless_available: bool,
     pub lyrics_online: bool,
     pub show_videos: bool,
+    pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
@@ -256,6 +257,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
         show_videos: settings.show_videos,
+        language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
         pictures: pictures::SLOTS
@@ -797,6 +799,14 @@ fn refresh_library(app: &AppHandle) {
 pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
     update_settings(&state, |settings| settings.show_videos = on);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// The language names show in. Saved at once.
+#[tauri::command]
+pub async fn set_language(state: State<'_, AppState>, language: Language) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.language = language);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the Language setting".to_string())?;
     Ok(settings_dto(&state))
 }
 
