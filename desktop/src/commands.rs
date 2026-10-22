@@ -771,6 +771,12 @@ pub fn unmatch_video(app: AppHandle, state: State<'_, AppState>, song_id: TrackI
     Ok(())
 }
 
+/// The names the interface shows for song `track_id`, for the OS media controls.
+#[tauri::command]
+pub fn set_shown_names(app: AppHandle, track_id: TrackId, title: String, artist: Option<String>, album: Option<String>) {
+    media::set_shown_names(&app, media::ShownNames { track_id, title, artist, album });
+}
+
 /// Other-language names for search and display.
 #[tauri::command]
 pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
