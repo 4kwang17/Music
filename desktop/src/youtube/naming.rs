@@ -2,6 +2,8 @@
 //! the dash, YouTube's " - Topic" channels without the suffix, and file names
 //! Windows accepts.
 
+/// Every download's genre, so YouTube songs sort and group together.
+pub const GENRE: &str = "Video";
 /// The longest title part of a file name (before ` [<id>]`), in characters.
 const MAX_TITLE: usize = 150;
 /// The longest channel folder name, in characters.
