@@ -158,8 +158,14 @@ export function createMatchVideos(
       ...links.map((link) => {
         const item = el("li", "match-row matched-row");
         const track = tracksById.get(link.songId);
+        // The song's own tags first: a YouTube title is rarely the song's name.
         const text = el("div", "match-text");
-        text.append(el("span", "match-title", link.title), el("span", "match-song", track ? songLine(track) : ""));
+        const title = el("span", "match-title", track?.title || link.title);
+        title.title = title.textContent;
+        const details = track ? [track.artist, track.album, track.durationMs ? formatDuration(track.durationMs) : null] : [];
+        const video = el("span", "match-verdict", track ? `Video: ${link.title}` : "");
+        video.title = link.title;
+        text.append(title, el("span", "match-song", details.filter(Boolean).join(" · ")), video);
         const button = el("button", "button-secondary match-choose", "Unmatch");
         button.type = "button";
         button.addEventListener("click", async () => {
