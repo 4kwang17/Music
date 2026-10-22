@@ -12,6 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use music_core::fingerprint::{self, Fingerprint, Verdict};
 use music_core::{Library, Track, TrackId};
+use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::http::Response;
@@ -354,8 +355,10 @@ impl VideoMatcher {
 }
 
 /// Serve `artwork://localhost/video-thumb/<key>`: a kept thumbnail, or 404.
+/// The interface's address encodes the slash, so the path is decoded first.
 pub fn thumb_response(matcher: &VideoMatcher, request_path: &str) -> Option<Response<Vec<u8>>> {
-    let key = request_path.strip_prefix("/video-thumb/")?;
+    let path = percent_decode_str(request_path).decode_utf8().ok()?;
+    let key = path.strip_prefix("/video-thumb/")?;
     Some(match matcher.thumb(key) {
         Some((data, mime)) => Response::builder()
             .header(CONTENT_TYPE, mime)
@@ -565,6 +568,8 @@ pub(crate) mod tests {
         assert_eq!(found.status(), 200);
         assert_eq!(found.headers()["content-type"], "image/jpeg");
         assert_eq!(found.body(), b"jpeg");
+        // The interface's address encodes the slash (convertFileSrc).
+        assert_eq!(thumb_response(&m, &format!("/video-thumb%2F{key}")).unwrap().status(), 200);
         assert_eq!(thumb_response(&m, &format!("/video-thumb/{}", "0".repeat(64))).unwrap().status(), 404);
         assert!(thumb_response(&m, "/artist/x").is_none());
     }
