@@ -97,6 +97,8 @@ fn new_id() -> String {
 /// The YouTube video id in a downloaded file's name (`<title> [<id>].<ext>`).
 pub fn youtube_id(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
+    // A song's video: `<stem>.video.<ext>`.
+    let stem = stem.strip_suffix(".video").unwrap_or(stem);
     let inside = stem.strip_suffix(']')?;
     let id = &inside[inside.rfind(" [")? + 2..];
     (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_string())
@@ -779,5 +781,6 @@ mod tests {
         assert_eq!(youtube_id(Path::new("x/Haru [aaaaaaaaaaa].opus")).as_deref(), Some("aaaaaaaaaaa"));
         assert_eq!(youtube_id(Path::new("x/Haru [short].opus")), None);
         assert_eq!(youtube_id(Path::new("x/Haru.mp3")), None);
+        assert_eq!(youtube_id(Path::new("x/Haru [aaaaaaaaaaa].video.mp4")).as_deref(), Some("aaaaaaaaaaa"));
     }
 }

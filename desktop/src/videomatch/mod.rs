@@ -2,4 +2,5 @@
 //! already has, found by name and then by sound, and drop the YouTube copy
 //! of the audio.
 
+pub mod links;
 pub mod names;
