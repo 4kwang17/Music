@@ -166,7 +166,6 @@ function songMenu(list, track, index, x, y, label) {
       disabled: none || Boolean(state.library?.scanning),
       action: () => editSongs(ids, scan),
     },
-    ...songAliasItems(track),
   ];
   if (list === pageList && state.page?.kind === "playlists") {
     items.push({ separator: true }, { label: "Remove from playlist", action: removeFromPlaylist });
@@ -210,6 +209,7 @@ const editor = createEditor(document, {
     genre: state.groups.genres.flatMap((g) => g.names).filter((name) => name !== NO_GENRE),
   }),
   onSaving: setWriting,
+  aliases: { rows: () => state.aliases, save: saveAliases },
 });
 
 const reports = createReportDialog(document);
@@ -462,13 +462,16 @@ function openAliases(name = null) {
   aliasDialog?.open(state.aliases, name);
 }
 
+/** Save every alias (the Edit aliases dialog's or Edit song's) and show the names anew; rejects with why not. */
+async function saveAliases(rows) {
+  const saved = await invoke("save_aliases", { rows });
+  state.aliases = saved;
+  state.aliasIndex = createAliasIndex(saved);
+  applyNames();
+}
+
 const aliasDialog = createAliasDialog(document, {
-  save: async (rows) => {
-    const saved = await invoke("save_aliases", { rows });
-    state.aliases = saved;
-    state.aliasIndex = createAliasIndex(saved);
-    applyNames();
-  },
+  save: saveAliases,
   // Names as tagged: an alias matches the files' names.
   suggestions: () =>
     (state.library?.tracks ?? []).flatMap((t) => [
@@ -480,18 +483,6 @@ const aliasDialog = createAliasDialog(document, {
     ]),
 });
 
-/** The Aliases… item for a tagged `name`, or none for a label ("Unknown artist", …). */
-function aliasItems(name) {
-  if (!name || [UNKNOWN_ARTIST, UNKNOWN_ALBUM, NO_GENRE].includes(name)) return [];
-  return [{ label: "Aliases…", action: () => openAliases(name) }];
-}
-
-/** A song's Aliases…: its title and each credited artist, as tagged. */
-function songAliasItems(track) {
-  const names = track?.tags ? [track.tags.title, ...splitArtists(track.tags.artist)].filter(Boolean) : [];
-  if (names.length <= 1) return aliasItems(names[0]);
-  return [{ label: "Aliases…", items: names.map((name) => ({ label: name, action: () => openAliases(name) })) }];
-}
 
 async function chooseShowVideos(on) {
   state.showVideos = on;
@@ -1058,7 +1049,7 @@ function groupMenu(kind, group, x, y) {
     { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds, scan) },
     { separator: true },
     ...photoItems(kind, group, scan),
-    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
+    ...(kind === "playlists" ? playlistActions(group) : []),
   ]);
 }
 
@@ -1358,10 +1349,7 @@ $("settings-button").addEventListener("click", openSettings);
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
-  const items = [
-    ...photoItems(kind, group, generation()),
-    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
-  ];
+  const items = [...photoItems(kind, group, generation()), ...(kind === "playlists" ? playlistActions(group) : [])];
   showMenu(button.left, button.bottom + 4, items);
 });
 $("new-playlist").addEventListener("click", () => newPlaylist());

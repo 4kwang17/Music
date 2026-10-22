@@ -1,5 +1,15 @@
 // The edit dialog: title, artist, album and genre for one or several songs.
 // Changes are written into the music files by the backend (edit_tracks).
+// For one song it also shows the aliases of its names (aliases.js), saved in
+// the app's aliases, not the files.
+
+import { applyAliasEdits, songAliasLines } from "./aliases.js";
+
+const LANGUAGES = [
+  ["en", "EN", "en", "English"],
+  ["kr", "KR", "ko", "Korean"],
+  ["jp", "JP", "ja", "Japanese"],
+];
 
 const FIELDS = ["title", "artist", "album", "genre"];
 const SUGGESTED = ["artist", "album", "genre"];
@@ -21,7 +31,11 @@ export function problemLines({ updated, failed }) {
   return [summary, ...failed.map(({ file, error }) => `${file}: ${error}`)];
 }
 
-export function createEditor(root, { toast, suggestions, onSaving }) {
+/**
+ * `aliases.rows()` gives the saved aliases; `aliases.save(rows)` saves every
+ * alias and resolves, or rejects with why not.
+ */
+export function createEditor(root, { toast, suggestions, onSaving, aliases }) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
   const backdrop = $("edit-dialog");
@@ -35,6 +49,64 @@ export function createEditor(root, { toast, suggestions, onSaving }) {
   let original = {}; // per field: the shared value, or null when the songs differ
   let send = null; // sends an edit of `songs` to the backend; given to open()
   let saving = false;
+  let aliasLines = []; // one song's: { name, alias (as opened), inputs, problem, item }
+
+  /** The alias lines as typed, for applyAliasEdits. */
+  const aliasEdits = () =>
+    aliasLines.map((line) => ({
+      name: line.name,
+      alias: Object.fromEntries(LANGUAGES.map(([lang]) => [lang, line.inputs[lang].value])),
+    }));
+
+  /** Whether an alias line differs from how it opened. */
+  const aliasesChanged = () =>
+    aliasLines.some((line) => LANGUAGES.some(([lang]) => line.inputs[lang].value.trim() !== (line.alias[lang] ?? "")));
+
+  /** Mark the alias lines' problems; Save waits until there are none. */
+  function checkAliases() {
+    const { problems } = applyAliasEdits(aliases.rows(), aliasEdits());
+    aliasLines.forEach((line, i) => {
+      line.problem.textContent = problems[i] ?? "";
+      line.problem.hidden = !problems[i];
+      line.item.classList.toggle("has-problem", Boolean(problems[i]));
+    });
+    save.disabled = saving || problems.some(Boolean);
+    return problems;
+  }
+
+  /** Show `lines` (songAliasLines) under the fields; none for several songs. */
+  function showAliases(lines) {
+    const box = $("edit-alias-lines");
+    aliasLines = lines.map(({ label, name, alias }) => {
+      const item = document.createElement("div");
+      item.className = "edit-alias-line";
+      const what = Object.assign(document.createElement("span"), { className: "edit-alias-label", textContent: label });
+      const shown = Object.assign(document.createElement("span"), { className: "edit-alias-name", textContent: name, title: name });
+      item.append(what, shown);
+      const inputs = {};
+      for (const [lang, short, htmlLang, language] of LANGUAGES) {
+        const field = Object.assign(document.createElement("label"), { className: "alias-field" });
+        const input = Object.assign(document.createElement("input"), {
+          className: "genre-input alias-input",
+          value: alias[lang] ?? "",
+          autocomplete: "off",
+          spellcheck: false,
+          lang: htmlLang,
+        });
+        input.setAttribute("aria-label", `${name} in ${language}`);
+        input.addEventListener("input", checkAliases);
+        field.append(Object.assign(document.createElement("span"), { className: "alias-lang", textContent: short }), input);
+        item.append(field);
+        inputs[lang] = input;
+      }
+      const problem = Object.assign(document.createElement("p"), { className: "edit-alias-problem", hidden: true });
+      item.append(problem);
+      return { name, alias, inputs, problem, item };
+    });
+    box.replaceChildren(...aliasLines.map((line) => line.item));
+    $("edit-aliases").hidden = !aliasLines.length;
+    form.classList.toggle("with-aliases", aliasLines.length > 0);
+  }
 
   function close() {
     if (saving) return;
@@ -61,6 +133,7 @@ export function createEditor(root, { toast, suggestions, onSaving }) {
     save.textContent = on ? "Saving…" : "Save";
     save.disabled = cancel.disabled = on;
     for (const field of FIELDS) inputs[field].readOnly = on;
+    for (const line of aliasLines) for (const [lang] of LANGUAGES) line.inputs[lang].readOnly = on;
     onSaving(on);
   }
 
@@ -83,17 +156,36 @@ export function createEditor(root, { toast, suggestions, onSaving }) {
     e.preventDefault();
     if (saving) return;
     const edit = changes();
-    if (!Object.keys(edit).length) {
+    const aliasChange = aliasesChanged();
+    if (!Object.keys(edit).length && !aliasChange) {
       close();
       return;
     }
+    if (aliasChange && checkAliases().some(Boolean)) return;
     setSaving(true);
     let report = null;
     let error = null;
-    try {
-      report = await send(edit);
-    } catch (e) {
-      error = String(e);
+    // The aliases first: they can be refused, and then nothing is written.
+    if (aliasChange) {
+      try {
+        await aliases.save(applyAliasEdits(aliases.rows(), aliasEdits()).rows);
+        for (const line of aliasLines) line.alias = Object.fromEntries(LANGUAGES.map(([lang]) => [lang, line.inputs[lang].value.trim() || null]));
+      } catch (e) {
+        error = typeof e === "string" && e ? e : "Couldn't save the aliases";
+      }
+    }
+    if (!error && !Object.keys(edit).length) {
+      setSaving(false);
+      close();
+      toast("Saved the aliases");
+      return;
+    }
+    if (!error) {
+      try {
+        report = await send(edit);
+      } catch (e) {
+        error = String(e);
+      }
     }
     setSaving(false);
     // On a problem the dialog stays open, so nothing typed is lost.
@@ -154,6 +246,9 @@ export function createEditor(root, { toast, suggestions, onSaving }) {
           }),
         );
       }
+      // One song: the aliases of its names, as tagged
+      showAliases(tracks.length === 1 && aliases ? songAliasLines(aliases.rows(), tracks[0]) : []);
+      checkAliases();
       backdrop.hidden = false;
       // Nothing behind the dialog can be reached (by Tab, say) while it's open.
       page.inert = true;
