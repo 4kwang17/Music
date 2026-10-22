@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use music_core::TagEdit;
 use serde::{Deserialize, Serialize};
 
-use super::naming::{GENRE, safe_folder, safe_name, tags_for};
+use super::naming::{safe_folder, safe_name, tags_for};
 use super::ytdlp::{CANCELLED, Found};
 
 /// How far a download is.
@@ -300,7 +300,7 @@ impl Shared {
     /// Tag the audio (§2.2 of the spec) and give it the thumbnail as its cover.
     fn tag(&self, job: &Job, dir: &Path, audio: &Path) {
         let (title, artist, album) = tags_for(&job.title, &job.channel, job.album.as_deref());
-        let edit = TagEdit { title: Some(title), artist: Some(artist), album: Some(album), genre: Some(GENRE.into()) };
+        let edit = TagEdit { title: Some(title), artist: Some(artist), album: Some(album), genre: None };
         if let Err(e) = music_core::write_tags(audio, &edit) {
             eprintln!("youtube: couldn't tag {}: {e:#}", audio.display());
         }
@@ -654,7 +654,6 @@ mod tests {
         assert!(!folder.join("Yorushika - Haru (MV) [aaaaaaaaaaa].jpg").exists());
         let meta = music_core::read_meta(&audio);
         assert_eq!((meta.title.as_str(), meta.artist.as_deref(), meta.album.as_deref()), ("Haru (MV)", Some("Yorushika"), Some("Plagiarism")));
-        assert_eq!(meta.genre.as_deref(), Some("Video"));
         assert!(music_core::find_cover(&audio).is_some());
         assert!(*s.heard.rescans.lock().unwrap() >= 1);
         assert!(*s.heard.updates.lock().unwrap() >= 3);
