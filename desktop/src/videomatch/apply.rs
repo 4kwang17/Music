@@ -3,7 +3,7 @@
 //! undoing them (Unmatch).
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
@@ -18,6 +18,7 @@ use crate::youtube::jobs::youtube_id;
 /// Why a row of an older library, or a video that isn't a YouTube one, is refused.
 pub const STALE: &str = "The library changed; run Match videos again";
 const TAKEN: &str = "That song already has a video";
+const VIDEO_TAKEN: &str = "That video is already matched";
 const UNSAVED: &str = "Couldn't save the match";
 
 /// A ticked row of the Match videos dialog.
@@ -100,6 +101,10 @@ fn drive_type_has_recycle_bin(kind: u32) -> bool {
 
 /// Whether `video` is a song's video inside the library's `YouTube` folder.
 fn in_youtube_folder(library: &Library, video: &Path) -> bool {
+    // `..` could climb out of it while the text still starts with it.
+    if video.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return false;
+    }
     let folder = format!("{}/", path_key(&library.root.join("YouTube")));
     let name = video.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     path_key(video).starts_with(&folder)
@@ -122,6 +127,7 @@ pub fn apply(
         && !state.scanning.load(Ordering::SeqCst);
     let mut links = links::load(&state.paths.video_links_file);
     let mut taken: HashSet<String> = links.iter().map(|l| path_key(&l.song)).collect();
+    let mut taken_videos: HashSet<String> = links.iter().map(|l| path_key(&l.video)).collect();
     let mut report = MatchReport::default();
     let mut recycled = 0;
     for row in rows {
@@ -137,21 +143,31 @@ pub fn apply(
             fail(STALE);
             continue;
         };
-        if song.video.is_some() || !taken.insert(path_key(&song.path)) {
+        if song.video.is_some() || taken.contains(&path_key(&song.path)) {
             fail(TAKEN);
             continue;
         }
+        if !taken_videos.insert(path_key(&video)) {
+            fail(VIDEO_TAKEN);
+            continue;
+        }
+        taken.insert(path_key(&song.path));
+        // A row that fails from here on gives its song and video back.
+        let release = |taken: &mut HashSet<String>, taken_videos: &mut HashSet<String>| {
+            taken.remove(&path_key(&song.path));
+            taken_videos.remove(&path_key(&video));
+        };
         let download = download_of(&library, &video);
         if let Some(download) = download {
             if let Err(reason) = state.video_match.keep(&video, &download.path) {
                 fail(&reason);
-                taken.remove(&path_key(&song.path));
+                release(&mut taken, &mut taken_videos);
                 continue;
             }
             if let Err(reason) = recycle(&download.path) {
                 state.video_match.unkeep(&video);
                 fail(&reason);
-                taken.remove(&path_key(&song.path));
+                release(&mut taken, &mut taken_videos);
                 continue;
             }
             recycled += 1;
@@ -316,6 +332,34 @@ mod tests {
         assert_eq!(report.matched, 1);
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].reason, "That song already has a video");
+    }
+
+    #[test]
+    fn a_video_matched_already_or_sent_twice_is_refused() {
+        let s = setup();
+        let three = loaded_library(&s.state).tracks.iter().find(|t| t.path.ends_with("three.wav")).unwrap().id;
+        let (bin, _) = bin(s.dir.path());
+        let recycle = |path: &Path| fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string());
+        let report = apply(&s.state, &[row(&s, s.song), row(&s, three)], 1, &recycle);
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.failed[0].reason, "That video is already matched");
+        assert!(s.state.video_match.kept_file(&s.video, "fp").exists(), "the first match keeps its sound");
+        // Sent again later.
+        let again = apply(&s.state, &[row(&s, three)], 1, &|_| panic!("nothing is recycled"));
+        assert_eq!(again.failed[0].reason, "That video is already matched");
+        assert_eq!(links::load(&s.state.paths.video_links_file).len(), 1);
+    }
+
+    #[test]
+    fn a_video_path_climbing_out_of_youtube_is_refused() {
+        let s = setup();
+        let outside = s.dir.path().join("music/Album/fake.video.mp4");
+        fs::write(&outside, b"mp4").unwrap();
+        let climbing = s.dir.path().join("music").join("YouTube").join("..").join("Album").join("fake.video.mp4");
+        let sneaky = MatchRow { video: climbing.display().to_string(), ..row(&s, s.song) };
+        let report = apply(&s.state, &[sneaky], 1, &|_| panic!("nothing is recycled"));
+        assert_eq!(report.failed[0].reason, STALE);
+        assert!(links::load(&s.state.paths.video_links_file).is_empty());
     }
 
     #[test]
