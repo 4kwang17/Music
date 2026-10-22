@@ -13,10 +13,12 @@ const SEEKING_DRIFT = 2.5;
 
 /**
  * Where to move the video, in seconds, or null when it's close enough to the
- * song's position. `seeking`: the video hasn't finished its last seek.
+ * song's position. `seeking`: the video hasn't finished its last seek;
+ * `offsetMs`: the video's time at the song's start (a matched video);
+ * `durationS`: the video's length, which the target stays inside.
  */
-export function seekTarget(videoTime, positionMs, seeking) {
-  const target = positionMs / 1000;
+export function seekTarget(videoTime, positionMs, seeking, offsetMs = 0, durationS = Infinity) {
+  const target = Math.min(Math.max((positionMs + offsetMs) / 1000, 0), durationS);
   return Math.abs(videoTime - target) > (seeking ? SEEKING_DRIFT : DRIFT) ? target : null;
 }
 
@@ -44,6 +46,7 @@ export function createCoverVideos(spots, urlOf) {
   let failed = null; // an address that wouldn't play: its song shows its cover
   let lastPosition = 0;
   let lastPlaying = false;
+  let offset = 0; // the shown video's time at the song's start, in ms
 
   function unload(video) {
     video.pause();
@@ -63,10 +66,13 @@ export function createCoverVideos(spots, urlOf) {
         video.src = shown;
         video.hidden = false;
       }
-      const target = seekTarget(video.currentTime, lastPosition, video.seeking);
+      const length = Number.isFinite(video.duration) ? video.duration : Infinity;
+      const target = seekTarget(video.currentTime, lastPosition, video.seeking, offset, length);
       if (target != null) video.currentTime = target;
-      if (lastPlaying && video.paused) video.play().catch(() => {});
-      if (!lastPlaying && !video.paused) video.pause();
+      // A video that starts later than the song waits on its first frame.
+      const moving = lastPlaying && lastPosition + offset >= 0;
+      if (moving && video.paused) video.play().catch(() => {});
+      if (!moving && !video.paused) video.pause();
     });
   }
 
@@ -104,6 +110,7 @@ export function createCoverVideos(spots, urlOf) {
     show(track, playing, enabled) {
       const url = track?.hasVideo && enabled && !reduceMotion?.matches ? urlOf(track.id) : null;
       lastPlaying = playing;
+      offset = track?.videoOffsetMs ?? 0;
       if (!url || url === failed) {
         if (shown) hide();
         return;

@@ -21,6 +21,18 @@ test("a video still seeking isn't sent elsewhere unless the song jumped", () => 
   assert.equal(seekTarget(10, 30000, true), 30);
 });
 
+test("a matched video follows the song shifted by its offset, kept inside the video", () => {
+  // The video starts 3.1 s earlier than the song.
+  assert.equal(seekTarget(0, 10000, false, 3100), 13.1);
+  assert.equal(seekTarget(13.1, 10000, false, 3100), null);
+  // The video starts 3 s later: before then it waits on its first frame.
+  assert.equal(seekTarget(5, 1000, false, -3000), 0);
+  assert.equal(seekTarget(0, 1000, false, -3000), null);
+  // Past the video's end it rests on its last frame.
+  assert.equal(seekTarget(10, 100000, false, 0, 60), 60);
+  assert.equal(seekTarget(60, 100000, false, 0, 60), null);
+});
+
 test("the full view gives a video the whole stage only when there are no words", () => {
   for (const state of ["synced", "plain"]) assert.equal(showsWords(state), true, state);
   for (const state of ["none", "loading", "instrumental", "unreachable", "off", "nothing", undefined]) {
