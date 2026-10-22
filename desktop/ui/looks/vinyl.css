@@ -47,6 +47,8 @@
   --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.07) 0 2px, transparent 2px 11px),
     repeating-linear-gradient(89deg, rgba(255, 220, 170, 0.04) 0 1px, transparent 1px 17px),
     linear-gradient(180deg, #6a4329, #4a2c19);
+  /* The walnut's own color, where a plain color must stand in for it */
+  --walnut-color: #5a3822;
   --on-wood: #fbf1e0;
   --on-wood-muted: #e2cba8;
   --pencil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='6'%3E%3Cpath d='M0 4 Q10 1.5 20 4 T40 4' fill='none' stroke='%23b8322a' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
@@ -78,6 +80,7 @@
     --divider-text: #f3e9da;
     --walnut: repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 11px),
       linear-gradient(180deg, #3b2617, #26180e);
+    --walnut-color: #301f13;
   }
 }
 
@@ -535,7 +538,13 @@ body {
     transform: translateY(-22px) rotateX(10deg);
   }
 
-  /* The full lyrics view: the booklet opened wide beside the turning record */
+  /* The full lyrics view: the booklet opened wide beside the turning record.
+     Wood under the wood, so the window is walnut while it grows out of the
+     record and its walnut fades in (lyrics.js). */
+  .lyrics-view {
+    background-color: var(--walnut-color);
+  }
+
   .lyrics-view .lv-backdrop {
     background: var(--walnut);
   }

@@ -46,6 +46,24 @@ export function sungIndex(lines, ms) {
   return found;
 }
 
+/** A computed corner radius in px; a percentage is of `size`. */
+function radiusPx(value, size) {
+  const n = parseFloat(value) || 0;
+  return value.trim().split(/\s/)[0].endsWith("%") ? (n / 100) * size : n;
+}
+
+/** How far `el` is turned (its spin, spin.js), in degrees between -180 and 180. */
+function turnOf(el) {
+  const t = el ? getComputedStyle(el).transform : "none";
+  const m = t.startsWith("matrix(") ? t.slice(7, -1).split(",").map(Number) : null;
+  return m ? (Math.atan2(m[1], m[0]) * 180) / Math.PI : 0;
+}
+
+/** `deg` between -180 and 180, so a turn back takes the short way. */
+function shortTurn(deg) {
+  return ((((deg + 180) % 360) + 360) % 360) - 180;
+}
+
 /** Whether lyrics in `state` have words to show (else a song's video takes the full view's stage). */
 export function showsWords(state) {
   return state === "synced" || state === "plain";
@@ -173,6 +191,47 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     return box?.width && box.height ? { box, picture: from === origin } : null;
   }
 
+  /**
+   * The big video's frames, small then large, from the video as the playing cover shows it: the same
+   * part of the picture in the same place, corners and turn (Vinyl's record label is round and turns),
+   * so it lifts off the cover and grows into its own shape. When closing, it lands where the turning
+   * label will be by then. Null when the cover shows no video.
+   */
+  function videoFrames(opening) {
+    const small = origin?.querySelector(".cover-video:not([hidden])");
+    if (!small?.offsetWidth || !small.offsetHeight || !video.offsetWidth || !video.offsetHeight) return null;
+    const [pw, ph, w, h] = [small.offsetWidth, small.offsetHeight, video.offsetWidth, video.offsetHeight];
+    // The cover shows the middle of the video, filling its box.
+    const s = pw / ph < w / h ? ph / h : pw / w;
+    const [x, y] = [(w - pw / s) / 2, (h - ph / s) / 2];
+    const corner = radiusPx(getComputedStyle(small).borderTopLeftRadius, pw) / s;
+    const spin = small.closest(".np-spin");
+    let turn = turnOf(spin);
+    const spinning = spin?.getAnimations().find((a) => a.playState === "running");
+    if (!opening && spinning) {
+      turn += (360 * VIEW_CLOSE_MS * spinning.playbackRate) / (spinning.effect.getTiming().duration || Infinity);
+    }
+    const at = small.getBoundingClientRect();
+    const big = video.getBoundingClientRect();
+    const dx = at.left + at.width / 2 - (big.left + big.width / 2);
+    const dy = at.top + at.height / 2 - (big.top + big.height / 2);
+    // Its shadow lies outside its box: the clip ends wide of it, with corners around its own.
+    const round = radiusPx(getComputedStyle(video).borderTopLeftRadius, w);
+    const wide = 120;
+    return [
+      {
+        transformOrigin: "50% 50%",
+        transform: `translate(${dx}px, ${dy}px) rotate(${shortTurn(turn)}deg) scale(${s})`,
+        clipPath: `inset(${y}px ${x}px round ${corner}px)`,
+      },
+      {
+        transformOrigin: "50% 50%",
+        transform: "translate(0px, 0px) rotate(0deg) scale(1)",
+        clipPath: `inset(-${wide}px round ${round + wide}px)`,
+      },
+    ];
+  }
+
   /** Grow the full view out of the panel, or shrink it back there and hide it. */
   function morph(opening) {
     for (const animation of morphs) animation.cancel();
@@ -183,7 +242,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     }
     const to = view.getBoundingClientRect();
     const { box: from, picture } = source() ?? {};
-    const radius = picture ? parseFloat(getComputedStyle(origin).borderTopLeftRadius) || 0 : 14;
+    const radius = picture ? radiusPx(getComputedStyle(origin).borderTopLeftRadius, from.width) : 14;
     const clip = from
       ? `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${radius}px)`
       : "inset(10% round 28px)";
@@ -216,14 +275,12 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       const big = picture.getBoundingClientRect();
       const s = from.width / big.width;
       const shrunk = `translate(${from.left - big.left}px, ${from.top - big.top}px) scale(${s})`;
+      const frames = (picture === video && videoFrames(opening)) || [
+        { transformOrigin: "0 0", transform: shrunk, borderRadius: `${radius / s}px` },
+        { transformOrigin: "0 0", transform: "none", borderRadius: getComputedStyle(picture).borderRadius },
+      ];
       morphs.push(
-        picture.animate(
-          swap([
-            { transformOrigin: "0 0", transform: shrunk, borderRadius: `${radius / s}px` },
-            { transformOrigin: "0 0", transform: "none", borderRadius: getComputedStyle(picture).borderRadius },
-          ]),
-          timing,
-        ),
+        picture.animate(swap(frames), timing),
         ...[names, glass, closeButton].map((part) => part.animate(fade, timing)),
       );
     } else {
