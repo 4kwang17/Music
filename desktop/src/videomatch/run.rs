@@ -62,6 +62,24 @@ impl Suggestion {
     }
 }
 
+/// A matched video, for the dialog's Matched list.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkDto {
+    /// The song it plays on, in the loaded library.
+    pub song_id: Option<TrackId>,
+    pub video: String,
+    pub title: String,
+    pub thumb: Option<String>,
+}
+
+/// What Settings and the dialog show: the videos to match and the matched ones.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VideoMatchSummary {
+    pub videos: Vec<VideoDto>,
+    pub links: Vec<LinkDto>,
+}
+
 pub struct VideoMatcher {
     /// The fingerprint cache; kept fingerprints and thumbnails in `kept/`.
     dir: PathBuf,
@@ -112,7 +130,7 @@ fn channel_of(video: &Path) -> String {
 }
 
 /// The YouTube download whose video (beside it) is `video`.
-fn download_of<'a>(library: &'a Library, video: &Path) -> Option<&'a Track> {
+pub(crate) fn download_of<'a>(library: &'a Library, video: &Path) -> Option<&'a Track> {
     let key = path_key(video);
     library
         .tracks
@@ -185,6 +203,11 @@ impl VideoMatcher {
         VideoInfo { title, channel: channel_of(video), duration_ms }
     }
 
+    /// The video's title, for the dialog and reports.
+    pub fn title(&self, library: &Library, video: &Path) -> String {
+        self.video_info(library, video).title
+    }
+
     /// The videos to offer: YouTube downloads with their video beside them,
     /// and videos whose download went (matched, then unmatched) with a kept
     /// fingerprint; not linked ones. Kept files of vanished videos are removed.
@@ -228,6 +251,22 @@ impl VideoMatcher {
                 let _ = fs::remove_file(path);
             }
         }
+    }
+
+    /// The videos to match, and the links whose song and video are there.
+    pub fn summary(&self, library: &Library, links: &[Link]) -> VideoMatchSummary {
+        let videos = self.videos(library, links);
+        let links = links
+            .iter()
+            .filter(|l| l.video.is_file())
+            .filter_map(|l| {
+                let key = path_key(&l.song);
+                let song_id = library.tracks.iter().find(|t| path_key(&t.path) == key)?.id;
+                let thumb = Some(Self::kept_key(&l.video)).filter(|k| self.thumb(k).is_some());
+                Some(LinkDto { song_id: Some(song_id), video: l.video.display().to_string(), title: self.title(library, &l.video), thumb })
+            })
+            .collect();
+        VideoMatchSummary { videos, links }
     }
 
     /// The song `video` most likely belongs to: candidates by name, compared
@@ -462,6 +501,27 @@ pub(crate) mod tests {
         fs::remove_file(&video).unwrap();
         assert!(m.videos(&library, &[]).is_empty());
         assert!(!m.kept_file(&video, "fp").exists());
+    }
+
+    #[test]
+    fn the_summary_lists_the_videos_and_the_links_with_their_songs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("music");
+        let (_, video) = youtube_download(&root, 1);
+        write_samples(&root.join("Album/two.wav"), &chords(1, 20));
+        let other = root.join("YouTube/Chan/Other [bbbbbbbbbbb].video.mp4");
+        fs::write(&other, b"mp4").unwrap();
+        let mut library = scan(&root, None, |_, _| {});
+        let link = Link { song: root.join("Album/two.wav"), video: other.clone(), offset_ms: 0 };
+        crate::videomatch::links::apply(&mut library, std::slice::from_ref(&link));
+        let m = matcher(dir.path());
+        let summary = m.summary(&library, &[link]);
+        assert_eq!(summary.videos.len(), 1);
+        assert_eq!(path_key(Path::new(&summary.videos[0].video)), path_key(&video));
+        assert_eq!(summary.links.len(), 1);
+        assert_eq!(summary.links[0].song_id, Some(id_of(&library, "two.wav")));
+        assert_eq!(summary.links[0].title, "Other");
+        assert_eq!(summary.links[0].thumb, None);
     }
 
     #[test]

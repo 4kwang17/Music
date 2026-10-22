@@ -1,5 +1,6 @@
 //! App state shared by the commands, the scan thread and the ticker thread.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -79,6 +80,9 @@ pub struct AppState {
     pub youtube: Arc<YouTube>,
     /// Match videos (videomatch::run).
     pub video_match: Arc<VideoMatcher>,
+    /// Songs Match videos replaced (YouTube copy → the person's song, offset
+    /// ms), for the next refresh to carry playback over.
+    pub pending_moves: Mutex<HashMap<PathBuf, (PathBuf, i64)>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -372,6 +376,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         pictures,
         youtube,
         video_match: Arc::new(VideoMatcher::new(fingerprints_dir)),
+        pending_moves: Mutex::new(HashMap::new()),
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
@@ -457,8 +462,9 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = library.clone();
         state.library_generation.store(generation, Ordering::SeqCst);
         if let Some(engine) = lock(&state.engine).as_mut() {
+            let moved = std::mem::take(&mut *lock(&state.pending_moves));
             if origin == ScanOrigin::Refresh {
-                engine.refresh_library(library);
+                engine.refresh_library_moving(library, &moved);
             } else {
                 engine.set_library(library);
             }
@@ -809,6 +815,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         video_match: Arc::new(VideoMatcher::new(
             std::env::temp_dir().join(format!("music-test-fingerprints-{}", generation_stamp())),
         )),
+        pending_moves: Mutex::new(HashMap::new()),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

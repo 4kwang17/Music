@@ -64,7 +64,7 @@ impl Fingerprint {
         if data.len() != count * 12 {
             return None;
         }
-        let frames = data.chunks_exact(12).map(|c| c.try_into().unwrap()).collect();
+        let frames = data.as_chunks::<12>().0.to_vec();
         Some(Fingerprint { frames })
     }
 }
@@ -184,7 +184,7 @@ pub fn compare(video: &Fingerprint, song: &Fingerprint) -> Verdict {
     let v = centred(video);
     let s = centred(song);
     let mut fits: Vec<(f32, i64)> = Vec::new();
-    for (index, frames) in v.chunks_exact(PIECE).take(MAX_PIECES).enumerate() {
+    for (index, frames) in v.as_chunks::<PIECE>().0.iter().take(MAX_PIECES).enumerate() {
         let sounding = frames.iter().filter(|f| f.is_some()).count();
         if sounding * 2 < PIECE {
             continue;
