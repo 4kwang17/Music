@@ -18,6 +18,7 @@ use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
 use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
 use crate::pictures::Pictures;
+use crate::videomatch::run::VideoMatcher;
 use crate::youtube::jobs::{JobDto, JobsNotify};
 use crate::youtube::tools::Sources;
 use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
@@ -76,6 +77,8 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The YouTube tab: its tools and download queue (youtube/).
     pub youtube: Arc<YouTube>,
+    /// Match videos (videomatch::run).
+    pub video_match: Arc<VideoMatcher>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -320,6 +323,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         config_dir,
     };
     let settings = settings::load(&paths.settings_file);
+    let fingerprints_dir = paths.fingerprints_dir.clone();
     let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
     let paths_models = paths.cache_dir.join("models");
     // Earlier versions kept one picture per look; they become each gallery's first.
@@ -367,6 +371,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
         youtube,
+        video_match: Arc::new(VideoMatcher::new(fingerprints_dir)),
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
@@ -801,6 +806,9 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             };
             Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent)))
         },
+        video_match: Arc::new(VideoMatcher::new(
+            std::env::temp_dir().join(format!("music-test-fingerprints-{}", generation_stamp())),
+        )),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
