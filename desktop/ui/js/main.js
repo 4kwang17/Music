@@ -342,10 +342,11 @@ const matchVideos = createMatchVideos(document, {
   summary: () => invoke("video_match_summary"),
   newRun: () => invoke("new_video_match_run"),
   suggest: (video, run) => invoke("suggest_video_match", { video, run }),
-  compare: (video, songId) => invoke("compare_video", { video, songId }),
+  compare: (video, songId) => invoke("compare_video", { video, songId, generation: generation() }),
   apply: (rows) => invoke("apply_video_matches", { rows, generation: generation() }),
-  unmatch: (songId) => invoke("unmatch_video", { songId }),
+  unmatch: (songId, linksGeneration) => invoke("unmatch_video", { songId, generation: linksGeneration }),
   tracks: () => state.library?.tracks ?? [],
+  generation,
   thumbUrl: (video) =>
     video.trackId != null ? coverUrl(video.trackId, generation()) : video.thumb ? artworkUrl("video-thumb", video.thumb) : null,
   busy: () => (state.library?.scanning ? "Wait for the scan to finish" : null),

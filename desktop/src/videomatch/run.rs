@@ -49,6 +49,8 @@ pub struct Suggestion {
     pub verdict: &'static str,
     /// For the same recording: the video's time at the song's start.
     pub offset_ms: Option<i64>,
+    /// The library generation `song_id` belongs to (set by the commands).
+    pub generation: u64,
 }
 
 impl Suggestion {
@@ -58,7 +60,7 @@ impl Suggestion {
             Verdict::Other { .. } => ("other", None),
             Verdict::None => ("none", None),
         };
-        Suggestion { song_id, verdict, offset_ms }
+        Suggestion { song_id, verdict, offset_ms, generation: 0 }
     }
 }
 
@@ -78,6 +80,8 @@ pub struct LinkDto {
 pub struct VideoMatchSummary {
     pub videos: Vec<VideoDto>,
     pub links: Vec<LinkDto>,
+    /// The library generation the links' song ids belong to (set by the command).
+    pub generation: u64,
 }
 
 pub struct VideoMatcher {
@@ -213,9 +217,12 @@ impl VideoMatcher {
     /// fingerprint; not linked ones. Kept files of vanished videos are removed.
     pub fn videos(&self, library: &Library, links: &[Link]) -> Vec<VideoDto> {
         let linked: HashSet<String> = links.iter().map(|l| path_key(&l.video)).collect();
+        self.tidy();
         let mut files = Vec::new();
-        video_files(&library.root.join(YOUTUBE_FOLDER), &mut files);
-        self.tidy(&files);
+        // No library yet (the first scan is on): no videos, not the current folder's.
+        if !library.root.as_os_str().is_empty() {
+            video_files(&library.root.join(YOUTUBE_FOLDER), &mut files);
+        }
         files
             .iter()
             .filter(|video| !linked.contains(&path_key(video)))
@@ -240,15 +247,18 @@ impl VideoMatcher {
             .collect()
     }
 
-    /// Remove kept files whose video isn't among `videos` any more.
-    fn tidy(&self, videos: &[PathBuf]) {
-        let keys: HashSet<String> = videos.iter().map(|v| Self::kept_key(v)).collect();
+    /// Remove the kept files of videos that are gone: their folder is there
+    /// but they aren't (an unplugged drive or another music folder keeps them).
+    fn tidy(&self) {
         let Ok(entries) = fs::read_dir(self.dir.join("kept")) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
-            let key = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            if !keys.contains(&key) {
-                let _ = fs::remove_file(path);
+            if path.extension().is_none_or(|e| e != "video") {
+                continue;
+            }
+            let Ok(video) = fs::read_to_string(&path).map(PathBuf::from) else { continue };
+            if video.parent().is_some_and(Path::is_dir) && !video.exists() {
+                self.unkeep(&video);
             }
         }
     }
@@ -266,7 +276,7 @@ impl VideoMatcher {
                 Some(LinkDto { song_id: Some(song_id), video: l.video.display().to_string(), title: self.title(library, &l.video), thumb })
             })
             .collect();
-        VideoMatchSummary { videos, links }
+        VideoMatchSummary { videos, links, generation: 0 }
     }
 
     /// The song `video` most likely belongs to: candidates by name, compared
@@ -313,6 +323,8 @@ impl VideoMatcher {
         let save = || -> std::io::Result<()> {
             fs::create_dir_all(self.dir.join("kept"))?;
             fs::write(self.kept_file(video, "fp"), heard.to_bytes())?;
+            // Whose they are, so they're removed only once that video is gone.
+            fs::write(self.kept_file(video, "video"), video.to_string_lossy().as_bytes())?;
             if let Some(cover) = music_core::find_cover(audio) {
                 let extension = if cover.mime == "image/png" { "png" } else { "jpg" };
                 fs::write(self.kept_file(video, extension), cover.data)?;
@@ -324,7 +336,7 @@ impl VideoMatcher {
 
     /// Forget what [`VideoMatcher::keep`] kept for `video`.
     pub fn unkeep(&self, video: &Path) {
-        for extension in ["fp", "jpg", "png"] {
+        for extension in ["fp", "jpg", "png", "video"] {
             let _ = fs::remove_file(self.kept_file(video, extension));
         }
     }
@@ -555,6 +567,25 @@ pub(crate) mod tests {
         assert_eq!(found.body(), b"jpeg");
         assert_eq!(thumb_response(&m, &format!("/video-thumb/{}", "0".repeat(64))).unwrap().status(), 404);
         assert!(thumb_response(&m, "/artist/x").is_none());
+    }
+
+    #[test]
+    fn kept_files_survive_while_their_video_exists_whatever_library_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("music");
+        let (audio, video) = youtube_download(&root, 1);
+        let m = matcher(dir.path());
+        m.keep(&video, &audio).unwrap();
+        // Settings opened while the library loads, or another folder is shown.
+        m.videos(&Library::default(), &[]);
+        let elsewhere = dir.path().join("other");
+        fs::create_dir_all(elsewhere.join("YouTube")).unwrap();
+        m.videos(&scan(&elsewhere, None, |_, _| {}), &[]);
+        assert!(m.kept_file(&video, "fp").exists());
+        // Its folder there but the video gone: its kept files go.
+        fs::remove_file(&video).unwrap();
+        m.videos(&Library::default(), &[]);
+        assert!(!m.kept_file(&video, "fp").exists());
     }
 
     #[test]

@@ -23,6 +23,17 @@ export function seekTarget(videoTime, positionMs, seeking, offsetMs = 0, duratio
 }
 
 /**
+ * Whether the video should be playing: the song plays and its place in the
+ * video (song position + `offsetMs`) is inside the video's `durationS`. Before
+ * its start it waits on the first frame; past its end it rests on the last
+ * (playing an ended video would start it over).
+ */
+export function shouldPlay(playing, positionMs, offsetMs, durationS) {
+  const at = (positionMs + offsetMs) / 1000;
+  return playing && at >= 0 && at < durationS;
+}
+
+/**
  * Videos in the cover `spots` (the elements the cover's image sits in);
  * `urlOf(trackId)` gives a video's address. A spot's video loads only while
  * the spot is on screen (the lyrics view's, while that view is open).
@@ -69,8 +80,7 @@ export function createCoverVideos(spots, urlOf) {
       const length = Number.isFinite(video.duration) ? video.duration : Infinity;
       const target = seekTarget(video.currentTime, lastPosition, video.seeking, offset, length);
       if (target != null) video.currentTime = target;
-      // A video that starts later than the song waits on its first frame.
-      const moving = lastPlaying && lastPosition + offset >= 0;
+      const moving = shouldPlay(lastPlaying, lastPosition, offset, length);
       if (moving && video.paused) video.play().catch(() => {});
       if (!moving && !video.paused) video.pause();
     });

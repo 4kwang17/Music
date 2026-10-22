@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 use music_core::{Library, TrackId};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,18 @@ pub struct MatchFailure {
     pub reason: String,
 }
 
+/// The loaded library and its generation, which go together (a scan stores
+/// both while holding the library's lock); with `wanted`, refused unless the
+/// library is still that generation.
+pub fn current_library(state: &AppState, wanted: Option<u64>) -> Result<(u64, Arc<Library>), String> {
+    let loaded = state.library.read().unwrap_or_else(PoisonError::into_inner);
+    let generation = state.library_generation.load(Ordering::SeqCst);
+    if wanted.is_some_and(|wanted| wanted != generation) {
+        return Err(STALE.into());
+    }
+    Ok((generation, Arc::clone(&loaded)))
+}
+
 /// Whether `video` is a song's video inside the library's `YouTube` folder.
 fn in_youtube_folder(library: &Library, video: &Path) -> bool {
     let folder = format!("{}/", path_key(&library.root.join("YouTube")));
@@ -73,7 +85,10 @@ pub fn apply(
         let title = state.video_match.title(&library, &video);
         let mut fail = |reason: &str| report.failed.push(MatchFailure { title: title.clone(), reason: reason.into() });
         let song = library.get(row.song_id);
-        let Some(song) = song.filter(|s| current && youtube_id(&s.path).is_none() && in_youtube_folder(&library, &video))
+        // The song must still be there (another app may have moved it meanwhile).
+        let Some(song) = song.filter(|s| {
+            current && youtube_id(&s.path).is_none() && s.path.is_file() && in_youtube_folder(&library, &video)
+        })
         else {
             fail(STALE);
             continue;
@@ -115,8 +130,9 @@ pub fn apply(
 
 /// Take the video away from `song`. The video stays (listed again, from its
 /// kept sound); the audio is in the Recycle Bin.
-pub fn unmatch(state: &AppState, song: TrackId) -> Result<(), String> {
-    let library: Arc<Library> = loaded_library(state);
+/// `song` is an id of library `generation`.
+pub fn unmatch(state: &AppState, song: TrackId, generation: u64) -> Result<(), String> {
+    let (_, library) = current_library(state, Some(generation))?;
     let song = library.get(song).ok_or(STALE)?;
     let mut links = links::load(&state.paths.video_links_file);
     let before = links.len();
@@ -238,6 +254,37 @@ mod tests {
     }
 
     #[test]
+    fn a_song_that_went_isnt_matched_and_nothing_is_recycled() {
+        let s = setup();
+        // TIDAL Downloader moved it while the dialog was open.
+        fs::remove_file(s.dir.path().join("music/Album/two.wav")).unwrap();
+        let report = apply(&s.state, &[row(&s, s.song)], 1, &|_| panic!("nothing is recycled"));
+        assert_eq!(report.failed[0].reason, STALE);
+        assert!(s.audio.exists());
+        assert!(!s.state.video_match.kept_file(&s.video, "fp").exists());
+    }
+
+    #[test]
+    fn the_library_is_taken_with_its_generation_and_an_older_one_is_refused() {
+        let s = setup();
+        let (generation, library) = current_library(&s.state, None).unwrap();
+        assert_eq!(generation, 1);
+        assert_eq!(library.tracks.len(), loaded_library(&s.state).tracks.len());
+        assert!(current_library(&s.state, Some(1)).is_ok());
+        assert_eq!(current_library(&s.state, Some(0)).err(), Some(STALE.to_string()));
+    }
+
+    #[test]
+    fn unmatch_refuses_ids_of_an_older_library() {
+        let s = setup();
+        let (bin, _) = bin(s.dir.path());
+        let recycle = |path: &Path| fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string());
+        assert_eq!(apply(&s.state, &[row(&s, s.song)], 1, &recycle).matched, 1);
+        assert_eq!(unmatch(&s.state, s.song, 0), Err(STALE.to_string()));
+        assert_eq!(links::load(&s.state.paths.video_links_file).len(), 1);
+    }
+
+    #[test]
     fn unmatch_removes_the_link_and_the_video_is_listed_again() {
         let s = setup();
         let (bin, _) = bin(s.dir.path());
@@ -249,12 +296,12 @@ mod tests {
         *s.state.library.write().unwrap() = Arc::new(library);
         assert!(s.state.video_match.videos(&loaded_library(&s.state), &links::load(&s.state.paths.video_links_file)).is_empty());
 
-        unmatch(&s.state, song).unwrap();
+        unmatch(&s.state, song, 1).unwrap();
         assert!(links::load(&s.state.paths.video_links_file).is_empty());
         let listed = s.state.video_match.videos(&loaded_library(&s.state), &[]);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].track_id, None);
-        assert_eq!(unmatch(&s.state, song), Err("That song has no matched video".to_string()));
+        assert_eq!(unmatch(&s.state, song, 1), Err("That song has no matched video".to_string()));
     }
 
     /// The real Recycle Bin takes a file the player has open (the YouTube copy

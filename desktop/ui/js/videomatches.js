@@ -22,6 +22,14 @@ export function verdictText(verdict) {
   return VERDICTS[verdict] ?? VERDICTS.none;
 }
 
+/**
+ * Whether an answer's song id belongs to another library than the one shown
+ * (`generation`): every scan numbers the songs anew.
+ */
+export function answerIsStale(answer, generation) {
+  return answer != null && answer.generation !== generation;
+}
+
 /** Only the same recording is ticked for the person. */
 export function tickedByDefault(suggestion) {
   return suggestion?.verdict === "same" && suggestion.songId != null;

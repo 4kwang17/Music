@@ -355,16 +355,16 @@
   const suggestionFor = (video) => suggestions[video.split("\\").pop().split(".")[0]] ?? suggestions.old;
 
   const handlers = {
-    video_match_summary: () => structuredClone({ videos: matchVideos, links: matchLinks }),
+    video_match_summary: () => structuredClone({ videos: matchVideos, links: matchLinks, generation }),
     new_video_match_run: () => ++matchRun,
     suggest_video_match: async ({ video, run }) => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("matchDelay") ?? 300)));
       if (run !== matchRun) throw "stopped";
-      return suggestionFor(video);
+      return { ...suggestionFor(video), generation };
     },
     compare_video: async ({ songId }) => {
       await new Promise((resolve) => setTimeout(resolve, 200));
-      return { songId, verdict: songId % 2 ? "other" : "same", offsetMs: songId % 2 ? null : -1200 };
+      return { songId, verdict: songId % 2 ? "other" : "same", offsetMs: songId % 2 ? null : -1200, generation };
     },
     apply_video_matches: ({ rows }) => {
       const report = { matched: 0, failed: [] };

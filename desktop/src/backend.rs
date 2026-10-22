@@ -459,8 +459,12 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         }
 
         let library = Arc::new(library);
-        *state.library.write().unwrap_or_else(PoisonError::into_inner) = library.clone();
-        state.library_generation.store(generation, Ordering::SeqCst);
+        {
+            // Together, so readers holding the lock see a library with its own generation.
+            let mut loaded = state.library.write().unwrap_or_else(PoisonError::into_inner);
+            *loaded = library.clone();
+            state.library_generation.store(generation, Ordering::SeqCst);
+        }
         if let Some(engine) = lock(&state.engine).as_mut() {
             let moved = std::mem::take(&mut *lock(&state.pending_moves));
             if origin == ScanOrigin::Refresh {

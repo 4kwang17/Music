@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { choosable, matchRows, offsetText, searchSongs, summaryText, tickedByDefault, verdictText } from "../../ui/js/videomatches.js";
+import { answerIsStale, choosable, matchRows, offsetText, searchSongs, summaryText, tickedByDefault, verdictText } from "../../ui/js/videomatches.js";
 
 test("the Settings row counts the videos to match, or says they're all matched", () => {
   assert.equal(summaryText(3, []), "3 YouTube videos could belong to songs you already have.");
@@ -11,6 +11,13 @@ test("the Settings row counts the videos to match, or says they're all matched",
   assert.equal(summaryText(0, [{ songId: 1 }]), "All YouTube videos are matched.");
   assert.equal(summaryText(2, [{ songId: 1 }]), "2 YouTube videos could belong to songs you already have.");
   assert.equal(summaryText(0, []), null);
+});
+
+test("an answer about another library's songs is stale: its song ids mean other songs now", () => {
+  assert.equal(answerIsStale({ songId: 4, verdict: "same", generation: 7 }, 7), false);
+  assert.equal(answerIsStale({ songId: 4, verdict: "same", generation: 6 }, 7), true);
+  assert.equal(answerIsStale({ songId: 4, verdict: "same", generation: 8 }, 7), true);
+  assert.equal(answerIsStale(null, 7), false);
 });
 
 test("the offset says which starts first", () => {

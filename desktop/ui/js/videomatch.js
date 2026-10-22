@@ -4,7 +4,15 @@
 
 import { modal } from "./dialogs.js";
 import { formatDuration } from "./format.js";
-import { choosable, matchRows, offsetText, searchSongs, tickedByDefault, verdictText } from "./videomatches.js";
+import {
+  answerIsStale,
+  choosable,
+  matchRows,
+  offsetText,
+  searchSongs,
+  tickedByDefault,
+  verdictText,
+} from "./videomatches.js";
 
 /** The most songs Choose song… lists at once. */
 const MAX_RESULTS = 50;
@@ -14,14 +22,19 @@ function el(tag, className, text) {
 }
 
 /**
- * `summary()` resolves to `{ videos, links }`; `newRun()` to a run id;
- * `suggest(video, run)` to `{ songId, verdict, offsetMs }` (rejects "stopped"
- * for an old run); `compare(video, songId)` likewise; `apply(rows)` to
- * `{ matched, failed: [{ title, reason }] }`; `unmatch(songId)`.
- * `tracks()` gives the library's songs, `thumbUrl(video)` a video's picture,
- * `busy()` why matching must wait (a scan), or null.
+ * `summary()` resolves to `{ videos, links, generation }`; `newRun()` to a
+ * run id; `suggest(video, run)` to `{ songId, verdict, offsetMs, generation }`
+ * (rejects "stopped" for an old run); `compare(video, songId)` likewise;
+ * `apply(rows)` to `{ matched, failed: [{ title, reason }] }`;
+ * `unmatch(songId, generation)`. Song ids belong to a library `generation`:
+ * `generation()` is the shown one's, and `tracks()` its songs.
+ * `thumbUrl(video)` gives a video's picture, `busy()` why matching must wait
+ * (a scan), or null.
  */
-export function createMatchVideos(root, { summary, newRun, suggest, compare, apply, unmatch, tracks, thumbUrl, busy }) {
+export function createMatchVideos(
+  root,
+  { summary, newRun, suggest, compare, apply, unmatch, tracks, generation, thumbUrl, busy },
+) {
   const $ = (id) => root.getElementById(id);
   const status = $("match-status");
   const list = $("match-rows");
@@ -35,6 +48,7 @@ export function createMatchVideos(root, { summary, newRun, suggest, compare, app
   let rows = [];
   let choosing = null; // the row Choose song… is open for
   let pumping = false;
+  let linksGeneration = 0; // the library the Matched list's song ids belong to
   const dialog = modal(root, $("match-videos-dialog"), () => {
     ticket++;
     newRun().catch(() => {}); // the suggestion on its way stops comparing
@@ -124,6 +138,8 @@ export function createMatchVideos(root, { summary, newRun, suggest, compare, app
           r.verdict.title = String(e);
         }
         if (mine !== ticket) break;
+        // Its song id is another library's: ask again once that library is shown.
+        if (answerIsStale(suggestion, generation())) break;
         // Choose song… may have answered this row meanwhile.
         if (r.waiting) show(r, suggestion);
       }
@@ -148,7 +164,7 @@ export function createMatchVideos(root, { summary, newRun, suggest, compare, app
         button.addEventListener("click", async () => {
           button.disabled = true;
           try {
-            await unmatch(link.songId);
+            await unmatch(link.songId, linksGeneration);
             await refresh();
           } catch (e) {
             say(String(e));
@@ -166,8 +182,9 @@ export function createMatchVideos(root, { summary, newRun, suggest, compare, app
   /** Read the videos and links again: rows of videos still there keep their state. */
   async function refresh() {
     const mine = ticket;
-    const { videos, links } = await summary();
+    const { videos, links, generation: shown } = await summary();
     if (mine !== ticket) return;
+    linksGeneration = shown;
     const kept = new Map(rows.map((r) => [r.video.video, r]));
     rows = videos.map((v) => kept.get(v.video) ?? makeRow(v));
     if (choosing && !rows.includes(choosing)) {
@@ -219,10 +236,18 @@ export function createMatchVideos(root, { summary, newRun, suggest, compare, app
     try {
       suggestion = await compare(r.video.video, songId);
     } catch (e) {
-      suggestion = { songId, verdict: "none", offsetMs: null };
-      r.verdict.title = String(e);
+      if (mine !== ticket) return;
+      show(r, null);
+      r.verdict.textContent = String(e);
+      return;
     }
-    if (mine === ticket) show(r, suggestion);
+    if (mine !== ticket) return;
+    if (answerIsStale(suggestion, generation())) {
+      show(r, null);
+      r.verdict.textContent = "The library changed; choose the song again";
+      return;
+    }
+    show(r, suggestion);
   }
 
   search.addEventListener("input", showResults);
