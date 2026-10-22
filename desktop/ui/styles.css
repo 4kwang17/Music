@@ -1338,6 +1338,89 @@ img:not([hidden]) + .cover-placeholder {
   font-size: 11.5px;
 }
 
+/* Edit aliases… (built on the Find genres dialog's list): EN | KR | JP and × per row */
+.dialog.alias-dialog {
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.alias-search {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.alias-rows {
+  max-height: min(60vh, 620px);
+}
+
+.alias-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 7px 9px;
+}
+
+.alias-row + .alias-row {
+  border-top: 1px solid var(--line);
+}
+
+.alias-row[hidden],
+.alias-problem[hidden] {
+  display: none;
+}
+
+.alias-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.alias-lang {
+  flex: none;
+  width: 20px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.alias-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.has-problem .alias-input {
+  border-color: var(--accent);
+}
+
+.alias-remove {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.alias-remove:hover,
+.alias-remove:focus-visible {
+  background: var(--line);
+  color: var(--text);
+}
+
+.alias-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+}
+
+.alias-add {
+  margin-right: auto;
+}
+
 /* Match videos… (built on the Find genres dialog's list) */
 .dialog.match-dialog {
   width: min(1000px, calc(100vw - 32px));

@@ -126,6 +126,34 @@ export function shownTrack(index, lang, track) {
   };
 }
 
+/**
+ * The dialog's problem for each of its rows (`{ alias, fresh }`, in the order
+ * shown, rows just added on top): saved rows count as first and the rows just
+ * added after them, oldest first, so a name a saved row has flags the new row.
+ */
+export function dialogProblems(entries) {
+  const order = [...entries.filter((e) => !e.fresh), ...entries.filter((e) => e.fresh).reverse()];
+  const problems = validate(order.map((e) => e.alias));
+  const byEntry = new Map(order.map((e, i) => [e, problems.get(i)]));
+  return entries.map((e) => byEntry.get(e));
+}
+
+/** The row and column of `rows` holding `name` (compared as nameKey), or null. */
+export function findName(rows, name) {
+  const wanted = nameKey(name.trim());
+  for (const [row, alias] of rows.entries()) {
+    const lang = LANGUAGES.find((l) => nonBlank(alias?.[l]) != null && nameKey(nonBlank(alias[l])) === wanted);
+    if (lang) return { row, lang };
+  }
+  return null;
+}
+
+/** Whether a row shows under the dialog's search `query`: any of its names contains it. */
+export function rowMatches(row, query) {
+  const wanted = nameKey(query.trim());
+  return !wanted || namesOf(row).some((name) => nameKey(name).includes(wanted));
+}
+
 /** Settings' line under Aliases. */
 export function aliasesText(count) {
   if (count === 0) return "No aliases yet. Add other-language names so search finds them.";

@@ -3,6 +3,7 @@
 import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
+import { createAliasDialog } from "./aliasdialog.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -13,7 +14,7 @@ import { createFindLyrics } from "./findlyrics.js";
 import { createLyrics } from "./lyrics.js";
 import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
-import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres } from "./groups.js";
+import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, groupAlbums, groupArtists, groupGenres, splitArtists } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
 import { galleryLabel, galleryTiles, isNewer, nextChosen } from "./gallery.js";
 import { pictureOf } from "./pictures.js";
@@ -165,6 +166,7 @@ function songMenu(list, track, index, x, y, label) {
       disabled: none || Boolean(state.library?.scanning),
       action: () => editSongs(ids, scan),
     },
+    ...songAliasItems(track),
   ];
   if (list === pageList && state.page?.kind === "playlists") {
     items.push({ separator: true }, { label: "Remove from playlist", action: removeFromPlaylist });
@@ -460,7 +462,36 @@ function openAliases(name = null) {
   aliasDialog?.open(state.aliases, name);
 }
 
-let aliasDialog = null; // the Edit aliases dialog (aliasdialog.js)
+const aliasDialog = createAliasDialog(document, {
+  save: async (rows) => {
+    const saved = await invoke("save_aliases", { rows });
+    state.aliases = saved;
+    state.aliasIndex = createAliasIndex(saved);
+    applyNames();
+  },
+  // Names as tagged: an alias matches the files' names.
+  suggestions: () =>
+    (state.library?.tracks ?? []).flatMap((t) => [
+      t.title,
+      t.album,
+      t.genre,
+      ...splitArtists(t.artist),
+      ...splitArtists(t.albumArtist),
+    ]),
+});
+
+/** The Aliases… item for a tagged `name`, or none for a label ("Unknown artist", …). */
+function aliasItems(name) {
+  if (!name || [UNKNOWN_ARTIST, UNKNOWN_ALBUM, NO_GENRE].includes(name)) return [];
+  return [{ label: "Aliases…", action: () => openAliases(name) }];
+}
+
+/** A song's Aliases…: its title and each credited artist, as tagged. */
+function songAliasItems(track) {
+  const names = track?.tags ? [track.tags.title, ...splitArtists(track.tags.artist)].filter(Boolean) : [];
+  if (names.length <= 1) return aliasItems(names[0]);
+  return [{ label: "Aliases…", items: names.map((name) => ({ label: name, action: () => openAliases(name) })) }];
+}
 
 async function chooseShowVideos(on) {
   state.showVideos = on;
@@ -1024,7 +1055,7 @@ function groupMenu(kind, group, x, y) {
     { label: "Add to playlist", disabled: empty, items: playlistItems(group.trackIds, scan) },
     { separator: true },
     ...photoItems(kind, group, scan),
-    ...(kind === "playlists" ? playlistActions(group) : []),
+    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
   ]);
 }
 
@@ -1320,7 +1351,10 @@ $("settings-button").addEventListener("click", openSettings);
 $("detail-more").addEventListener("click", (e) => {
   const { kind, group } = state.page;
   const button = e.currentTarget.getBoundingClientRect();
-  const items = [...photoItems(kind, group, generation()), ...(kind === "playlists" ? playlistActions(group) : [])];
+  const items = [
+    ...photoItems(kind, group, generation()),
+    ...(kind === "playlists" ? playlistActions(group) : aliasItems(group.names?.[0])),
+  ];
   showMenu(button.left, button.bottom + 4, items);
 });
 $("new-playlist").addEventListener("click", () => newPlaylist());

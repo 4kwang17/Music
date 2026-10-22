@@ -310,6 +310,21 @@
       </div>
     </div>
 
+    <div class="dialog-backdrop" id="alias-dialog" hidden>
+      <div class="dialog alias-dialog" role="dialog" aria-modal="true" aria-labelledby="alias-heading">
+        <h2 class="dialog-title" id="alias-heading">Aliases</h2>
+        <input class="genre-input alias-search" id="alias-search" type="search" placeholder="Search aliases" aria-label="Search aliases" autocomplete="off" spellcheck="false" />
+        <ul class="genres-rows alias-rows" id="alias-rows" aria-label="Aliases"></ul>
+        <datalist id="alias-names"></datalist>
+        <p class="genres-status alias-status" id="alias-status" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button class="button-secondary alias-add" id="alias-add" type="button">Add alias</button>
+          <button class="button-secondary" id="alias-cancel" type="button">Cancel</button>
+          <button class="button-primary" id="alias-save" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+
     <div class="dialog-backdrop" id="match-videos-dialog" hidden>
       <div class="dialog genres-dialog match-dialog" role="dialog" aria-modal="true" aria-labelledby="match-heading">
         <h2 class="dialog-title" id="match-heading">Match videos</h2>
