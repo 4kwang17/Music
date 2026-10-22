@@ -1308,12 +1308,23 @@ img:not([hidden]) + .cover-placeholder {
 }
 
 /* Match videos… (built on the Find genres dialog's list) */
+.dialog.match-dialog {
+  width: min(1000px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.match-dialog .match-rows {
+  max-height: min(70vh, 780px);
+}
+
 .match-row {
   display: grid;
-  grid-template-columns: auto 64px minmax(0, 1fr) auto;
+  grid-template-columns: auto 112px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 7px 9px;
+  gap: 14px;
+  padding: 9px 12px;
+  font-size: 14.5px;
 }
 
 .match-row + .match-row,
@@ -1331,8 +1342,8 @@ img:not([hidden]) + .cover-placeholder {
 }
 
 .match-thumb {
-  width: 64px;
-  height: 36px;
+  width: 112px;
+  height: 63px;
   border-radius: calc(var(--radius) / 2);
   object-fit: cover;
   background: var(--line);
@@ -1355,7 +1366,7 @@ img:not([hidden]) + .cover-placeholder {
 .match-song,
 .match-verdict {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .match-verdict[data-verdict="same"] {
@@ -1369,7 +1380,7 @@ img:not([hidden]) + .cover-placeholder {
 }
 
 .match-results {
-  max-height: 180px;
+  max-height: 280px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
