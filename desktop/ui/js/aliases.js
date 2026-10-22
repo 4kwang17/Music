@@ -126,6 +126,12 @@ export function shownTrack(index, lang, track) {
   };
 }
 
+/** Settings' line under Aliases. */
+export function aliasesText(count) {
+  if (count === 0) return "No aliases yet. Add other-language names so search finds them.";
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "alias" : "aliases"}. Search finds a name in any of its languages.`;
+}
+
 /** Each row's problem, by row: one name only, or a name another row already has. Empty rows are fine. */
 export function validate(rows) {
   const problems = new Map();

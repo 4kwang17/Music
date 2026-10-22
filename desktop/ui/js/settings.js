@@ -52,7 +52,18 @@ function buildChoices(root) {
 
 export function createSettings(
   root,
-  { onChange, onAppearance, onLossless, onLyricsOnline, onShowVideos, onFindGenres, onMatchVideos, onGallery },
+  {
+    onChange,
+    onAppearance,
+    onLossless,
+    onLyricsOnline,
+    onShowVideos,
+    onFindGenres,
+    onMatchVideos,
+    onGallery,
+    onLanguage,
+    onEditAliases,
+  },
 ) {
   const $ = (id) => root.getElementById(id);
   const page = $("app");
@@ -74,6 +85,10 @@ export function createSettings(
     }
     if (e.target.id === "show-videos") {
       onShowVideos(e.target.checked);
+      return;
+    }
+    if (e.target.id === "language") {
+      onLanguage(e.target.value);
       return;
     }
     if (e.target.id === "lyrics-online") {
@@ -124,6 +139,10 @@ export function createSettings(
   $("match-videos").addEventListener("click", () => {
     close();
     onMatchVideos();
+  });
+  $("edit-aliases").addEventListener("click", () => {
+    close();
+    onEditAliases();
   });
   backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) close();
@@ -269,6 +288,14 @@ export function createSettings(
     showMatchVideos(text) {
       $("match-videos-row").hidden = text == null;
       $("match-videos-text").textContent = text ?? "";
+    },
+    /** Show the Language setting ("system", "en", "kr" or "jp"). */
+    showLanguage(setting) {
+      $("language").value = setting;
+    },
+    /** The Aliases row's line (aliases.js aliasesText). */
+    showAliases(text) {
+      $("aliases-count").textContent = text;
     },
     /** Check the Show videos switch. */
     showVideos(on) {

@@ -2,7 +2,7 @@
 
 import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
-import { aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
+import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
 import { createConfirmDialog, createNameDialog, createReportDialog } from "./dialogs.js";
 import { createEditor, problemLines } from "./editor.js";
@@ -240,6 +240,8 @@ const settings = createSettings(document, {
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
   onMatchVideos: () => matchVideos.open(),
+  onLanguage: chooseLanguage,
+  onEditAliases: () => openAliases(),
   onGallery: {
     add: addPictures,
     choose: (id) => changeGallery("choose_picture", { id }),
@@ -438,6 +440,28 @@ async function chooseLyricsOnline(on) {
 }
 
 /** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */
+/** Language chosen in Settings: names change at once, then it's saved; a failed save puts it back. */
+async function chooseLanguage(setting) {
+  const before = state.languageSetting;
+  setLanguage(setting);
+  applyNames();
+  try {
+    await invoke("set_language", { language: setting });
+  } catch {
+    toast("Couldn't save the Language setting");
+    setLanguage(before);
+    applyNames();
+    settings.showLanguage(before);
+  }
+}
+
+/** The Edit aliases dialog, at `name`'s row when given (a right-click's Aliases…). */
+function openAliases(name = null) {
+  aliasDialog?.open(state.aliases, name);
+}
+
+let aliasDialog = null; // the Edit aliases dialog (aliasdialog.js)
+
 async function chooseShowVideos(on) {
   state.showVideos = on;
   showVideo();
@@ -889,7 +913,8 @@ function renderBrowse() {
   state.shown = query
     ? all.filter((g) => {
         const names = g.names ?? [];
-        const text = [g.title, g.artist, g.name, ...names, ...aliasWords(state.aliasIndex, names)];
+        const shown = [g.title, g.artist, g.name, ...names];
+        const text = [...shown, ...aliasWords(state.aliasIndex, shown)];
         return normalized(text.filter(Boolean).join("\n")).includes(query);
       })
     : all;
@@ -1285,6 +1310,8 @@ $("video-filter").addEventListener("click", (e) => {
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
+  settings.showLanguage(state.languageSetting);
+  settings.showAliases(aliasesText(state.aliases.length));
   settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
   showMatchVideosSetting();
 }

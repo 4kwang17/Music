@@ -2368,6 +2368,17 @@ img:not([hidden]) + .cover-placeholder {
   align-items: center;
 }
 
+/* Settings → Language */
+.setting-select {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
 /* Settings → Appearance → the pictures (Blue Archive's lobby, Konosuba's
    characters): a tile per picture, × to remove, ✂ to switch the cutout */
 .gallery {

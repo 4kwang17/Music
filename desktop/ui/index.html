@@ -395,6 +395,24 @@
             <button class="button-secondary" id="match-videos" type="button" aria-describedby="match-videos-text">Match videos…</button>
           </div>
         </section>
+        <section class="settings-section" id="language-settings" aria-labelledby="language-heading">
+          <h3 class="settings-heading" id="language-heading">Language &amp; aliases</h3>
+          <div class="setting-row switch-row">
+            <label for="language">Language</label>
+            <select class="setting-select" id="language" aria-describedby="language-help">
+              <option value="system">System</option>
+              <option value="en">English</option>
+              <option value="kr" lang="ko">한국어</option>
+              <option value="jp" lang="ja">日本語</option>
+            </select>
+            <p class="setting-help" id="language-help">Names that have an alias in this language show in it.</p>
+          </div>
+          <div class="setting-row switch-row">
+            <span>Aliases</span>
+            <button class="button-secondary" id="edit-aliases" type="button" aria-describedby="aliases-count">Edit aliases…</button>
+            <p class="setting-help" id="aliases-count"></p>
+          </div>
+        </section>
         <section class="settings-section" id="sound" aria-labelledby="sound-heading" hidden>
           <h3 class="settings-heading" id="sound-heading">Sound</h3>
           <div class="setting-row switch-row">
