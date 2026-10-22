@@ -2840,6 +2840,7 @@ dependencies = [
 name = "music-desktop"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "image",
  "music-core",
  "ort",

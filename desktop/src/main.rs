@@ -16,6 +16,7 @@ mod playlists;
 mod settings;
 mod youtube;
 mod video;
+mod videomatch;
 
 use tauri::{Manager, RunEvent};
 
