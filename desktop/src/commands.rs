@@ -755,7 +755,7 @@ pub async fn apply_video_matches(app: AppHandle, rows: Vec<MatchRow>, generation
     })
     .await
     .map_err(|e| e.to_string())?;
-    if report.matched > 0 {
+    if report.files_changed() {
         refresh_library(&app);
     }
     Ok(report)

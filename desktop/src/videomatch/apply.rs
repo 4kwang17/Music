@@ -34,6 +34,16 @@ pub struct MatchRow {
 pub struct MatchReport {
     pub matched: usize,
     pub failed: Vec<MatchFailure>,
+    /// YouTube copies sent to the Recycle Bin (a match whose link couldn't
+    /// be saved still removed its copy).
+    pub recycled: usize,
+}
+
+impl MatchReport {
+    /// Whether the music folder changed, so the library needs a refresh.
+    pub fn files_changed(&self) -> bool {
+        self.matched > 0 || self.recycled > 0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -80,6 +90,7 @@ pub fn apply(
     let mut links = links::load(&state.paths.video_links_file);
     let mut taken: HashSet<String> = links.iter().map(|l| path_key(&l.song)).collect();
     let mut report = MatchReport::default();
+    let mut recycled = 0;
     for row in rows {
         let video = PathBuf::from(&row.video);
         let title = state.video_match.title(&library, &video);
@@ -110,6 +121,7 @@ pub fn apply(
                 taken.remove(&path_key(&song.path));
                 continue;
             }
+            recycled += 1;
             // The audio is gone either way; a playlist that couldn't be
             // rewritten just shows the YouTube copy as missing.
             if let Err(e) = crate::playlists::replace_song(state, download.id, song.id) {
@@ -125,6 +137,7 @@ pub fn apply(
         }
         report.matched += 1;
     }
+    report.recycled = recycled;
     report
 }
 
@@ -200,7 +213,7 @@ mod tests {
             fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
         };
         let report = apply(&s.state, &[row(&s, s.song)], 1, &recycle);
-        assert_eq!(report, MatchReport { matched: 1, failed: vec![] });
+        assert_eq!(report, MatchReport { matched: 1, failed: vec![], recycled: 1 });
         assert_eq!(*recycled.borrow(), vec![s.audio.clone()]);
         let playlist = fs::read_to_string(s.dir.path().join("music/My Playlists/Mix.m3u8")).unwrap();
         assert!(playlist.contains("Album/two.wav"), "{playlist}");
@@ -211,6 +224,22 @@ mod tests {
         assert!(saved[0].song.ends_with("Album/two.wav"));
         let moves = lock(&s.state.pending_moves);
         assert_eq!(moves.get(&s.audio).map(|(to, offset)| (to.ends_with("Album/two.wav"), *offset)), Some((true, 3000)));
+    }
+
+    #[test]
+    fn audio_recycled_without_a_saved_match_still_asks_for_a_refresh() {
+        let mut s = setup();
+        let blocker = s.dir.path().join("not-a-folder");
+        fs::write(&blocker, "").unwrap();
+        s.state.paths.video_links_file = blocker.join("video-links.json");
+        let (bin, _) = bin(s.dir.path());
+        let recycle = |path: &Path| fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string());
+        let report = apply(&s.state, &[row(&s, s.song)], 1, &recycle);
+        assert_eq!(report.matched, 0);
+        assert_eq!(report.failed[0].reason, "Couldn't save the match");
+        assert!(!s.audio.exists());
+        assert!(report.files_changed(), "the library must drop the recycled copy");
+        assert!(!MatchReport::default().files_changed());
     }
 
     #[test]
