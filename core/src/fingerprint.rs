@@ -327,10 +327,15 @@ mod tests {
     fn real_pairs() {
         let video = from_file(Path::new(&std::env::var("VM_VIDEO").unwrap())).unwrap();
         for song_path in std::env::var("VM_SONGS").unwrap().split('|') {
+            let started = std::time::Instant::now();
             let song = from_file(Path::new(song_path)).unwrap();
+            let decoded = started.elapsed();
+            let started = std::time::Instant::now();
+            let verdict = compare(&video, &song);
+            let compared = started.elapsed();
             let fits = piece_fits(&video, &song);
             let pieces: Vec<String> = fits.iter().map(|(score, offset)| format!("{score:.2}@{offset}")).collect();
-            println!("{song_path}\n  {:?}\n  {}", compare(&video, &song), pieces.join(" "));
+            println!("{song_path}\n  {verdict:?} (decode {decoded:?}, compare {compared:?})\n  {}", pieces.join(" "));
         }
     }
 

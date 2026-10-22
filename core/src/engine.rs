@@ -254,7 +254,9 @@ impl Engine {
         });
         self.queue.remap(&map);
         if let Some(preloaded) = self.preloaded.as_mut() {
-            match map(preloaded.id) {
+            // The device has the old file queued: a moved song is preloaded anew.
+            let was_moved = old.get(preloaded.id).is_some_and(|t| moved.contains_key(&t.path));
+            match map(preloaded.id).filter(|_| !was_moved) {
                 Some(id) => preloaded.id = id,
                 None => {
                     if preloaded.queued
@@ -880,6 +882,33 @@ mod tests {
         let bytes = log.bytes();
         let first = bytes.iter().position(|&b| b != 0).unwrap() & !1;
         assert!(bytes[first..].starts_with(&order));
+    }
+
+    #[test]
+    fn a_preloaded_song_that_moved_plays_from_its_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, samples) = ramps(
+            dir.path(),
+            &[(44_100, 16, 3000, 1), (44_100, 16, 3000, 10_000), (44_100, 16, 3000, 20_000)],
+        );
+        let (mut e, log) = lossless_engine(library, every_format);
+        log.hold(true);
+        e.play_context(vec![0, 1], 0);
+        e.tick(); // B is preloaded on the device
+        // Match videos replaces B (a YouTube copy) with C.
+        fs::remove_file(dir.path().join("b.wav")).unwrap();
+        let moved = HashMap::from([(dir.path().join("b.wav"), (dir.path().join("c.wav"), 0))]);
+        e.refresh_library_moving(Arc::new(scan(dir.path(), None, |_, _| {})), &moved);
+        e.tick();
+        log.hold(false);
+        wait(&mut e, |e| e.current() == Some(1)); // c.wav, after a.wav
+        let in_16 =
+            |s: &[i32]| s.iter().flat_map(|&v| (v as i16).to_le_bytes()).collect::<Vec<u8>>();
+        let mut order = in_16(&samples[0]);
+        order.extend(in_16(&samples[2]));
+        let bytes = log.bytes();
+        let first = bytes.iter().position(|&b| b != 0).unwrap() & !1;
+        assert!(bytes[first..].starts_with(&order), "C, not the moved B, follows A");
     }
 
     #[test]
