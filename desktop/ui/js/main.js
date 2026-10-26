@@ -746,10 +746,32 @@ async function loadState() {
   }
 }
 
+/** The last position the player told, and when (it moves on between reports while playing). */
+let heard = { ms: 0, at: 0 };
+
 function setPlayer(next) {
   state.player = next;
+  heard = { ms: next?.positionMs ?? 0, at: performance.now() };
   renderPlayer();
 }
+
+/** The song control Find lyrics… → Sync… needs. */
+const songControl = {
+  positionMs: () => (state.player?.playing ? heard.ms + (performance.now() - heard.at) : heard.ms),
+  playing: () => Boolean(state.player?.playing),
+  currentId: () => state.player?.current ?? null,
+  togglePlay: () => invoke("toggle_play"),
+  seek: (ms) => {
+    heard = { ms, at: performance.now() };
+    return invoke("seek", { positionMs: Math.round(ms) });
+  },
+  /** Play song `id` from `ms`, keeping the queue and the context (it goes in as Up next). */
+  async playSong(id, ms) {
+    await invoke("play_next", { trackIds: [id] });
+    await invoke("next_track");
+    await songControl.seek(ms);
+  },
+};
 
 // Lyrics
 
@@ -822,6 +844,7 @@ $("lyrics-more").addEventListener("click", (e) => {
 });
 
 const findLyrics = createFindLyrics(document, {
+  player: songControl,
   onChosen: (chosen) => {
     if (chosen.trackId === state.player?.current) lyrics.show(chosen);
   },
@@ -1516,6 +1539,7 @@ async function start() {
     listen("library-changed", loadLibrary),
     listen("player-state", setPlayer),
     listen("player-position", ({ positionMs, durationMs }) => {
+      heard = { ms: positionMs, at: performance.now() };
       player.renderPosition(positionMs, durationMs);
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);

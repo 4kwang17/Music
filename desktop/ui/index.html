@@ -300,9 +300,24 @@
             <button class="button-secondary" id="find-back" type="button">Back to results</button>
           </div>
         </div>
+        <div class="find-sync" id="find-sync-panel" hidden>
+          <p class="find-sync-hint" id="find-sync-hint">Press Space as each line starts</p>
+          <p class="find-sync-changed" id="find-sync-changed" hidden>
+            The song changed
+            <button class="button-secondary" id="find-sync-back" type="button">Back to this song</button>
+          </p>
+          <ol class="find-sync-lines" id="find-sync-lines" tabindex="0" aria-label="Lines"></ol>
+          <div class="find-sync-tools">
+            <button class="button-secondary" id="find-sync-tap" type="button">Tap</button>
+            <button class="button-secondary" id="find-sync-undo" type="button">Undo</button>
+            <button class="button-secondary" id="find-sync-play" type="button">Pause</button>
+            <span class="find-sync-position" id="find-sync-position"></span>
+          </div>
+        </div>
         <div class="dialog-actions">
           <button class="button-secondary find-none" id="find-none" type="button">No lyrics for this song</button>
           <button class="button-secondary" id="find-own" type="button">Your own lyrics…</button>
+          <button class="button-secondary" id="find-sync" type="button">Sync…</button>
           <button class="button-secondary" id="find-cancel" type="button">Cancel</button>
           <button class="button-primary" id="find-use" type="button" disabled>Use these</button>
         </div>

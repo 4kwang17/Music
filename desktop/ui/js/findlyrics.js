@@ -1,13 +1,20 @@
 // Find lyrics…: search LRCLIB for a song's lyrics and keep the ones picked,
-// or keep the person's own (pasted, or from a .lrc file).
+// keep the person's own (pasted, or from a .lrc file), or time lyrics by
+// tapping as each line starts (Sync…).
 
 import { invoke } from "./api.js";
 import { modal } from "./dialogs.js";
 import { formatTime } from "./format.js";
+import { createSync, formatStamp, fromLyrics, fromText } from "./sync.js";
 
 const UNREACHABLE = "Couldn't reach the lyrics service";
+const CANT_PLAY = "Couldn't play the song";
+const NOTHING_TO_SYNC = "Paste lyrics in Your own lyrics… to sync them";
+/** How often the sync step shows the song's position. */
+const SYNC_TICK_MS = 100;
 
-export function createFindLyrics(root, { onChosen }) {
+/** `player`: the song control (main.js) — positionMs, playing, currentId, togglePlay, seek, playSong. */
+export function createFindLyrics(root, { onChosen, player }) {
   const $ = (id) => root.getElementById(id);
   const title = $("find-title-input");
   const artist = $("find-artist-input");
@@ -17,7 +24,9 @@ export function createFindLyrics(root, { onChosen }) {
   const use = $("find-use");
   const also = $("find-also");
   const ownText = $("find-own-text");
-  const dialog = modal(root, $("find-lyrics-dialog"));
+  const syncButton = $("find-sync");
+  const syncLines = $("find-sync-lines");
+  const dialog = modal(root, $("find-lyrics-dialog"), () => stopTicking());
 
   let track = null;
   let results = [];
@@ -25,8 +34,18 @@ export function createFindLyrics(root, { onChosen }) {
   let searching = 0;
   let opened = 0;
   let own = false;
+  /** The song's own lyrics as lines to time (results mode's Sync…). */
+  let songLines = [];
+  /** The sync step: open or not, the taps (kept while the dialog is open), and what they were made from. */
+  let syncing = false;
+  let sync = null;
+  let syncSource = "";
+  let ticking = 0;
 
-  const canUse = () => (own ? ownText.value.trim() !== "" : Boolean(results[selected]));
+  const canUse = () => {
+    if (syncing) return sync.complete();
+    return own ? ownText.value.trim() !== "" : Boolean(results[selected]);
+  };
 
   /** Results (searching LRCLIB) or the person's own lyrics. */
   function showOwn(on) {
@@ -36,9 +55,20 @@ export function createFindLyrics(root, { onChosen }) {
     $("find-own-panel").hidden = !on;
     $("find-own").hidden = on;
     also.hidden = on || also.querySelectorAll("button").length === 0;
+    // Sync… sits with what it syncs: the dialog's actions, or the own-lyrics tools.
+    if (on) $("find-open-file").after(syncButton);
+    else $("find-own").after(syncButton);
     status.textContent = "";
+    showSyncButton();
     use.disabled = !canUse();
     (on ? ownText : title).focus();
+  }
+
+  /** Sync… is there when there are lines to time. */
+  function showSyncButton() {
+    const empty = own ? fromText(ownText.value).length === 0 : songLines.length === 0;
+    syncButton.disabled = empty;
+    syncButton.title = empty && !own ? NOTHING_TO_SYNC : "";
   }
 
   /** The song's other names as buttons that search with them. */
@@ -57,7 +87,7 @@ export function createFindLyrics(root, { onChosen }) {
       });
       also.append(button);
     }
-    also.hidden = own || queries.length === 0;
+    also.hidden = own || syncing || queries.length === 0;
   }
 
   async function loadAlso(ticket) {
@@ -68,6 +98,135 @@ export function createFindLyrics(root, { onChosen }) {
       if (ticket === opened) showAlso([]);
     }
   }
+
+  async function loadSongLines(ticket) {
+    try {
+      const lyrics = await invoke("get_lyrics", { trackId: track.id });
+      if (ticket === opened) songLines = fromLyrics(lyrics);
+    } catch {
+      if (ticket === opened) songLines = [];
+    }
+    if (ticket === opened) showSyncButton();
+  }
+
+  // Sync…
+
+  /** Is the dialog's song the one playing? Taps only count then. */
+  const onTheSong = () => player.currentId() === track?.id;
+
+  /** Play the dialog's song from `ms`. */
+  async function playFrom(ms) {
+    try {
+      if (!onTheSong()) {
+        await player.playSong(track.id, ms);
+      } else {
+        await player.seek(ms);
+        if (!player.playing()) await player.togglePlay();
+      }
+    } catch {
+      status.textContent = CANT_PLAY;
+    }
+  }
+
+  function renderSyncLines() {
+    const next = sync.next();
+    syncLines.replaceChildren(
+      ...sync.lines().map((line, i) => {
+        const item = Object.assign(document.createElement("li"), { className: "find-sync-line" });
+        item.dataset.index = String(i);
+        if (i === next) item.setAttribute("aria-current", "true");
+        const time = Object.assign(document.createElement("span"), {
+          className: "find-sync-time",
+          textContent: line.atMs == null ? "—" : formatStamp(line.atMs),
+        });
+        const text = Object.assign(document.createElement("span"), { className: "find-sync-text", textContent: line.text });
+        item.append(time, text);
+        return item;
+      }),
+    );
+    // Centered, so the lines after it can be read ahead.
+    syncLines.children[Math.min(next, syncLines.children.length - 1)]?.scrollIntoView({ block: "center" });
+    use.disabled = !canUse();
+  }
+
+  /** The position, Play/Pause and "The song changed", kept up to date while syncing. */
+  function renderSyncState() {
+    const changed = !onTheSong();
+    $("find-sync-changed").hidden = !changed;
+    $("find-sync-hint").hidden = changed;
+    $("find-sync-play").textContent = player.playing() && !changed ? "Pause" : "Play";
+    const length = track?.durationMs != null ? ` / ${formatTime(track.durationMs)}` : "";
+    $("find-sync-position").textContent = changed ? "" : `${formatTime(player.positionMs())}${length}`;
+  }
+
+  function startTicking() {
+    stopTicking();
+    renderSyncState();
+    ticking = setInterval(renderSyncState, SYNC_TICK_MS);
+  }
+
+  function stopTicking() {
+    clearInterval(ticking);
+    ticking = 0;
+  }
+
+  /** Show the sync step, or leave it for where it was opened. */
+  function showSync(on) {
+    syncing = on;
+    $("find-sync-panel").hidden = !on;
+    $("find-body").hidden = on || own;
+    $("find-fields").hidden = on || own;
+    $("find-own-panel").hidden = on || !own;
+    also.hidden = on || own || also.querySelectorAll("button").length === 0;
+    for (const id of ["find-none", "find-own"]) $(id).hidden = on || (id === "find-own" && own);
+    syncButton.hidden = on;
+    use.textContent = on ? "Save" : "Use these";
+    status.textContent = "";
+    if (on) {
+      renderSyncLines();
+      startTicking();
+      syncLines.focus();
+    } else {
+      stopTicking();
+      use.disabled = !canUse();
+      (own ? ownText : title).focus();
+    }
+  }
+
+  function openSync() {
+    const source = own ? `own:${ownText.value}` : "song";
+    if (!sync || source !== syncSource) {
+      const lines = own ? fromText(ownText.value) : songLines;
+      if (!lines.length) return;
+      sync = createSync(lines);
+      syncSource = source;
+    }
+    showSync(true);
+    playFrom(sync.startMs());
+  }
+
+  function tap() {
+    if (!onTheSong()) return;
+    sync.tap(player.positionMs());
+    renderSyncLines();
+  }
+
+  function undo() {
+    sync.undo();
+    renderSyncLines();
+  }
+
+  async function saveSync() {
+    try {
+      const kept = await invoke("own_lyrics", { trackId: track.id, text: sync.lrc() });
+      dialog.close();
+      onChosen(kept);
+    } catch (error) {
+      status.textContent = String(error);
+    }
+  }
+
+  // Results and own lyrics
 
   function select(index) {
     selected = index;
@@ -100,7 +259,7 @@ export function createFindLyrics(root, { onChosen }) {
         return item;
       }),
     );
-    if (!own) status.textContent = found.length ? "" : "No matches";
+    if (!own && !syncing) status.textContent = found.length ? "" : "No matches";
     select(found.length ? 0 : -1);
   }
 
@@ -117,7 +276,7 @@ export function createFindLyrics(root, { onChosen }) {
     } catch (error) {
       if (ticket !== searching) return;
       show([]);
-      if (!own) status.textContent = String(error).includes("off") ? "Lyrics lookup is off" : UNREACHABLE;
+      if (!own && !syncing) status.textContent = String(error).includes("off") ? "Lyrics lookup is off" : UNREACHABLE;
     }
   }
 
@@ -147,6 +306,7 @@ export function createFindLyrics(root, { onChosen }) {
       if (text == null) return;
       ownText.value = text;
       status.textContent = "";
+      showSyncButton();
       use.disabled = !canUse();
     } catch (error) {
       status.textContent = String(error);
@@ -155,7 +315,7 @@ export function createFindLyrics(root, { onChosen }) {
 
   $("find-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    search();
+    if (!syncing) search();
   });
   list.addEventListener("click", (e) => {
     const item = e.target.closest(".find-result");
@@ -175,7 +335,9 @@ export function createFindLyrics(root, { onChosen }) {
     }
   });
   use.addEventListener("click", () => {
-    if (own) {
+    if (syncing) {
+      if (canUse()) saveSync();
+    } else if (own) {
       if (canUse()) keepOwn();
     } else if (results[selected]) {
       choose(results[selected].id);
@@ -185,10 +347,73 @@ export function createFindLyrics(root, { onChosen }) {
   $("find-back").addEventListener("click", () => showOwn(false));
   $("find-open-file").addEventListener("click", openFile);
   ownText.addEventListener("input", () => {
+    showSyncButton();
     use.disabled = !canUse();
   });
   $("find-none").addEventListener("click", () => choose(null));
-  $("find-cancel").addEventListener("click", () => dialog.close());
+  $("find-cancel").addEventListener("click", () => {
+    if (!syncing) {
+      dialog.close();
+      return;
+    }
+    // Cancel leaves the sync step like Esc: the taps stay until the dialog closes.
+    showSync(false);
+  });
+
+  syncButton.addEventListener("click", openSync);
+  $("find-sync-tap").addEventListener("click", () => {
+    tap();
+    syncLines.focus();
+  });
+  $("find-sync-undo").addEventListener("click", () => {
+    undo();
+    syncLines.focus();
+  });
+  $("find-sync-play").addEventListener("click", async () => {
+    if (!onTheSong()) {
+      await playFrom(sync.startMs());
+    } else {
+      try {
+        await player.togglePlay();
+      } catch {
+        status.textContent = CANT_PLAY;
+      }
+    }
+    syncLines.focus();
+  });
+  $("find-sync-back").addEventListener("click", () => {
+    playFrom(sync.startMs());
+    syncLines.focus();
+  });
+  syncLines.addEventListener("click", (e) => {
+    const line = e.target.closest(".find-sync-line");
+    if (!line) return;
+    sync.retapFrom(Number(line.dataset.index));
+    renderSyncLines();
+    playFrom(sync.startMs());
+  });
+  // Space taps and Backspace undoes, except on a button or a text field (Space presses a button as usual).
+  // Esc leaves the sync step; it runs before the dialog's own Esc, which closes the dialog.
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!syncing || $("find-lyrics-dialog").hidden) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        showSync(false);
+        return;
+      }
+      if (e.target.closest?.("button, input, textarea")) return;
+      if (e.key === " " || e.key === "Backspace") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === " ") tap();
+        else undo();
+      }
+    },
+    { capture: true },
+  );
 
   return {
     isOpen: () => !$("find-lyrics-dialog").hidden,
@@ -198,13 +423,19 @@ export function createFindLyrics(root, { onChosen }) {
       title.value = next.title ?? "";
       artist.value = next.artist ?? "";
       ownText.value = "";
+      songLines = [];
+      sync = null;
+      syncSource = "";
       showAlso([]);
+      showSync(false);
       showOwn(false);
       show([]);
       status.textContent = "";
       dialog.show(title);
       search();
-      loadAlso(++opened);
+      const ticket = ++opened;
+      loadAlso(ticket);
+      loadSongLines(ticket);
     },
   };
 }

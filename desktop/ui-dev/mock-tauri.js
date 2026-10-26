@@ -100,7 +100,7 @@
       const lines = SYNCED.map((text, i) => ({ atMs: i * 4000, text }));
       return { trackId, state: "synced", lines, text: "", source: "lrclib" };
     }
-    const plain = "Plain words\nNo timing here";
+    const plain = "Plain words\n\nNo timing here\nThird line";
     if (trackId === 1) return { trackId, state: "plain", lines: [], text: plain, source: "file" };
     if (trackId === 2) return { trackId, state: "instrumental", lines: [], text: "", source: "lrclib" };
     return { trackId, state: "none", lines: [], text: "", source: null };
@@ -353,6 +353,13 @@
   const emit = (event, payload) => {
     for (const handler of listeners.get(event) ?? []) handler({ event, payload });
   };
+
+  // The song plays: its position moves on and is reported, as the backend does.
+  setInterval(() => {
+    if (!player.playing || player.current == null) return;
+    player.positionMs = Math.min(player.positionMs + 200, player.durationMs ?? Infinity);
+    emit("player-position", { positionMs: player.positionMs, durationMs: player.durationMs });
+  }, 200);
 
   function play(id) {
     player.current = id ?? null;
