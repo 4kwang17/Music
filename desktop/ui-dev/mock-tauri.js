@@ -106,6 +106,7 @@
     return { trackId, state: "none", lines: [], text: "", source: null };
   };
   let lyricsOnline = !params.has("lyricsOff");
+  let lyricsNetease = !params.has("neteaseOff");
   // ?video: the test clip, held in memory so it can be seeked (a plain test
   // server doesn't answer byte ranges; the app's own server does).
   let videoBlob = null;
@@ -151,6 +152,7 @@
     lossless,
     losslessAvailable,
     lyricsOnline,
+    lyricsNetease,
     showVideos,
     language,
     lyricsChecked: 812,
@@ -447,15 +449,23 @@
       const found = FOUND.map((hit) => (hit.id === 12 ? { ...hit, durationMs: (durationMs ?? 200000) + 1000 } : hit));
       const off = (hit) =>
         hit.durationMs == null || durationMs == null ? Infinity : Math.abs(hit.durationMs - durationMs);
-      return found.sort((a, b) => off(a) - off(b));
+      const sorted = found.sort((a, b) => off(a) - off(b));
+      // NetEase results after LRCLIB's, without their lyrics (lyrics_preview has them).
+      const netease = { id: 77, title: "고래", artist: "AKMU", album: null, durationMs: 199000, synced: false, preview: [], source: "netease" };
+      return lyricsNetease ? [...sorted, netease] : sorted;
     },
-    choose_lyrics: ({ trackId, lrclibId }) => {
+    lyrics_preview: ({ source }) => (source === "netease" ? ["고래야 적어도 바다는", "네가 가졌으면 좋겠어"] : []),
+    set_lyrics_netease: ({ on }) => {
+      lyricsNetease = on;
+      return settingsDto();
+    },
+    choose_lyrics: ({ trackId, choice }) => {
       queueMicrotask(() => emit("lyrics-changed", { trackId }));
       const lines = ["first line", "second line"].map((text, i) => ({ atMs: i * 4000, text }));
       const chosen =
-        lrclibId == null
+        choice == null
           ? { trackId, state: "none", lines: [], text: "", source: null }
-          : { trackId, state: "synced", lines, text: "", source: "lrclib" };
+          : { trackId, state: "synced", lines, text: "", source: choice.source };
       chosenLyrics.set(trackId, chosen);
       return chosen;
     },

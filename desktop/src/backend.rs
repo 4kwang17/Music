@@ -386,6 +386,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     });
     let state = app.state::<AppState>();
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
+    let netease = lock(&state.settings).lyrics_netease;
+    state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);

@@ -75,7 +75,7 @@ const state = {
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   sound: { lossless: false, losslessAvailable: false },
-  lyricsSettings: { online: true, checked: 0, total: 0 },
+  lyricsSettings: { online: true, netease: true, checked: 0, total: 0 },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
   // The looks' picture galleries by slot (Blue Archive's lobby, Konosuba's characters), as gallery.js reads them.
@@ -239,6 +239,7 @@ const settings = createSettings(document, {
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
+  onLyricsNetease: chooseLyricsNetease,
   onLookAgain: lookAgainForLyrics,
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
@@ -440,6 +441,16 @@ async function chooseLyricsOnline(on) {
     toast("Couldn't save the Lyrics setting");
   }
   if (on) loadLyrics(state.player?.current ?? null);
+}
+
+/** The NetEase switch in Settings: applies at once, then it's saved. */
+async function chooseLyricsNetease(on) {
+  state.lyricsSettings = { ...state.lyricsSettings, netease: on };
+  try {
+    await invoke("set_lyrics_netease", { on });
+  } catch {
+    toast("Couldn't save the Lyrics setting");
+  }
 }
 
 /** Look again for songs without lyrics (Settings): the background pass takes them. */
@@ -666,7 +677,12 @@ async function loadSettings() {
   state.views = loaded.views;
   state.galleries = loaded.pictures ?? {};
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
-  state.lyricsSettings = { online: loaded.lyricsOnline, checked: loaded.lyricsChecked, total: loaded.lyricsTotal };
+  state.lyricsSettings = {
+    online: loaded.lyricsOnline,
+    netease: loaded.lyricsNetease,
+    checked: loaded.lyricsChecked,
+    total: loaded.lyricsTotal,
+  };
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
   setLanguage(loaded.language);

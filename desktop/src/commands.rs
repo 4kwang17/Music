@@ -9,12 +9,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use music_core::artwork::photo_key;
-use music_core::lyrics::{LyricLine, Lyrics};
+use music_core::lyrics::{LyricLine, Lyrics, parse_lrc};
 use music_core::{Jump, PlayerState, Repeat, TagEdit, TrackId};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
 use crate::aliases;
@@ -30,6 +30,8 @@ use crate::videomatch::run::{Suggestion, VideoMatchSummary};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
 use crate::lyrics::names::Names;
+use crate::lyrics::netease::{Netease, NeteaseSong, clean_credits};
+use crate::lyrics::Lrclib;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -239,6 +241,7 @@ pub struct SettingsDto {
     /// Exclusive output exists only on Windows for now.
     pub lossless_available: bool,
     pub lyrics_online: bool,
+    pub lyrics_netease: bool,
     pub show_videos: bool,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
@@ -257,6 +260,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless: settings.lossless,
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
+        lyrics_netease: settings.lyrics_netease,
         show_videos: settings.show_videos,
         language: settings.language,
         lyrics_checked: progress.checked,
@@ -366,18 +370,15 @@ pub struct FoundDto {
     pub album: Option<String>,
     pub duration_ms: Option<u64>,
     pub synced: bool,
-    /// The first lines, without times.
+    /// The first lines, without times (empty for NetEase until previewed).
     pub preview: Vec<String>,
+    /// "lrclib" or "netease".
+    pub source: &'static str,
 }
 
 pub fn found_dto(found: &Found) -> FoundDto {
     let lyrics = to_lyrics(found);
-    let preview = match &lyrics {
-        Lyrics::Synced { lines } => lines.iter().map(|l| l.text.clone()).take(6).collect(),
-        Lyrics::Plain { text } => text.lines().map(str::to_string).take(6).collect(),
-        Lyrics::Instrumental => vec!["Instrumental".to_string()],
-        Lyrics::None => Vec::new(),
-    };
+    let preview = preview_lines(&lyrics);
     FoundDto {
         id: found.id,
         title: found.title.clone(),
@@ -386,7 +387,66 @@ pub fn found_dto(found: &Found) -> FoundDto {
         duration_ms: found.duration_s.map(|s| (s * 1000.0).round() as u64),
         synced: matches!(lyrics, Lyrics::Synced { .. }),
         preview,
+        source: "lrclib",
     }
+}
+
+/// A NetEase search result for Find lyrics…; its lyrics come with `lyrics_preview`.
+pub fn netease_dto(song: NeteaseSong) -> FoundDto {
+    FoundDto {
+        id: song.id,
+        title: song.name,
+        artist: song.artists.join(", "),
+        album: None,
+        duration_ms: song.duration_ms,
+        synced: false,
+        preview: Vec::new(),
+        source: "netease",
+    }
+}
+
+/// The first lines of lyrics, without times.
+fn preview_lines(lyrics: &Lyrics) -> Vec<String> {
+    match lyrics {
+        Lyrics::Synced { lines } => lines.iter().map(|l| l.text.clone()).take(6).collect(),
+        Lyrics::Plain { text } => text.lines().map(str::to_string).take(6).collect(),
+        Lyrics::Instrumental => vec!["Instrumental".to_string()],
+        Lyrics::None => Vec::new(),
+    }
+}
+
+/// What Find lyrics… chose: a result from LRCLIB or NetEase.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Choice {
+    pub source: String,
+    pub id: u64,
+}
+
+/// The lyrics a choice stands for (none for "No lyrics for this song").
+pub fn chosen_lyrics(lrclib: &Lrclib, netease: &Netease, choice: Option<Choice>) -> Result<(Lyrics, Option<Source>), String> {
+    let Some(choice) = choice else { return Ok((Lyrics::None, None)) };
+    if choice.source == "netease" {
+        let lrc = netease.lyric(choice.id).map_err(|_| UNREACHABLE.to_string())?;
+        let lyrics = parse_lrc(&clean_credits(&lrc.unwrap_or_default()));
+        if lyrics == Lyrics::None {
+            return Err("Those lyrics are no longer on NetEase".into());
+        }
+        return Ok((lyrics, Some(Source::Netease(choice.id))));
+    }
+    let found = lrclib
+        .get_by_id(choice.id)
+        .map_err(|_| UNREACHABLE.to_string())?
+        .ok_or("Those lyrics are no longer on LRCLIB")?;
+    Ok((to_lyrics(&found), Some(Source::Lrclib(choice.id))))
+}
+
+/// The first lines of a Find lyrics… result whose lyrics weren't in the search.
+#[tauri::command]
+pub async fn lyrics_preview(state: State<'_, AppState>, source: String, id: u64) -> Result<Vec<String>, String> {
+    let (lrclib, netease) = (Arc::clone(&state.lyrics.client), Arc::clone(&state.lyrics.netease));
+    let choice = Choice { source, id };
+    let chosen = tauri::async_runtime::spawn_blocking(move || chosen_lyrics(&lrclib, &netease, Some(choice)));
+    Ok(preview_lines(&chosen.await.map_err(|e| e.to_string())??.0))
 }
 
 /// Results closest to the song's length first (those without a length last).
@@ -652,13 +712,23 @@ pub async fn search_lyrics(
         return Err("Lyrics lookup is off".into());
     }
     let client = Arc::clone(&state.lyrics.client);
-    let search = move || lyrics::search_or_text(&client, &title, artist.as_deref());
-    let results = tauri::async_runtime::spawn_blocking(search)
+    let netease = state.lyrics.netease_on.load(std::sync::atomic::Ordering::Relaxed).then(|| Arc::clone(&state.lyrics.netease));
+    let search = move || {
+        let found = lyrics::search_or_text(&client, &title, artist.as_deref())?;
+        // NetEase after LRCLIB; it failing leaves LRCLIB's results.
+        let text = artist.as_deref().map_or(title.clone(), |artist| format!("{artist} {title}"));
+        let more = netease.map(|n| n.search(&text).unwrap_or_default()).unwrap_or_default();
+        Ok::<_, lyrics::LookupError>((found, more))
+    };
+    let (found, more) = tauri::async_runtime::spawn_blocking(search)
         .await
         .map_err(|e| e.to_string())?
         .map_err(|_| UNREACHABLE.to_string())?;
-    let mut results: Vec<FoundDto> = results.iter().map(found_dto).collect();
+    let mut results: Vec<FoundDto> = found.iter().map(found_dto).collect();
     closest_first(&mut results, duration_ms);
+    let mut from_netease: Vec<FoundDto> = more.into_iter().map(netease_dto).collect();
+    closest_first(&mut from_netease, duration_ms);
+    results.extend(from_netease);
     Ok(results)
 }
 
@@ -699,28 +769,16 @@ pub async fn pick_lyrics_file(app: AppHandle) -> Result<Option<String>, String> 
     lyrics::decode_text(&bytes).map(Some).ok_or_else(unreadable)
 }
 
-/// Keep these lyrics for the song (or none, with `lrclib_id` null); never
+/// Keep these lyrics for the song (or none, with `choice` null); never
 /// replaced by automatic lookups.
 #[tauri::command]
-pub async fn choose_lyrics(
-    app: AppHandle,
-    track_id: TrackId,
-    lrclib_id: Option<u64>,
-) -> Result<LyricsDto, String> {
+pub async fn choose_lyrics(app: AppHandle, track_id: TrackId, choice: Option<Choice>) -> Result<LyricsDto, String> {
     let state = app.state::<AppState>();
     let track = backend::track_info(&state, track_id).ok_or(GONE)?;
-    let (chosen, source) = match lrclib_id {
-        None => (Lyrics::None, None),
-        Some(id) => {
-            let client = Arc::clone(&state.lyrics.client);
-            let found = tauri::async_runtime::spawn_blocking(move || client.get_by_id(id))
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|_| UNREACHABLE.to_string())?
-                .ok_or("Those lyrics are no longer on LRCLIB")?;
-            (to_lyrics(&found), Some(Source::Lrclib(id)))
-        }
-    };
+    let (lrclib, netease) = (Arc::clone(&state.lyrics.client), Arc::clone(&state.lyrics.netease));
+    let (chosen, source) = tauri::async_runtime::spawn_blocking(move || chosen_lyrics(&lrclib, &netease, choice))
+        .await
+        .map_err(|e| e.to_string())??;
     let dto = lyrics_dto(track_id, &chosen, source.as_ref());
     {
         let mut cache = lock(&state.lyrics.cache);
@@ -759,6 +817,17 @@ pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Look synced lyrics up on NetEase too, or not. Saved at once.
+#[tauri::command]
+pub async fn set_lyrics_netease(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.lyrics_netease = on);
+    state.lyrics.netease_on.store(on, std::sync::atomic::Ordering::Relaxed);
+    let saved = backend::save_settings_now(&state);
+    saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
+    Ok(settings_dto(&state))
 }
 
 /// Match videos: the YouTube videos to match and the matched ones.
@@ -1071,6 +1140,7 @@ mod tests {
             duration_ms: duration_s.map(|s| s * 1000),
             synced: false,
             preview: Vec::new(),
+            source: "lrclib",
         };
         let mut results = vec![at(1, Some(300)), at(2, None), at(3, Some(201)), at(4, Some(199))];
         closest_first(&mut results, Some(200_000));
@@ -1086,5 +1156,29 @@ mod tests {
         assert_eq!(v["lossless"], true);
         assert_eq!(v["losslessAvailable"], cfg!(windows));
         assert!(v["appearance"].is_object());
+    }
+
+    #[test]
+    fn lyrics_dto_maps_netease() {
+        let dto = lyrics_dto(3, &Lyrics::Plain { text: "a".into() }, Some(&Source::Netease(5)));
+        assert_eq!(dto.source, Some("netease"));
+    }
+
+    #[test]
+    fn a_netease_choice_is_its_synced_lyrics() {
+        use crate::lyrics::netease::Netease;
+        use crate::lyrics::testing::{FakeClock, fake_server};
+        let lyric = serde_json::json!({ "lrc": { "lyric": "[00:00.00] 作词 : X\n[00:05.00]first\n[00:09.00]second" }, "code": 200 });
+        let (url, requests) = fake_server(vec![(200, lyric.to_string()), (200, r#"{"code":200}"#.into())]);
+        let lrclib = crate::lyrics::Lrclib::new("http://127.0.0.1:9", FakeClock::new());
+        let netease = Netease::new(&url, FakeClock::new());
+        let choice = Choice { source: "netease".into(), id: 77 };
+        let (lyrics, source) = chosen_lyrics(&lrclib, &netease, Some(choice.clone())).unwrap();
+        assert_eq!(source, Some(Source::Netease(77)));
+        let Lyrics::Synced { lines } = lyrics else { panic!("synced") };
+        assert_eq!(lines.len(), 2, "credits dropped");
+        assert!(requests.lock().unwrap()[0].contains("id=77"));
+        assert_eq!(chosen_lyrics(&lrclib, &netease, Some(choice)), Err("Those lyrics are no longer on NetEase".into()));
+        assert_eq!(chosen_lyrics(&lrclib, &netease, None), Ok((Lyrics::None, None)));
     }
 }

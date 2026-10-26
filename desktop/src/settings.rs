@@ -23,6 +23,9 @@ pub struct Settings {
     /// Look lyrics up on LRCLIB.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_online: bool,
+    /// Also look synced lyrics up on NetEase when LRCLIB has none.
+    #[serde(deserialize_with = "or_true")]
+    pub lyrics_netease: bool,
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
@@ -42,6 +45,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             lossless: false,
             lyrics_online: true,
+            lyrics_netease: true,
             show_videos: true,
             language: Language::System,
         }
@@ -446,6 +450,7 @@ mod tests {
             },
             lossless: true,
             lyrics_online: false,
+            lyrics_netease: false,
             show_videos: true,
             language: Language::Jp,
         };
@@ -477,5 +482,18 @@ mod tests {
             Some(c)
         );
         assert_eq!(resolve_library_dir(None, Some(gone), None), None);
+    }
+
+    #[test]
+    fn lyrics_netease_defaults_on() {
+        assert!(Settings::default().lyrics_netease);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.lyrics_netease);
+        let bad: Settings = serde_json::from_str(r#"{"lyricsNetease":"no","volume":0.4}"#).unwrap();
+        assert!(bad.lyrics_netease);
+        let off = Settings { lyrics_netease: false, ..Settings::default() };
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!again.lyrics_netease);
+        assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsNetease":false"#));
     }
 }

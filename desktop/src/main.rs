@@ -90,6 +90,8 @@ fn main() {
             commands::choose_lyrics,
             commands::set_lyrics_online,
             commands::look_again_lyrics,
+            commands::set_lyrics_netease,
+            commands::lyrics_preview,
             commands::lyrics_queries,
             commands::own_lyrics,
             commands::pick_lyrics_file,
