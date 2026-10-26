@@ -86,8 +86,14 @@ unchecked until done.
 
 ### 3.2 Finding a song's lyrics
 
-In order. Steps 1–3 send nothing. Each later step is one request (≥ 1 s apart, as today). Two steps that would
-send the same query are sent once. At most **7 requests** per song (step 7 sends up to 3).
+In order. Steps 1–3 send nothing. Each later step is one request (≥ 1 s apart, as today). A step whose query
+was already sent for this song in this lookup is skipped. So a song costs at most **5 requests** the first
+time and at most **3** when it's checked again (below). Most songs stop after 1–2. Requests are kept low on
+purpose (LRCLIB is free and community-run): no step retries with more variants than these.
+
+**Checked again:** when the song's current cache entry is "none" for the same file (the after-update,
+alias-change, Look again and 30-day re-checks of §3.4), steps 4 and 5 are skipped, since they were sent for
+these exact tags before.
 
 1. **Lyrics in the file**: as today.
 2. **No vocals** by title: `Instrumental`, source none, no request. The title, compared in lower case, has
@@ -112,9 +118,10 @@ send the same query are sent once. At most **7 requests** per song (step 7 sends
    answer is LRCLIB's own exact match, so it's used without §3.3's name check.
 5. **Search, as tagged**: title and artist as written (as today).
 6. **Search, cleaned**: cleaned title, first artist.
-7. **Search, aliased**: for each language `jp`, `kr`, `en` in which the cleaned title or the first artist has
-   an alias: the title in that language (else the cleaned title), the artist in that language (else the
-   first artist). `10. 설국` / `Yorushika` → `雪国` / `ヨルシカ`, then `Snow Country` / `Yorushika`.
+7. **Search, aliased** (one query): the first language of `jp`, `kr`, `en` in which the cleaned title has an
+   alias, preferring one where the first artist also has one; else, when only the first artist has aliases,
+   its first in that order. The title in that language (else the cleaned title) and the artist in that
+   language (else the first artist). `10. 설국` / `Yorushika` → `雪国` / `ヨルシカ`.
 8. **Free text**: `q` = `first artist` + space + `cleaned title`.
 
 The ladder stops at the first step whose results hold a *good* pick (§3.3). Otherwise, after the last step,
@@ -142,8 +149,8 @@ Among good picks: synced first, then the smallest length gap (as today). Among o
 gap. An off-length pick's lyrics are stored as `Plain` (synced lines joined, time stamps dropped), source
 `Lrclib(id)`.
 
-The name check also applies to step 5, which today has none. Lyrics already found are never re-checked (§3.4), so found songs are not
-affected.
+The name check also applies to step 5, which today has none. Lyrics already found are never re-checked
+(§3.4), so found songs are not affected.
 
 ### 3.4 Looking again
 
@@ -153,7 +160,8 @@ affected.
   instrumental and pinned entries are not.
 - **After an alias change.** `save_aliases` compares the old and new rows. Every name in a row that was
   added, removed or changed is a *touched name*. Unpinned "none" songs whose cleaned title or any credited
-  artist, or title as tagged, is a touched name (whole-name, NFC lower case) are put back for a check, prioritized.
+  artist, or title as tagged, is a touched name (whole-name, NFC lower case) are put back for a check,
+  prioritized.
 - **Look again** (Settings): every unpinned "none" song, in library order.
 - "Put back for a check" sets the entry's `checked_at_ms` to 0 (kept otherwise; it still shows "No lyrics
   found" until the new answer). The pass's pending count and progress include them, and the pass wakes.
@@ -207,14 +215,18 @@ affected.
 - **UI (node --test, a new `findlyrics.test.mjs` with the mock):** Also try buttons fill and search; the row
   hides with no queries; Your own lyrics… / Back to results; Use these disabled for blank text; Settings
   button disabled while lookups are off.
-- **By hand at the end:** with a copy of the real lyrics cache, run the pass over the 238 "none" songs and
-  report how many found lyrics, how many became instrumental and a sample of the matches for wrong songs.
+- Every automated test uses the local fake server: no test sends a request to lrclib.net.
+- **By hand at the end:** a sample of 30 of the 238 "none" songs (across §1's kinds), looked up with the new
+  `find` against lrclib.net: at most 90 requests, ≥ 1 s apart. Report how many found lyrics, how many are
+  instrumental, and every match, to spot wrong songs. The full re-check is left to the app's own background
+  pass, so no song is looked up twice.
 
 ## 6. Risks
 
 - **Wrong lyrics.** Looser queries could pick a different song. The name check (§3.3) and the length window
   limit this; the by-hand check measures it. A wrong pick can be replaced with Find lyrics….
-- **More requests.** Up to 7 per song instead of 3, only for songs not found early. The 238 re-checks take
-  about 30 minutes in the background at LRCLIB's pace.
+- **More requests.** Up to 5 per song instead of 3 the first time, only for songs not found early; re-checks
+  send at most 3. The 238 re-checks send at most about 540 requests (59 instrumental titles send none), over
+  about 10 minutes in the background at one a second, once.
 - **Instrumental by title.** A song with vocals whose title says `[Piano]` (a piano-and-vocals arrangement)
   would show "Instrumental". Find lyrics… can override.
