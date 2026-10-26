@@ -248,6 +248,16 @@ pub(crate) mod testing {
                         Ok(n) => request.extend_from_slice(&buf[..n]),
                     }
                 }
+                // A POST's body, as long as its Content-Length says.
+                let text = String::from_utf8_lossy(&request).to_lowercase();
+                let length = text.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
+                let head_len = request.windows(4).position(|w| w == b"\r\n\r\n").map_or(request.len(), |i| i + 4);
+                while length.is_some_and(|want| request.len() < head_len + want) {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
                 log.lock().unwrap().push(String::from_utf8_lossy(&request).into_owned());
                 let head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n");
                 let length = body.len();
