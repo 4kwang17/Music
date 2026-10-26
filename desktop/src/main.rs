@@ -94,6 +94,7 @@ fn main() {
             commands::look_again_lyrics,
             commands::set_lyrics_netease,
             commands::set_lyrics_files,
+            commands::set_lyrics_recognize,
             commands::lyrics_preview,
             commands::lyrics_queries,
             commands::own_lyrics,

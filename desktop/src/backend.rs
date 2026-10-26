@@ -391,6 +391,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     lock(&state.lyrics.cache).set_netease(netease);
     state.lyrics.sidecars.set_enabled(lock(&state.settings).lyrics_files);
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
+    let recognize = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_recognize };
+    state.lyrics.recognizer.set_enabled(recognize);
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
