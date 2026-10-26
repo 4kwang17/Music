@@ -7,8 +7,10 @@ pub mod demucs;
 pub mod mms;
 pub mod romanize;
 pub mod spectrum;
+pub mod timer;
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use align::{LineTime, align, fill_untimed};
 use demucs::Demucs;
@@ -70,38 +72,109 @@ pub fn time_lines(
     path: &Path,
     lines: &[String],
 ) -> Result<(Vec<LineTime>, Vec<Vec<usize>>), String> {
-    let samples = match demucs {
+    match demucs {
         Some(net) => {
             let (left, right) = demucs::stereo_44k(path)?;
-            let (left, right) = demucs::vocals(net, &left, &right)?;
+            time_audio(mms, Some(net), romanizer, &left, &right, lines)
+        }
+        None => {
+            let samples = audio::samples_16k(path)?;
+            time_samples(mms, romanizer, &samples, lines)
+        }
+    }
+}
+
+/// `time_lines` for a song already decoded (44.1 kHz stereo); with `demucs`
+/// the vocals are separated first.
+pub fn time_audio(
+    mms: &mut Mms,
+    demucs: Option<&mut Demucs>,
+    romanizer: &Romanizer,
+    left: &[f32],
+    right: &[f32],
+    lines: &[String],
+) -> Result<(Vec<LineTime>, Vec<Vec<usize>>), String> {
+    let samples = match demucs {
+        Some(net) => {
+            let (left, right) = demucs::vocals(net, left, right)?;
             vocals_16k(&left, &right)?
         }
-        None => audio::samples_16k(path)?,
+        None => vocals_16k(left, right)?,
     };
-    let emissions = mms.emissions(&samples)?;
+    time_samples(mms, romanizer, &samples, lines)
+}
+
+/// `time_lines` for 16 kHz mono samples.
+fn time_samples(mms: &mut Mms, romanizer: &Romanizer, samples: &[f32], lines: &[String]) -> Result<(Vec<LineTime>, Vec<Vec<usize>>), String> {
+    let emissions = mms.emissions(samples)?;
     let letters: Vec<Vec<usize>> = lines.iter().map(|line| tokens(&romanizer.romanize(line), |c| mms.label(c))).collect();
     let mut times = align(&emissions, mms.blank(), mms.star(), &letters);
     fill_untimed(&mut times);
     Ok((times, letters))
 }
 
-/// Frames (20 ms) a line must last before the next one, or it counts as squeezed.
-const SQUEEZED_FRAMES: usize = 15;
+/// A song's timing is kept when its lines' mean confidence (nats per letter,
+/// lines with letters) is at least this: about half the songs, 81 % of their
+/// lines within 0.5 s (spec §8).
+const KEEP_MEAN: f32 = -2.4;
+/// Lines are written a little before the voice starts: times found are moved
+/// this much earlier (spec §7).
+const LEAD_MS: u64 = 250;
 
-/// Whether a song's timing is sure enough to keep: at least `share` of its
-/// timed lines above `line_threshold`, and at most `squeeze_share` of them
-/// squeezed (under 0.3 s before the next line).
-pub fn confident(times: &[LineTime], lines: &[Vec<usize>], line_threshold: f32, share: f32, squeeze_share: f32) -> bool {
-    let timed: Vec<&LineTime> = times.iter().zip(lines).filter(|(t, line)| t.frame.is_some() && !line.is_empty()).map(|(t, _)| t).collect();
-    if timed.is_empty() {
-        return false;
+/// Whether a song's timing is sure enough to keep.
+pub fn kept(times: &[LineTime], letters: &[Vec<usize>]) -> bool {
+    let sure: Vec<f32> =
+        times.iter().zip(letters).filter(|(t, l)| t.frame.is_some() && !l.is_empty()).map(|(t, _)| t.confidence).collect();
+    !sure.is_empty() && sure.iter().sum::<f32>() / sure.len() as f32 >= KEEP_MEAN
+}
+
+/// Each line's start in ms, moved a little earlier, never out of order.
+pub fn starts_ms(times: &[LineTime]) -> Vec<u64> {
+    let mut last = 0;
+    times
+        .iter()
+        .map(|t| {
+            let at = (t.frame.unwrap_or(0) as u64 * FRAME_MS).saturating_sub(LEAD_MS).max(last);
+            last = at;
+            at
+        })
+        .collect()
+}
+
+/// The timing models, loaded once and kept; one song is timed at a time.
+pub struct Engine {
+    models: PathBuf,
+    threads: usize,
+    loaded: Mutex<Option<(Mms, Demucs, Romanizer)>>,
+}
+
+impl Engine {
+    pub fn new(models: PathBuf) -> Engine {
+        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1));
+        Engine { models, threads, loaded: Mutex::new(None) }
     }
-    let sure = timed.iter().filter(|t| t.confidence >= line_threshold).count();
-    let squeezed = timed
-        .windows(2)
-        .filter(|pair| pair[1].frame.unwrap_or(0).saturating_sub(pair[0].frame.unwrap_or(0)) < SQUEEZED_FRAMES)
-        .count();
-    sure as f32 >= share * timed.len() as f32 && squeezed as f32 <= squeeze_share * timed.len() as f32
+
+    /// The models, downloaded first if needed.
+    pub fn ensure(&self, progress: &mut dyn FnMut(u64, u64)) -> Result<Models, String> {
+        ensure_models(&self.models, progress)
+    }
+
+    /// The lines' starts in the song at `path` (ms), or `None` when the timing
+    /// isn't sure enough to keep (or the song can't be read or is too long);
+    /// `Err` when the models can't be had or run.
+    pub fn time(&self, path: &Path, lines: &[String]) -> Result<Option<Vec<u64>>, String> {
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if loaded.is_none() {
+            let found = self.ensure(&mut |_, _| {})?;
+            let mms = Mms::load(&found.mms, &found.vocab, self.threads)?;
+            let demucs = Demucs::load(&found.demucs, self.threads)?;
+            *loaded = Some((mms, demucs, Romanizer::new()?));
+        }
+        let Some((mms, net, romanizer)) = loaded.as_mut() else { return Err("the timing models".into()) };
+        let Ok((left, right)) = demucs::stereo_44k(path) else { return Ok(None) };
+        let (times, letters) = time_audio(mms, Some(net), romanizer, &left, &right, lines)?;
+        Ok(kept(&times, &letters).then(|| starts_ms(&times)))
+    }
 }
 
 #[cfg(test)]
@@ -114,15 +187,19 @@ mod tests {
     }
 
     #[test]
-    fn confidence_rule() {
-        let lines = vec![vec![1], vec![2], vec![3], vec![4]];
-        let good = [line(10, -0.5), line(60, -0.8), line(120, -0.4), line(200, -0.9)];
-        assert!(confident(&good, &lines, -1.5, 0.85, 0.10));
-        let unsure = [line(10, -0.5), line(60, -3.0), line(120, -4.0), line(200, -0.9)];
-        assert!(!confident(&unsure, &lines, -1.5, 0.85, 0.10), "half the lines unsure");
-        let squeezed = [line(10, -0.5), line(12, -0.5), line(14, -0.5), line(200, -0.5)];
-        assert!(!confident(&squeezed, &lines, -1.5, 0.85, 0.10), "lines 0.04 s apart");
-        assert!(!confident(&[], &[], -1.5, 0.85, 0.10), "nothing to time");
+    fn kept_by_the_mean_confidence() {
+        let letters = vec![vec![1], vec![2], vec![], vec![3]];
+        let sure = [line(10, -2.0), line(60, -2.6), line(70, -9.0), line(120, -2.2)];
+        assert!(kept(&sure, &letters), "mean -2.27, the line without letters left out");
+        let unsure = [line(10, -2.0), line(60, -3.0), line(70, 0.0), line(120, -2.6)];
+        assert!(!kept(&unsure, &letters), "mean -2.53");
+        assert!(!kept(&[], &[]), "nothing to time");
+    }
+
+    #[test]
+    fn starts_move_earlier_and_stay_in_order() {
+        let times = [line(5, 0.0), line(50, 0.0), LineTime { frame: None, confidence: 0.0 }, line(49, 0.0)];
+        assert_eq!(starts_ms(&times), vec![0, 750, 750, 750]);
     }
 
     #[test]
