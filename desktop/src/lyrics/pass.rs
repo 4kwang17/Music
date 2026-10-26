@@ -216,6 +216,13 @@ impl LyricsPass {
         waiting
     }
 
+    /// Walk the whole library again (after what needs a check changed, e.g.
+    /// NetEase's switch going on).
+    pub fn refresh(&self) {
+        let tracks = self.shared.state().tracks.clone();
+        self.set_library(tracks);
+    }
+
     /// Check these songs next, in this order.
     pub fn prioritize(&self, paths: Vec<PathBuf>) {
         self.shared.state().priority = paths.into();
@@ -614,5 +621,24 @@ mod tests {
         assert_eq!(s.pass.recheck(paths.clone()), 3);
         assert_eq!(s.pass.recheck(paths), 3, "all three are still waiting");
         assert_eq!(s.pass.progress(), Progress { checked: 0, total: 3 }, "and counted once");
+    }
+
+    #[test]
+    fn turning_netease_on_looks_again_at_what_it_owes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = setup(dir.path(), FakeFinder::default());
+        let tracks = songs(dir.path(), &["a"]);
+        {
+            let mut cache = s.cache.lock().unwrap();
+            cache.set_netease(false);
+            cache.record(&tracks[0].path, Lyrics::None, None, s.clock.now_ms(), false);
+        }
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        thread::sleep(Duration::from_millis(50));
+        assert!(s.finder.calls().is_empty(), "nothing to do while NetEase is off");
+        s.cache.lock().unwrap().set_netease(true);
+        s.pass.refresh();
+        wait_for("a for NetEase", || s.finder.calls().len() == 1);
     }
 }

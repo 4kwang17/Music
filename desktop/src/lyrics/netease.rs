@@ -11,8 +11,11 @@ use super::lrclib::{Clock, LookupError};
 /// Lines that credit people rather than being sung: one of these, then `:` or `：`.
 const CREDIT_LABELS: &[&str] = &[
     "作词", "作曲", "编曲", "制作人", "作詞", "編曲", "混音", "母带", "和声", "和聲", "吉他", "贝斯", "鼓", "弦乐", "录音",
-    "监制", "出品", "制作", "OP", "SP", "Lyrics", "Lyricist", "Composer", "Arranger", "Producer", "Mixing", "Mastering",
+    "监制", "出品", "制作", "词", "曲", "작사", "작곡", "편곡", "OP", "SP", "Lyrics", "Lyricist", "Composer", "Arranger",
+    "Producer", "Mixing", "Mastering",
 ];
+/// A credit's label part (before the colon) is at most this many characters: `作词/作曲`, `lyrics by`.
+const CREDIT_LABEL_CHARS: usize = 16;
 
 /// One song in a NetEase search.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +40,7 @@ struct SearchResult {
 #[derive(Deserialize)]
 struct SongJson {
     id: u64,
+    #[serde(default, deserialize_with = "or_empty")]
     name: String,
     #[serde(default)]
     artists: Vec<ArtistJson>,
@@ -45,7 +49,13 @@ struct SongJson {
 
 #[derive(Deserialize)]
 struct ArtistJson {
+    #[serde(default, deserialize_with = "or_empty")]
     name: String,
+}
+
+/// A name, or empty when NetEase sends null: one odd song doesn't spoil a search.
+fn or_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -110,8 +120,16 @@ pub fn clean_credits(lrc: &str) -> String {
         while let Some(rest) = text.strip_prefix('[').and_then(|r| r.split_once(']')).map(|(_, rest)| rest) {
             text = rest.trim_start();
         }
-        CREDIT_LABELS.iter().any(|label| {
-            text.strip_prefix(label).is_some_and(|rest| rest.trim_start().starts_with([':', '：']))
+        // "作词 : X", "작곡/편곡：Y", "lyrics by: Z": a short label part holding a label, then a colon.
+        let Some((label_part, _)) = text.split_once([':', '：']) else { return false };
+        let label_part = label_part.trim().to_lowercase();
+        if label_part.chars().count() > CREDIT_LABEL_CHARS {
+            return false;
+        }
+        // English labels as whole words ("hope" isn't "op"); others anywhere in the label part.
+        let words: Vec<&str> = label_part.split(|c: char| c.is_whitespace() || "/&,、・".contains(c)).collect();
+        CREDIT_LABELS.iter().map(|label| label.to_lowercase()).any(|label| {
+            if label.is_ascii() { words.contains(&label.as_str()) } else { label_part.contains(&label) }
         })
     };
     lrc.lines().filter(|line| !is_credit(line)).collect::<Vec<_>>().join("\n")
@@ -179,5 +197,29 @@ mod tests {
     fn credits_are_dropped_and_lyrics_kept() {
         let lrc = "[00:00.00] 作词 : 李灿赫\n[00:01.00]作曲：X\n[00:02.00] Lyricist: Y\n[00:19.20]고래야\n[00:30.00]Love: me";
         assert_eq!(clean_credits(lrc), "[00:19.20]고래야\n[00:30.00]Love: me");
+    }
+
+    #[test]
+    fn korean_and_combined_credits_are_dropped() {
+        let lrc = "[00:00.00] 작사 : A\n[00:00.50]작곡/편곡：B\n[00:01.00] 作词/作曲 : C\n[00:01.50]lyrics by: D\n[00:20.00]고래야\n[00:30.00]Love: me";
+        assert_eq!(clean_credits(lrc), "[00:20.00]고래야\n[00:30.00]Love: me");
+    }
+
+    #[test]
+    fn a_song_without_a_name_does_not_spoil_the_search() {
+        let body = r#"{"result":{"songs":[{"id":1,"name":null,"artists":[{"name":null}],"duration":1000},{"id":2,"name":"고래","artists":[{"name":"AKMU"}],"duration":199000}]},"code":200}"#;
+        let (url, _) = fake_server(vec![(200, body.into())]);
+        let songs = Netease::new(&url, FakeClock::new()).search("x").unwrap();
+        assert_eq!(songs.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(songs[1].name, "고래");
+    }
+
+    #[test]
+    fn english_labels_count_only_as_whole_words() {
+        let lrc = "[00:10.00]I hope: you know
+[00:12.00]Stop: go
+[00:14.00]OP: someone";
+        assert_eq!(clean_credits(lrc), "[00:10.00]I hope: you know
+[00:12.00]Stop: go");
     }
 }

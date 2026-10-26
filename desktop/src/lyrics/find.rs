@@ -8,6 +8,8 @@ use super::names::{Names, is_instrumental};
 use super::netease::{Netease, NeteaseSong, clean_credits};
 use crate::aliases::AliasBook;
 
+/// NetEase's lyrics for songs without vocals: "pure music, enjoy".
+const PURE_MUSIC: &str = "纯音乐，请欣赏";
 /// How far a match's length may be from the song's.
 const LENGTH_TOLERANCE_S: f64 = 3.0;
 /// A result within the length counts when its title or artist is this close.
@@ -149,6 +151,10 @@ fn from_netease(netease: &Netease, names: &Names, duration_ms: Option<u64>) -> O
         let Some(song) = pick_song(netease.search(&text).ok()?, names, duration_ms) else { continue };
         let lrc = netease.lyric(song.id).ok()??;
         return match parse_lrc(&clean_credits(&lrc)) {
+            // NetEase's "pure music, enjoy" placeholder for songs without vocals.
+            Lyrics::Synced { lines } if lines.iter().all(|l| l.text.contains(PURE_MUSIC) || l.text.trim().is_empty()) => {
+                Some((Lyrics::Instrumental, song.id))
+            }
             lyrics @ Lyrics::Synced { .. } => Some((lyrics, song.id)),
             _ => None,
         };
@@ -157,7 +163,9 @@ fn from_netease(netease: &Netease, names: &Names, duration_ms: Option<u64>) -> O
 }
 
 /// The NetEase song to fetch: within 3 s and named alike (never one whose
-/// title says it has no vocals), the closest length first.
+/// title says it has no vocals). A matching title comes before a matching
+/// artist only (free-text search also finds the artist's other songs), then
+/// the closest length.
 fn pick_song(songs: Vec<NeteaseSong>, names: &Names, duration_ms: Option<u64>) -> Option<NeteaseSong> {
     let want_s = duration_ms.map(|ms| ms as f64 / 1000.0);
     let gap = |song: &NeteaseSong| match (want_s, song.duration_ms) {
@@ -172,7 +180,10 @@ fn pick_song(songs: Vec<NeteaseSong>, names: &Names, duration_ms: Option<u64>) -
             let artist = song.artists.join(", ");
             names.title_match(&song.name) >= GOOD_NAME || names.artist_match(&artist) >= GOOD_NAME
         })
-        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+        .min_by(|a, b| {
+            let titled = |song: &NeteaseSong| names.title_match(&song.name) >= GOOD_NAME;
+            titled(b).cmp(&titled(a)).then(gap(a).total_cmp(&gap(b)))
+        })
 }
 
 #[cfg(test)]
@@ -501,5 +512,24 @@ mod tests {
         let found = find(&lrclib, Some(&netease), &t, &AliasBook::default(), kept);
         assert_eq!(found, Ok((Lyrics::Plain { text: "kept".into() }, Some(Source::Lrclib(3)))));
         assert!(requests.lock().unwrap()[0].starts_with("GET /api/search/get?"));
+    }
+
+    #[test]
+    fn the_right_title_beats_the_same_artists_closer_song() {
+        let t = named_track("Ghost Dance", "Aqu3ra", 229_000);
+        let songs = [(1, "Midnight Diver", "Aqu3ra", 229_500), (2, "Ghost Dance", "Aqu3ra", 231_000)];
+        let (url, _) = fake_server(vec![ne_search(&songs), ne_lyric(NE_SYNCED)]);
+        let (lrclib, netease) = clients(&url);
+        let (_, source) = find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet()).unwrap();
+        assert_eq!(source, Some(Source::Netease(2)));
+    }
+
+    #[test]
+    fn netease_pure_music_is_instrumental() {
+        let t = named_track("Song", "Artist", 200_000);
+        let (url, _) = fake_server(vec![ne_search(&[(8, "Song", "Artist", 200_000)]), ne_lyric("[99:00.00]纯音乐，请欣赏")]);
+        let (lrclib, netease) = clients(&url);
+        let found = find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet());
+        assert_eq!(found, Ok((Lyrics::Instrumental, Some(Source::Netease(8)))));
     }
 }

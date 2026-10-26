@@ -825,6 +825,11 @@ pub async fn set_lyrics_netease(app: AppHandle, on: bool) -> Result<SettingsDto,
     let state = app.state::<AppState>();
     update_settings(&state, |settings| settings.lyrics_netease = on);
     state.lyrics.netease_on.store(on, std::sync::atomic::Ordering::Relaxed);
+    lock(&state.lyrics.cache).set_netease(on);
+    // Songs it skipped while off are owed a NetEase check now.
+    if on {
+        state.lyrics.pass.refresh();
+    }
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
     Ok(settings_dto(&state))
