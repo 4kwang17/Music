@@ -319,27 +319,6 @@ pub fn add(
     })
 }
 
-/// Point every entry for song `from` at song `to` instead (Match videos
-/// replacing a YouTube copy with the person's own); how many playlists changed.
-pub fn replace_song(state: &AppState, from: TrackId, to: TrackId) -> Result<usize, String> {
-    let (library, root) = music(state)?;
-    let to = library.get(to).ok_or("That song isn't in the library")?;
-    let mut playlists = write(state);
-    let holding: Vec<usize> =
-        (0..playlists.list.len()).filter(|&i| playlists.list[i].track_ids.contains(&Some(from))).collect();
-    for &index in &holding {
-        let matched = &playlists.list[index];
-        let mut playlist = matched.playlist.clone();
-        for (entry, id) in playlist.entries.iter_mut().zip(&matched.track_ids) {
-            if *id == Some(from) {
-                *entry = Entry::for_track(to);
-            }
-        }
-        save(&mut playlists, Some(index), &library, &root, playlist)?;
-    }
-    Ok(holding.len())
-}
-
 /// Take the entries at `positions` out of the playlist shown at `revision`.
 pub fn remove(
     state: &AppState,

@@ -356,23 +356,6 @@
       </div>
     </div>
 
-    <div class="dialog-backdrop" id="match-videos-dialog" hidden>
-      <div class="dialog genres-dialog match-dialog" role="dialog" aria-modal="true" aria-labelledby="match-heading">
-        <h2 class="dialog-title" id="match-heading">Match videos</h2>
-        <p class="genres-status" id="match-status" aria-live="polite"></p>
-        <ul class="genres-rows match-rows" id="match-rows" aria-label="YouTube videos"></ul>
-        <div class="match-chooser" id="match-chooser" hidden>
-          <input class="genre-input match-search" id="match-search" type="search" placeholder="Search your songs" aria-label="Search your songs" autocomplete="off" spellcheck="false" />
-          <ul class="match-results" id="match-results" aria-label="Songs"></ul>
-        </div>
-        <p class="setting-help">The YouTube copy of each matched song's audio goes to the Recycle Bin.</p>
-        <div class="dialog-actions">
-          <button class="button-secondary" id="match-cancel" type="button">Cancel</button>
-          <button class="button-primary" id="match-apply" type="button" disabled>Match</button>
-        </div>
-      </div>
-    </div>
-
     <div class="dialog-backdrop" id="edit-dialog" hidden>
       <form class="dialog" id="edit-form" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
         <h2 class="dialog-title" id="edit-heading">Edit song</h2>
@@ -440,10 +423,6 @@
             <label for="show-videos">Show videos</label>
             <input class="switch" id="show-videos" type="checkbox" role="switch" aria-describedby="show-videos-help" checked />
             <p class="setting-help" id="show-videos-help">A song downloaded with its video plays the video in place of its cover, without sound.</p>
-          </div>
-          <div class="setting-row switch-row" id="match-videos-row" hidden>
-            <span id="match-videos-text"></span>
-            <button class="button-secondary" id="match-videos" type="button" aria-describedby="match-videos-text">Match videos…</button>
           </div>
         </section>
         <section class="settings-section" id="language-settings" aria-labelledby="language-heading">

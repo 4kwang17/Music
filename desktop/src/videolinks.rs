@@ -1,6 +1,7 @@
 //! `video-links.json`: which song plays which YouTube video, and how far
-//! ahead the video is. The video stays in `music/YouTube/`; no song file is
-//! touched.
+//! ahead the video is (written by the Match videos feature, since removed;
+//! the links it made are still read). The video stays in `music/YouTube/`; no
+//! song file is touched.
 
 use std::collections::HashMap;
 use std::fs;
@@ -36,6 +37,7 @@ pub fn load(file: &Path) -> Vec<Link> {
 }
 
 /// Save `links`, without those whose song or video is gone, atomically.
+#[cfg(test)]
 pub fn save(file: &Path, links: &[Link]) -> std::io::Result<()> {
     let links: Vec<Link> = links.iter().filter(|l| l.song.is_file() && l.video.is_file()).cloned().collect();
     let text = serde_json::to_string_pretty(&LinksFile { version: 1, links }).map_err(std::io::Error::other)?;
