@@ -933,9 +933,10 @@ mod tests {
         let lib = Lib::new();
         let old = lib.song("Old.flac", &t_a(200_000));
         fs::remove_file(&old).unwrap();
+        // Other files than the old one (a size of their own), so its stamp points at neither.
         let (a, b) = (lib.path("A.flac"), lib.path("B.flac"));
-        fs::write(&a, b"x").unwrap();
-        fs::write(&b, b"x").unwrap();
+        fs::write(&a, b"a2").unwrap();
+        fs::write(&b, b"b2").unwrap();
         assert_eq!(lib.follow(&[(&a, &t_a(200_000)), (&b, &t_a(200_000))]).counts(), (0, 1));
         assert!(lib.path("Old.lrc").exists());
     }
@@ -947,8 +948,9 @@ mod tests {
         let two = lib.song("Two.flac", &t_a(200_000));
         fs::remove_file(&one).unwrap();
         fs::remove_file(&two).unwrap();
+        // A file of its own (not one of theirs renamed), so no stamp decides.
         let new = lib.path("New.flac");
-        fs::write(&new, b"x").unwrap();
+        fs::write(&new, b"new").unwrap();
         assert_eq!(lib.follow(&[(&new, &t_a(200_000))]).counts(), (0, 2));
         assert!(!lib.path("New.lrc").exists());
     }
