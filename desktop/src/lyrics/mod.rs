@@ -8,6 +8,7 @@ pub mod names;
 pub mod netease;
 pub mod http;
 pub mod pass;
+pub mod sidecar;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
