@@ -234,7 +234,8 @@ fn a_miss_as_tagged_then_a_hit_with_the_first_artist() {
     let (lyrics, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
     assert_eq!(source, Some(Source::Lrclib(5)));
     assert!(matches!(lyrics, Lyrics::Plain { .. }));
-    assert!(requests.lock().unwrap()[2].contains("artist_name=Aqu3ra&") || requests.lock().unwrap()[2].ends_with("artist_name=Aqu3ra HTTP/1.1\r\n"));
+    let third = requests.lock().unwrap()[2].clone();
+    assert!(third.contains("artist_name=Aqu3ra") && !third.contains("Hatsune"), "{third}");
 }
 
 #[test]
@@ -244,12 +245,12 @@ fn a_hit_through_an_alias() { /* "10. 설국"/"Yorushika", 288 s, book with Yoru
 
 #[test]
 fn a_hit_only_by_free_text() { /* "UIKOUSEN"/"Shigure Ui", 266 s: 404, [] (as tagged; step 6 is the same query
-   so not sent), then q= answer [UIKOUSEN/Ui Shigure 265]; request 3 starts "GET /api/search?q=" */ }
+   so not sent), then q= answer [UIKOUSEN/Ui Shigure 265]; requests[2] starts "GET /api/search?q=" */ }
 
 #[test]
-fn off_length_name_match_is_kept_as_plain() { /* "Love is War"/"Supercell" 188 s; every search answers
-   [恋は戦争 (Love is War)/Supercell 236 synced, Love is War/ryo (supercell) 238 synced]; lyrics are Plain
-   with the synced lines' text joined by "\n", source the closer one (236) */ }
+fn off_length_name_match_is_kept_as_plain() { /* "Love is War"/"Supercell" 188 s; answers: 404, then both
+   searches (as tagged, free text) [Love is War/ryo (supercell) id 3 at 238 synced, Love is War/supercell id 2
+   at 236 synced]; lyrics are Plain with the synced lines' text joined by "\n", source Lrclib(2) (closer) */ }
 
 #[test]
 fn a_good_pick_beats_an_earlier_off_length_one() { /* step 5 gives an off-length name match, step 6 a good
@@ -279,8 +280,8 @@ fn at_most_five_requests_and_three_when_again() {
 }
 
 #[test]
-fn an_error_midway_fails_the_lookup() { /* 404, [], then 500 twice (one busy retry is only for 429/503: a 500 is
-   final): Err(LookupError::Server(500)) */ }
+fn an_error_midway_fails_the_lookup() { /* "Song (Live)": 404, [], then 500 (only 429/503 are retried):
+   Err(LookupError::Server(500)) */ }
 ```
 
 Fill in the bodies marked `/* */` with the answers and assertions their comments give. Update the existing tests:

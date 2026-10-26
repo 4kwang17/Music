@@ -212,8 +212,8 @@ The name check also applies to step 5, which today has none. Lyrics already foun
   re-checks songs with a touched title or artist and not others.
 - **Commands:** `own_lyrics` with LRC text stores synced and pinned; blank refused; `.lrc` decoding (UTF-8,
   UTF-8 BOM, UTF-16 LE BOM, invalid bytes).
-- **UI (node --test, a new `findlyrics.test.mjs` with the mock):** Also try buttons fill and search; the row
-  hides with no queries; Your own lyrics… / Back to results; Use these disabled for blank text; Settings
+- **UI (browser, with `ui-dev/mock-tauri.js`, as the project checks its dialogs):** Also try buttons fill and
+  search; the row hides with no queries; Your own lyrics… / Back to results; Use these disabled for blank text; Settings
   button disabled while lookups are off.
 - Every automated test uses the local fake server: no test sends a request to lrclib.net.
 - **By hand at the end:** a sample of 30 of the 238 "none" songs (across §1's kinds), looked up with the new
