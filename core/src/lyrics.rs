@@ -132,6 +132,14 @@ mod tests {
     }
 
     #[test]
+    fn sync_format_round_trips() {
+        // What Find lyrics… → Sync… writes (ui/js/sync.js).
+        let lyrics = parse_lrc("[00:05.00]a
+[61:00.00]b");
+        assert_eq!(lyrics, synced(&[(5_000, "a"), (3_660_000, "b")]));
+    }
+
+    #[test]
     fn one_line_two_stamps() {
         assert_eq!(parse_lrc("[00:01.00][00:05.00]Hey"), synced(&[(1_000, "Hey"), (5_000, "Hey")]));
     }
