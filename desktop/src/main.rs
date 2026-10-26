@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod aliases;
+mod audio16k;
 mod backend;
 mod commands;
 mod cutout;

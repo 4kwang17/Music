@@ -65,8 +65,9 @@ rubato are already in `Cargo.lock`; rubato is pinned on the `auto-timing` branch
 - [ ] **Step 1: Write the failing tests:** the moved `a_44k_song_becomes_16k_mono`, and:
   - `snippets_at_quarters`: `snippets(16_000 * 200)` gives three ranges of 160 000 samples, centred at 50 s, 100 s
     and 150 s;
-  - `a_short_song_has_one`: `snippets(16_000 * 15)` gives `[(0, 240_000)]`;
-  - `snippets(16_000 * 25)` gives one range of 160 000 centred at 12.5 s.
+  - `a_short_song_has_one`: `snippets(16_000 * 15)` gives its middle 10 s, `[(40_000, 200_000)]`, and
+    `snippets(16_000 * 8)` the whole song, `[(0, 128_000)]`;
+  - `edges_are_clamped`: `snippets(16_000 * 25)` gives three ranges of 160 000, the first starting at 0.
 - [ ] **Step 2:** `cargo test -p music-desktop audio16k` fails.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Tests pass; the full suite passes.
