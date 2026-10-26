@@ -24,6 +24,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ort = "2.0.0-rc.15"
+# Japanese readings for timing lyrics (timing/romanize.rs)
+lindera = { version = "6.2", default-features = false, features = ["embed-ipadic"] }
 
 [target.'cfg(windows)'.dependencies]
 # GetDriveTypeW: only fixed drives have a Recycle Bin (Match videos)

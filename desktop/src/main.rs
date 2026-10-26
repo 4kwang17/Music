@@ -16,6 +16,7 @@ mod photos;
 mod playlists;
 mod settings;
 mod textmatch;
+mod timing;
 mod youtube;
 mod video;
 mod videomatch;
