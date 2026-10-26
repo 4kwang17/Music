@@ -24,6 +24,8 @@ use crate::youtube::jobs::{JobDto, JobsNotify};
 use crate::youtube::tools::Sources;
 use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
 use crate::genres::{self, GenreFinder};
+use crate::aliases::{Alias, AliasBook};
+use crate::lyrics::names::uses_names;
 use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
@@ -340,6 +342,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     pictures.tidy();
     let youtube = start_youtube(app, &paths);
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
+    let aliases = crate::aliases::load(&paths.aliases_file);
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
         std::env::args().nth(1).map(PathBuf::from),
@@ -373,7 +376,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         photo_version: AtomicU64::new(crate::photos::start_version()),
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
-        lyrics: start_lyrics(app, &lyrics_cache),
+        lyrics: start_lyrics(app, &lyrics_cache, aliases),
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
@@ -398,7 +401,7 @@ struct LyricsProgress {
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(app: &AppHandle, cache_file: &Path) -> Lyricist {
+fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyricist {
     let (progress_app, found_app) = (app.clone(), app.clone());
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
@@ -417,7 +420,41 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path) -> Lyricist {
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, on_progress, on_found)
+    Lyricist::start(cache_file, lyrics::LRCLIB, aliases, on_progress, on_found)
+}
+
+/// Save the aliases (checked), use them for lyrics lookups at once, and look
+/// the songs without lyrics whose names they changed up again.
+pub fn apply_aliases(state: &AppState, rows: Vec<Alias>) -> Result<Vec<Alias>, String> {
+    let rows = crate::aliases::check(rows)?;
+    crate::aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
+    let touched = {
+        let mut book = state.lyrics.aliases.write().unwrap_or_else(PoisonError::into_inner);
+        let touched = crate::aliases::touched(book.rows(), &rows);
+        *book = AliasBook::new(&rows);
+        touched
+    };
+    if !touched.is_empty() {
+        let library = loaded_library(state);
+        let uses = |t: &&music_core::Track| uses_names(&t.meta.title, t.meta.artist.as_deref(), &touched);
+        state.lyrics.pass.recheck(library.tracks.iter().filter(uses).map(|t| t.path.clone()).collect());
+    }
+    Ok(rows)
+}
+
+/// Keep the person's own lyrics (pasted or from a .lrc file) for the song,
+/// never replaced by lookups.
+pub fn keep_own_lyrics(state: &AppState, track_id: TrackId, text: &str) -> Result<crate::commands::LyricsDto, String> {
+    let track = track_info(state, track_id).ok_or("That song is no longer in the library")?;
+    let lyrics = music_core::lyrics::parse_lrc(text);
+    if lyrics == music_core::lyrics::Lyrics::None {
+        return Err("Add some lyrics first".into());
+    }
+    let dto = crate::commands::lyrics_dto(track_id, &lyrics, Some(&lyrics::Source::Own));
+    let mut cache = lock(&state.lyrics.cache);
+    cache.record(&track.path, lyrics, Some(lyrics::Source::Own), lyrics::Clock::now_ms(&SystemClock), true);
+    let _ = cache.save();
+    Ok(dto)
 }
 
 /// A library song as a lyrics lookup sees it.
@@ -812,6 +849,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         lyrics: Lyricist::start(
             &PathBuf::new(),
             "http://127.0.0.1:9",
+            Vec::new(),
             Box::new(|_| {}),
             Box::new(|_| {}),
         ),
@@ -851,10 +889,12 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
 mod tests {
     use std::fs;
 
+    use music_core::lyrics::Lyrics;
     use music_core::testutil::{TestTags, solid_png, tag, virtual_output, write_wav};
     use music_core::{read_meta, scan};
 
     use super::*;
+    use crate::lyrics::Clock;
 
     #[test]
     fn saving_settings_now_reports_a_failure_and_keeps_them_unsaved() {
@@ -1191,5 +1231,56 @@ mod tests {
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["content-type"], "image/png");
         assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
+    }
+
+    #[test]
+    fn saving_aliases_rechecks_songs_that_use_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = [("a.wav", "10. 설국", "Yorushika"), ("b.wav", "Other", "Someone"), ("c.wav", "설국", "X")];
+        for (file, title, artist) in named {
+            let song = dir.path().join(file);
+            write_wav(&song, 0.2, 440.0);
+            tag(&song, &TestTags { title: Some(title), artist: Some(artist), ..Default::default() });
+        }
+        let mut state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        state.paths.aliases_file = dir.path().join("aliases.json");
+        let tracks = loaded_library(&state).tracks.iter().map(lyrics::track_info).collect();
+        state.lyrics.pass.set_library(tracks);
+        let now = SystemClock.now_ms();
+        let (a, b, c) = (dir.path().join("a.wav"), dir.path().join("b.wav"), dir.path().join("c.wav"));
+        {
+            let mut cache = lock(&state.lyrics.cache);
+            cache.record(&a, Lyrics::None, None, now, false);
+            cache.record(&b, Lyrics::None, None, now, false);
+            cache.record(&c, Lyrics::None, None, now, true);
+        }
+        let row = Alias { en: Some("Snow Country".into()), kr: Some("설국".into()), jp: Some("雪国".into()) };
+
+        apply_aliases(&state, vec![row]).unwrap();
+
+        let cache = lock(&state.lyrics.cache);
+        let needs = |path: &Path| cache.needs_check(path, crate::lyrics::file_stamp(path), now);
+        assert!(needs(&a), "its title is in the new alias");
+        assert!(!needs(&b), "untouched");
+        assert!(!needs(&c), "a person's choice is kept (alias_change_skips_pinned)");
+        assert!(state.lyrics.aliases.read().unwrap().row("雪国").is_some(), "lookups use the new aliases");
+        assert_eq!(crate::aliases::load(&state.paths.aliases_file).len(), 1, "saved");
+    }
+
+    #[test]
+    fn own_lyrics_are_pinned_and_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.wav");
+        write_wav(&song, 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        let id = loaded_library(&state).tracks[0].id;
+
+        let dto = keep_own_lyrics(&state, id, "[00:01.00]First\n[00:02.00]Second").unwrap();
+        assert_eq!((dto.state, dto.source, dto.lines.len()), ("synced", Some("own"), 2));
+        let entry = lock(&state.lyrics.cache).current(&song, crate::lyrics::file_stamp(&song)).cloned().unwrap();
+        assert!(entry.pinned);
+        assert_eq!(entry.source, Some(crate::lyrics::Source::Own));
+
+        assert_eq!(keep_own_lyrics(&state, id, "  \n ").err().as_deref(), Some("Add some lyrics first"));
     }
 }

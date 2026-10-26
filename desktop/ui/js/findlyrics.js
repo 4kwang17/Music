@@ -1,4 +1,5 @@
-// Find lyrics…: search LRCLIB for a song's lyrics and keep the ones picked.
+// Find lyrics…: search LRCLIB for a song's lyrics and keep the ones picked,
+// or keep the person's own (pasted, or from a .lrc file).
 
 import { invoke } from "./api.js";
 import { modal } from "./dialogs.js";
@@ -14,19 +15,66 @@ export function createFindLyrics(root, { onChosen }) {
   const list = $("find-results");
   const preview = $("find-preview");
   const use = $("find-use");
+  const also = $("find-also");
+  const ownText = $("find-own-text");
   const dialog = modal(root, $("find-lyrics-dialog"));
 
   let track = null;
   let results = [];
   let selected = -1;
   let searching = 0;
+  let opened = 0;
+  let own = false;
+
+  const canUse = () => (own ? ownText.value.trim() !== "" : Boolean(results[selected]));
+
+  /** Results (searching LRCLIB) or the person's own lyrics. */
+  function showOwn(on) {
+    own = on;
+    $("find-body").hidden = on;
+    $("find-fields").hidden = on;
+    $("find-own-panel").hidden = !on;
+    $("find-own").hidden = on;
+    also.hidden = on || also.querySelectorAll("button").length === 0;
+    status.textContent = "";
+    use.disabled = !canUse();
+    (on ? ownText : title).focus();
+  }
+
+  /** The song's other names as buttons that search with them. */
+  function showAlso(queries) {
+    also.querySelectorAll("button").forEach((b) => b.remove());
+    for (const q of queries) {
+      const button = Object.assign(document.createElement("button"), {
+        type: "button",
+        className: "button-secondary",
+        textContent: q.artist ? `${q.title} — ${q.artist}` : q.title,
+      });
+      button.addEventListener("click", () => {
+        title.value = q.title;
+        artist.value = q.artist ?? "";
+        search();
+      });
+      also.append(button);
+    }
+    also.hidden = own || queries.length === 0;
+  }
+
+  async function loadAlso(ticket) {
+    try {
+      const queries = await invoke("lyrics_queries", { trackId: track.id });
+      if (ticket === opened) showAlso(queries);
+    } catch {
+      if (ticket === opened) showAlso([]);
+    }
+  }
 
   function select(index) {
     selected = index;
     [...list.children].forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
     const hit = results[index];
     preview.replaceChildren(...(hit?.preview ?? []).map((line) => Object.assign(document.createElement("p"), { textContent: line })));
-    use.disabled = !hit;
+    use.disabled = !canUse();
     list.children[index]?.scrollIntoView({ block: "nearest" });
   }
 
@@ -52,7 +100,7 @@ export function createFindLyrics(root, { onChosen }) {
         return item;
       }),
     );
-    status.textContent = found.length ? "" : "No matches";
+    if (!own) status.textContent = found.length ? "" : "No matches";
     select(found.length ? 0 : -1);
   }
 
@@ -69,7 +117,7 @@ export function createFindLyrics(root, { onChosen }) {
     } catch (error) {
       if (ticket !== searching) return;
       show([]);
-      status.textContent = String(error).includes("off") ? "Lyrics lookup is off" : UNREACHABLE;
+      if (!own) status.textContent = String(error).includes("off") ? "Lyrics lookup is off" : UNREACHABLE;
     }
   }
 
@@ -80,6 +128,28 @@ export function createFindLyrics(root, { onChosen }) {
       onChosen(chosen);
     } catch (error) {
       status.textContent = String(error).includes("reach") ? UNREACHABLE : String(error);
+    }
+  }
+
+  async function keepOwn() {
+    try {
+      const kept = await invoke("own_lyrics", { trackId: track.id, text: ownText.value });
+      dialog.close();
+      onChosen(kept);
+    } catch (error) {
+      status.textContent = String(error);
+    }
+  }
+
+  async function openFile() {
+    try {
+      const text = await invoke("pick_lyrics_file");
+      if (text == null) return;
+      ownText.value = text;
+      status.textContent = "";
+      use.disabled = !canUse();
+    } catch (error) {
+      status.textContent = String(error);
     }
   }
 
@@ -104,7 +174,19 @@ export function createFindLyrics(root, { onChosen }) {
       choose(results[selected].id);
     }
   });
-  use.addEventListener("click", () => results[selected] && choose(results[selected].id));
+  use.addEventListener("click", () => {
+    if (own) {
+      if (canUse()) keepOwn();
+    } else if (results[selected]) {
+      choose(results[selected].id);
+    }
+  });
+  $("find-own").addEventListener("click", () => showOwn(true));
+  $("find-back").addEventListener("click", () => showOwn(false));
+  $("find-open-file").addEventListener("click", openFile);
+  ownText.addEventListener("input", () => {
+    use.disabled = !canUse();
+  });
   $("find-none").addEventListener("click", () => choose(null));
   $("find-cancel").addEventListener("click", () => dialog.close());
 
@@ -115,10 +197,14 @@ export function createFindLyrics(root, { onChosen }) {
       track = next;
       title.value = next.title ?? "";
       artist.value = next.artist ?? "";
+      ownText.value = "";
+      showAlso([]);
+      showOwn(false);
       show([]);
       status.textContent = "";
       dialog.show(title);
       search();
+      loadAlso(++opened);
     },
   };
 }

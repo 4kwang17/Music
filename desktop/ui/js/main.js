@@ -239,6 +239,7 @@ const settings = createSettings(document, {
   onAppearance: chooseAppearance,
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
+  onLookAgain: lookAgainForLyrics,
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
   onMatchVideos: () => matchVideos.open(),
@@ -439,6 +440,16 @@ async function chooseLyricsOnline(on) {
     toast("Couldn't save the Lyrics setting");
   }
   if (on) loadLyrics(state.player?.current ?? null);
+}
+
+/** Look again for songs without lyrics (Settings): the background pass takes them. */
+async function lookAgainForLyrics() {
+  try {
+    settings.showLookAgain(await invoke("look_again_lyrics"));
+  } catch {
+    settings.showLookAgain(null);
+    toast("Couldn't look again");
+  }
 }
 
 /** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */

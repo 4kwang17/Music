@@ -3,44 +3,88 @@
 
 pub mod cache;
 pub mod lrclib;
+pub mod names;
 pub mod pass;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use music_core::Track;
+use music_core::lyrics::Lyrics;
+
+use crate::aliases::{Alias, AliasBook};
 
 pub use cache::{LyricsCache, file_stamp};
-pub use lrclib::{Clock, Found, Lrclib, Source, SystemClock, TrackInfo, find, to_lyrics};
-pub use pass::{LyricsPass, Progress};
+pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find, search_or_text, to_lyrics};
+pub use pass::{Finder, LyricsPass, Progress};
 
 /// Where lyrics are looked up.
 pub const LRCLIB: &str = "https://lrclib.net";
 
-/// The app's lyrics: the cache, the LRCLIB client and the background pass.
+/// The app's lyrics: the cache, the LRCLIB client, the aliases lookups try
+/// and the background pass.
 pub struct Lyricist {
     pub cache: Arc<Mutex<LyricsCache>>,
     pub client: Arc<Lrclib>,
+    pub aliases: Arc<RwLock<AliasBook>>,
     pub pass: LyricsPass,
+}
+
+/// Lookups on LRCLIB with the aliases of the moment.
+pub struct LrclibFinder {
+    pub client: Arc<Lrclib>,
+    pub aliases: Arc<RwLock<AliasBook>>,
+}
+
+impl LrclibFinder {
+    /// The aliases now, so that no lock is held across requests.
+    pub fn book(&self) -> AliasBook {
+        self.aliases.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Finder for LrclibFinder {
+    fn find(&self, t: &TrackInfo, again: bool) -> Result<(Lyrics, Option<Source>), LookupError> {
+        find(&self.client, t, &self.book(), again)
+    }
 }
 
 impl Lyricist {
     pub fn start(
         cache_file: &Path,
         base_url: &str,
+        aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Box<dyn Fn(&Path) + Send>,
     ) -> Lyricist {
         let cache = Arc::new(Mutex::new(LyricsCache::load(cache_file)));
         let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
+        let aliases = Arc::new(RwLock::new(AliasBook::new(&aliases)));
+        let finder = LrclibFinder { client: Arc::clone(&client), aliases: Arc::clone(&aliases) };
         let pass = LyricsPass::start(
             Arc::clone(&cache),
-            client.clone(),
+            Arc::new(finder),
             Arc::new(SystemClock),
             on_progress,
             on_found,
         );
-        Lyricist { cache, client, pass }
+        Lyricist { cache, client, aliases, pass }
+    }
+}
+
+/// A lyrics file's text: UTF-8 (with or without a byte-order mark), or
+/// UTF-16 with one; `None` for anything else.
+pub fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|&pair| unit(pair)).collect();
+        odd.is_empty().then(|| String::from_utf16(&units).ok()).flatten()
+    };
+    match bytes {
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
     }
 }
 
@@ -127,5 +171,20 @@ pub(crate) mod testing {
             }
         });
         (url, seen)
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::decode_text;
+
+    #[test]
+    fn text_files_decode_as_utf8_or_utf16_with_a_mark() {
+        assert_eq!(decode_text(b"[00:01.00]A").as_deref(), Some("[00:01.00]A"));
+        assert_eq!(decode_text(b"\xef\xbb\xbf[00:01.00]A").as_deref(), Some("[00:01.00]A"));
+        assert_eq!(decode_text(&[0xff, 0xfe, 0x00, 0xac]).as_deref(), Some("가"));
+        assert_eq!(decode_text(&[0xfe, 0xff, 0xac, 0x00]).as_deref(), Some("가"));
+        assert_eq!(decode_text(&[0xff, 0xfe]).as_deref(), Some(""));
+        assert_eq!(decode_text(&[0x82, 0xa0]), None, "Shift-JIS");
     }
 }

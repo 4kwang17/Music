@@ -29,6 +29,7 @@ use crate::videomatch::links;
 use crate::videomatch::run::{Suggestion, VideoMatchSummary};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
+use crate::lyrics::names::Names;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -322,7 +323,7 @@ pub struct LyricsDto {
     pub state: &'static str,
     pub lines: Vec<LineDto>,
     pub text: String,
-    /// "file" or "lrclib".
+    /// "file", "lrclib" or "own".
     pub source: Option<&'static str>,
 }
 
@@ -331,6 +332,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
     dto.source = source.map(|s| match s {
         Source::File => "file",
         Source::Lrclib(_) => "lrclib",
+        Source::Own => "own",
     });
     match lyrics {
         Lyrics::Synced { lines } => {
@@ -416,6 +418,7 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
     let client = Arc::clone(&state.lyrics.client);
     let cache = Arc::clone(&state.lyrics.cache);
     let flight = Arc::clone(state.lyrics.pass.in_flight());
+    let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let lookup = track.clone();
     let fetched = tauri::async_runtime::spawn_blocking(move || {
         // The background pass is fetching this song already: use its answer.
@@ -423,7 +426,8 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
             flight.wait(&lookup.path, IN_FLIGHT_WAIT);
             return Ok(());
         }
-        let found = lyrics::find(&client, &lookup);
+        let again = lock(&cache).tried_before(&lookup.path, file_stamp(&lookup.path));
+        let found = lyrics::find(&client, &lookup, &book, again);
         if let Ok((found, source)) = &found {
             let mut cache = lock(&cache);
             cache.record(&lookup.path, found.clone(), source.clone(), SystemClock.now_ms(), false);
@@ -646,7 +650,7 @@ pub async fn search_lyrics(
         return Err("Lyrics lookup is off".into());
     }
     let client = Arc::clone(&state.lyrics.client);
-    let search = move || client.search(&title, artist.as_deref());
+    let search = move || lyrics::search_or_text(&client, &title, artist.as_deref());
     let results = tauri::async_runtime::spawn_blocking(search)
         .await
         .map_err(|e| e.to_string())?
@@ -654,6 +658,43 @@ pub async fn search_lyrics(
     let mut results: Vec<FoundDto> = results.iter().map(found_dto).collect();
     closest_first(&mut results, duration_ms);
     Ok(results)
+}
+
+/// One of a song's other names, for Find lyrics…'s Also try.
+#[derive(Serialize)]
+pub struct QueryDto {
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// The song's other names to search Find lyrics… with (names.rs).
+#[tauri::command]
+pub fn lyrics_queries(state: State<'_, AppState>, track_id: TrackId) -> Result<Vec<QueryDto>, String> {
+    let track = backend::track_info(&state, track_id).ok_or(GONE)?;
+    let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let names = Names::of(&track.title, track.artist.as_deref(), &book);
+    Ok(names.other_names().into_iter().map(|(title, artist)| QueryDto { title, artist }).collect())
+}
+
+/// Keep the person's own lyrics (pasted, or from a .lrc file) for the song.
+#[tauri::command]
+pub fn own_lyrics(app: AppHandle, track_id: TrackId, text: String) -> Result<LyricsDto, String> {
+    let dto = backend::keep_own_lyrics(&app.state::<AppState>(), track_id, &text)?;
+    let _ = app.emit("lyrics-changed", LyricsChanged { track_id });
+    Ok(dto)
+}
+
+/// Pick a .lrc or .txt file and give its text (none when cancelled).
+#[tauri::command]
+pub async fn pick_lyrics_file(app: AppHandle) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file().add_filter("Lyrics", &["lrc", "txt"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(path) = dialog.blocking_pick_file().and_then(|file| file.into_path().ok()) else { return Ok(None) };
+    let unreadable = || "Couldn't read that file as text".to_string();
+    let bytes = std::fs::read(&path).map_err(|_| unreadable())?;
+    lyrics::decode_text(&bytes).map(Some).ok_or_else(unreadable)
 }
 
 /// Keep these lyrics for the song (or none, with `lrclib_id` null); never
@@ -703,6 +744,19 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
     Ok(settings_dto(&state))
+}
+
+/// Look up every song without lyrics again (not ones the person chose
+/// "No lyrics" for); returns how many.
+#[tauri::command]
+pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let paths = backend::loaded_library(&state).tracks.iter().map(|t| t.path.clone()).collect();
+        state.lyrics.pass.recheck(paths)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Match videos: the YouTube videos to match and the matched ones.
@@ -783,13 +837,11 @@ pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
     aliases::load(&state.paths.aliases_file)
 }
 
-/// Save every alias (the Edit aliases dialog's rows): checked, then saved;
-/// what was saved comes back.
+/// Save every alias (the Edit aliases dialog's rows): checked, then saved and
+/// used for lyrics lookups; what was saved comes back.
 #[tauri::command]
 pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
-    let rows = aliases::check(rows)?;
-    aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
-    Ok(rows)
+    backend::apply_aliases(&state, rows)
 }
 
 /// Scan the music folder again without stopping the music.

@@ -9,10 +9,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use music_core::lyrics::{Lyrics, parse_lrc, read_embedded};
 use serde::{Deserialize, Serialize};
 
+use super::names::{Names, Query, is_instrumental};
+use crate::aliases::AliasBook;
+
 /// LRCLIB asks for at most a request a second or so; the whole app shares this.
 const MIN_INTERVAL: Duration = Duration::from_millis(1000);
 /// How far a match's length may be from the song's.
 const LENGTH_TOLERANCE_S: f64 = 3.0;
+/// A result within the length counts when its title or artist is this close.
+const GOOD_NAME: f64 = 0.5;
+/// A result of another length counts when its title and artist are this close.
+const OFF_LENGTH_TITLE: f64 = 0.8;
+const OFF_LENGTH_ARTIST: f64 = 0.5;
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// LRCLIB answers "busy, retry in a moment" now and then.
 const BUSY_RETRY: Duration = Duration::from_secs(2);
@@ -32,6 +40,8 @@ pub struct TrackInfo {
 pub enum Source {
     File,
     Lrclib(u64),
+    /// Pasted or opened by the person (Find lyrics… → Your own lyrics…).
+    Own,
 }
 
 /// One LRCLIB entry.
@@ -147,13 +157,22 @@ impl Lrclib {
         }
     }
 
-    pub fn search(&self, title: &str, artist: Option<&str>) -> Result<Vec<Found>, LookupError> {
-        let mut query = vec![("track_name", title.to_string())];
-        if let Some(artist) = artist {
-            query.push(("artist_name", artist.to_string()));
-        }
+    /// Entries by title and artist, or by free text.
+    pub fn search(&self, query: &Query) -> Result<Vec<Found>, LookupError> {
+        let query = match query {
+            Query::Fields { title, artist } => {
+                let mut query = vec![("track_name", title.clone())];
+                if let Some(artist) = artist {
+                    query.push(("artist_name", artist.clone()));
+                }
+                query
+            }
+            Query::Text(text) => vec![("q", text.clone())],
+        };
         match self.request("/api/search", &query)? {
             (200, body) => parse(&body),
+            // A query LRCLIB refuses finds nothing; it isn't worth asking again.
+            (status, _) if (400..500).contains(&status) && status != 429 => Ok(Vec::new()),
             (status, _) => Err(LookupError::Server(status)),
         }
     }
@@ -212,60 +231,104 @@ pub fn to_lyrics(found: &Found) -> Lyrics {
     }
 }
 
-/// `title` without one trailing "(…)", "[…]" or " - …" part, if it has one.
-pub fn clean_title(title: &str) -> Option<String> {
-    let title = title.trim();
-    let cut = if let Some(stripped) = title.strip_suffix(')') {
-        stripped.rfind('(')
-    } else if let Some(stripped) = title.strip_suffix(']') {
-        stripped.rfind('[')
-    } else {
-        title.rfind(" - ")
-    }?;
-    let cleaned = title[..cut].trim();
-    (!cleaned.is_empty()).then(|| cleaned.to_string())
+/// Find lyrics…'s search: by title and artist, else (with an artist) by
+/// the free text "artist title".
+pub fn search_or_text(client: &Lrclib, title: &str, artist: Option<&str>) -> Result<Vec<Found>, LookupError> {
+    let artist = artist.map(str::trim).filter(|a| !a.is_empty());
+    let found = client.search(&Query::Fields { title: title.to_string(), artist: artist.map(str::to_string) })?;
+    match artist {
+        Some(artist) if found.is_empty() => client.search(&Query::Text(format!("{artist} {title}"))),
+        _ => Ok(found),
+    }
 }
 
-/// The best search result for `t`: within 3 s of its length (any length when
-/// it has none), with lyrics, synced first, then the closest length.
-fn best(results: Vec<Found>, t: &TrackInfo) -> Option<Found> {
-    let length_s = t.duration_ms.map(|ms| ms as f64 / 1000.0);
-    let off = |f: &Found| match (length_s, f.duration_s) {
+/// How far a result's length is from the song's, in seconds: 0 when the song
+/// has no length, infinite when the result has none.
+fn length_gap(found: &Found, duration_ms: Option<u64>) -> f64 {
+    match (duration_ms.map(|ms| ms as f64 / 1000.0), found.duration_s) {
         (Some(want), Some(have)) => (want - have).abs(),
         (Some(_), None) => f64::INFINITY,
         (None, _) => 0.0,
-    };
-    results
-        .into_iter()
-        .filter(|f| off(f) <= LENGTH_TOLERANCE_S && to_lyrics(f) != Lyrics::None)
-        .min_by(|a, b| {
-            let synced = |f: &Found| matches!(to_lyrics(f), Lyrics::Synced { .. });
-            synced(b).cmp(&synced(a)).then(off(a).total_cmp(&off(b)))
-        })
+    }
 }
 
-/// A song's lyrics: from its file, else LRCLIB by exact match, then by
-/// search, then by search with a cleaned title. `(None, None)` when none.
-pub fn find(client: &Lrclib, t: &TrackInfo) -> Result<(Lyrics, Option<Source>), LookupError> {
+/// A search's good pick, and its closest off-length one (with its gap in seconds).
+type Picks = (Option<Found>, Option<(f64, Found)>);
+
+/// The best of a search's results: a good one (within 3 s and named alike:
+/// synced first, then the closest length), and the closest off-length one
+/// whose names match well.
+fn pick(results: Vec<Found>, names: &Names, duration_ms: Option<u64>) -> Picks {
+    let synced = |f: &Found| matches!(to_lyrics(f), Lyrics::Synced { .. });
+    let (mut good, mut off) = (Vec::<(f64, Found)>::new(), Vec::<(f64, Found)>::new());
+    // The song's own title has vocals (find returns earlier otherwise): an
+    // "(Off Vocal)" entry never stands in for it.
+    let usable = |f: &Found| to_lyrics(f) != Lyrics::None && !is_instrumental(&f.title);
+    for found in results.into_iter().filter(usable) {
+        let gap = length_gap(&found, duration_ms);
+        let (title, artist) = (names.title_match(&found.title), names.artist_match(&found.artist));
+        if gap <= LENGTH_TOLERANCE_S && (title >= GOOD_NAME || artist >= GOOD_NAME) {
+            good.push((gap, found));
+        } else if title >= OFF_LENGTH_TITLE && artist >= OFF_LENGTH_ARTIST && !found.instrumental {
+            // Another version's "instrumental" says nothing about this one.
+            off.push((gap, found));
+        }
+    }
+    let good = good
+        .into_iter()
+        .min_by(|(gap_a, a), (gap_b, b)| synced(b).cmp(&synced(a)).then(gap_a.total_cmp(gap_b)))
+        .map(|(_, f)| f);
+    (good, off.into_iter().min_by(|(a, _), (b, _)| a.total_cmp(b)))
+}
+
+/// Lyrics from a version of another length: their words, without times.
+fn without_times(lyrics: Lyrics) -> Lyrics {
+    match lyrics {
+        Lyrics::Synced { lines } => {
+            let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+            Lyrics::Plain { text }
+        }
+        other => other,
+    }
+}
+
+/// A song's lyrics: from its file; none for a title without vocals; else
+/// LRCLIB by exact match, then by searches under other names (names.rs),
+/// stopping at the first good result. `again` (the song was looked up
+/// before with these tags) skips the exact match and the as-tagged search.
+/// `(None, None)` when nothing is found.
+pub fn find(client: &Lrclib, t: &TrackInfo, book: &AliasBook, again: bool) -> Result<(Lyrics, Option<Source>), LookupError> {
     if let Some(lyrics) = read_embedded(&t.path) {
         return Ok((lyrics, Some(Source::File)));
     }
+    if is_instrumental(&t.title) {
+        return Ok((Lyrics::Instrumental, None));
+    }
     let found = |f: Found| Ok((to_lyrics(&f), Some(Source::Lrclib(f.id))));
-    if t.duration_ms.is_some()
+    if !again
+        && t.duration_ms.is_some()
         && let Some(f) = client.get(t)?
         && to_lyrics(&f) != Lyrics::None
     {
         return found(f);
     }
-    if let Some(f) = best(client.search(&t.title, t.artist.as_deref())?, t) {
-        return found(f);
+    let names = Names::of(&t.title, t.artist.as_deref(), book);
+    let mut off_length: Option<(f64, Found)> = None;
+    for query in names.searches().into_iter().skip(usize::from(again)) {
+        let (good, off) = pick(client.search(&query)?, &names, t.duration_ms);
+        if let Some(f) = good {
+            return found(f);
+        }
+        if let Some((gap, f)) = off
+            && off_length.as_ref().is_none_or(|(best, _)| gap < *best)
+        {
+            off_length = Some((gap, f));
+        }
     }
-    if let Some(cleaned) = clean_title(&t.title)
-        && let Some(f) = best(client.search(&cleaned, t.artist.as_deref())?, t)
-    {
-        return found(f);
+    match off_length {
+        Some((_, f)) => Ok((without_times(to_lyrics(&f)), Some(Source::Lrclib(f.id)))),
+        None => Ok((Lyrics::None, None)),
     }
-    Ok((Lyrics::None, None))
 }
 
 #[cfg(test)]
@@ -273,6 +336,7 @@ mod tests {
     use music_core::testutil::{TestTags, tag, write_wav};
 
     use super::*;
+    use crate::aliases::{Alias, AliasBook};
     use crate::lyrics::testing::{FakeClock, fake_server};
 
     fn track(title: &str, duration_ms: Option<u64>) -> TrackInfo {
@@ -367,7 +431,7 @@ mod tests {
         let (url, requests) = fake_server(vec![]);
         let client = Lrclib::new(&url, FakeClock::new());
         let t = TrackInfo { path, ..track("Song", Some(200_000)) };
-        let found = find(&client, &t).unwrap();
+        let found = find(&client, &t, &AliasBook::default(), false).unwrap();
         assert_eq!(found, (Lyrics::Plain { text: "from file".into() }, Some(Source::File)));
         assert!(requests.lock().unwrap().is_empty());
     }
@@ -378,7 +442,7 @@ mod tests {
         let results = format!("[{a},{b},{c}]");
         let (url, requests) = fake_server(vec![(404, "{}".into()), (200, results)]);
         let client = Lrclib::new(&url, FakeClock::new());
-        let (lyrics, source) = find(&client, &track("Song", Some(200_000))).unwrap();
+        let (lyrics, source) = find(&client, &track("Song", Some(200_000)), &AliasBook::default(), false).unwrap();
         assert_eq!(source, Some(Source::Lrclib(2)));
         assert!(matches!(lyrics, Lyrics::Synced { .. }));
         assert!(requests.lock().unwrap()[1].starts_with("GET /api/search?"));
@@ -390,13 +454,9 @@ mod tests {
         let answers = vec![(404, "{}".into()), (200, "[]".into()), (200, found)];
         let (url, requests) = fake_server(answers);
         let client = Lrclib::new(&url, FakeClock::new());
-        let (_, source) = find(&client, &track("Song (feat. X)", Some(200_000))).unwrap();
+        let (_, source) = find(&client, &track("Song (feat. X)", Some(200_000)), &AliasBook::default(), false).unwrap();
         assert_eq!(source, Some(Source::Lrclib(9)));
         assert!(requests.lock().unwrap()[2].contains("track_name=Song&"));
-        assert_eq!(clean_title("Song (feat. X)").as_deref(), Some("Song"));
-        assert_eq!(clean_title("Song [Remastered 2011]").as_deref(), Some("Song"));
-        assert_eq!(clean_title("Song - Live").as_deref(), Some("Song"));
-        assert_eq!(clean_title("Song"), None);
     }
 
     #[test]
@@ -410,16 +470,180 @@ mod tests {
 
     #[test]
     fn find_nothing_and_instrumental() {
-        let (url, _) = fake_server(vec![(404, "{}".into()), (200, "[]".into())]);
+        let (url, _) = fake_server(vec![(404, "{}".into()), (200, "[]".into()), (200, "[]".into())]);
         let client = Lrclib::new(&url, FakeClock::new());
-        assert_eq!(find(&client, &track("Song", Some(200_000))), Ok((Lyrics::None, None)));
+        assert_eq!(find(&client, &track("Song", Some(200_000)), &AliasBook::default(), false), Ok((Lyrics::None, None)));
 
         let quiet = r#"{"id":4,"trackName":"Song","artistName":"Artist","albumName":null,
             "duration":200,
             "instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#;
         let (url, _) = fake_server(vec![(200, quiet.into())]);
         let client = Lrclib::new(&url, FakeClock::new());
-        let found = find(&client, &track("Song", Some(200_000))).unwrap();
+        let found = find(&client, &track("Song", Some(200_000)), &AliasBook::default(), false).unwrap();
         assert_eq!(found, (Lyrics::Instrumental, Some(Source::Lrclib(4))));
+    }
+
+    /// An LRCLIB entry with these names and two lines ("A", "B"), synced or not.
+    fn named(id: u64, title: &str, artist: &str, duration: f64, synced: bool) -> String {
+        let synced = if synced { r#""[00:01.00]A\n[00:02.00]B""# } else { "null" };
+        let names = format!(r#""trackName":"{title}","artistName":"{artist}","albumName":null"#);
+        let lyrics = format!(r#""plainLyrics":"A\nB","syncedLyrics":{synced}"#);
+        format!(r#"{{"id":{id},{names},"duration":{duration},"instrumental":false,{lyrics}}}"#)
+    }
+
+    fn named_track(title: &str, artist: &str, duration_ms: u64) -> TrackInfo {
+        TrackInfo { artist: Some(artist.into()), album: None, ..track(title, Some(duration_ms)) }
+    }
+
+    fn yorushika_book() -> AliasBook {
+        let row = |en: &str, kr: &str, jp: &str| Alias { en: Some(en.into()), kr: Some(kr.into()), jp: Some(jp.into()) };
+        AliasBook::new(&[row("Yorushika", "요루시카", "ヨルシカ"), row("Snow Country", "설국", "雪国")])
+    }
+
+    fn list(entries: &[String]) -> (u16, String) {
+        (200, format!("[{}]", entries.join(",")))
+    }
+
+    #[test]
+    fn a_miss_as_tagged_then_a_hit_with_the_first_artist() {
+        let t = named_track("Transparent Palette", "Aqu3ra, Hatsune Miku", 180_000);
+        let hit = named(5, "Transparent Palette", "Aqu3ra", 180.0, false);
+        let (url, requests) = fake_server(vec![(404, "{}".into()), list(&[]), list(&[hit])]);
+        let (lyrics, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(5)));
+        assert_eq!(lyrics, Lyrics::Plain { text: "A\nB".into() });
+        let third = requests.lock().unwrap()[2].clone();
+        assert!(third.contains("artist_name=Aqu3ra") && !third.contains("Hatsune"), "{third}");
+    }
+
+    #[test]
+    fn a_hit_through_an_alias() {
+        let t = named_track("10. 설국", "Yorushika", 288_000);
+        let hit = named(6, "雪国", "ヨルシカ", 288.0, true);
+        let answers = vec![(404, "{}".into()), list(&[]), list(&[]), list(&[hit])];
+        let (url, requests) = fake_server(answers);
+        let (lyrics, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &yorushika_book(), false).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(6)));
+        assert!(matches!(lyrics, Lyrics::Synced { .. }));
+        let fourth = requests.lock().unwrap()[3].clone();
+        assert!(fourth.contains("track_name=%E9%9B%AA%E5%9B%BD"), "{fourth}"); // 雪国
+    }
+
+    #[test]
+    fn a_hit_only_by_free_text() {
+        let t = named_track("UIKOUSEN", "Shigure Ui", 266_000);
+        let hit = named(7, "UIKOUSEN", "Ui Shigure", 265.0, false);
+        let (url, requests) = fake_server(vec![(404, "{}".into()), list(&[]), list(&[hit])]);
+        let (_, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(7)));
+        let third = requests.lock().unwrap()[2].clone();
+        assert!(third.starts_with("GET /api/search?q="), "{third}");
+    }
+
+    #[test]
+    fn off_length_name_match_is_kept_as_plain() {
+        let t = named_track("Love is War", "Supercell", 188_000);
+        let results =
+            [named(3, "Love is War", "ryo (supercell)", 238.0, true), named(2, "Love is War", "supercell", 236.0, true)];
+        let (url, _) = fake_server(vec![(404, "{}".into()), list(&results), list(&results)]);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(found, (Lyrics::Plain { text: "A\nB".into() }, Some(Source::Lrclib(2))));
+    }
+
+    #[test]
+    fn a_good_pick_beats_an_earlier_off_length_one() {
+        let t = named_track("Song (Live)", "Artist", 200_000);
+        let off = named(1, "Song", "Artist", 260.0, true);
+        let good = named(2, "Song", "Artist", 200.0, false);
+        let (url, requests) = fake_server(vec![(404, "{}".into()), list(&[off]), list(&[good])]);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(found, (Lyrics::Plain { text: "A\nB".into() }, Some(Source::Lrclib(2))));
+        assert_eq!(requests.lock().unwrap().len(), 3, "the ladder stops at a good pick");
+    }
+
+    #[test]
+    fn a_same_length_result_with_an_unrelated_name_is_refused() {
+        let wrong = named(8, "Completely Different", "Someone Else", 200.0, true);
+        let answers = vec![(404, "{}".into()), list(std::slice::from_ref(&wrong)), list(&[wrong])];
+        let (url, _) = fake_server(answers);
+        let t = track("Song", Some(200_000));
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
+        assert_eq!(found, Ok((Lyrics::None, None)));
+    }
+
+    #[test]
+    fn instrumental_titles_send_nothing() {
+        let (url, requests) = fake_server(vec![]);
+        let t = track("Unravel - Tokyo Ghoul OP [Piano]", Some(248_000));
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
+        assert_eq!(found, Ok((Lyrics::Instrumental, None)));
+        assert!(requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn at_most_five_requests_and_three_when_again() {
+        let t = named_track("10. 설국 (Live)", "Yorushika, n-buna", 200_000);
+        let mut answers = vec![(404, "{}".to_string())];
+        answers.extend((0..4).map(|_| list(&[])));
+        let (url, requests) = fake_server(answers);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &yorushika_book(), false);
+        assert_eq!(found, Ok((Lyrics::None, None)));
+        assert_eq!(requests.lock().unwrap().len(), 5);
+
+        let (url, requests) = fake_server((0..3).map(|_| list(&[])).collect());
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &yorushika_book(), true);
+        assert_eq!(found, Ok((Lyrics::None, None)));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests.iter().all(|r| r.starts_with("GET /api/search?")), "{requests:?}");
+        assert!(!requests[0].contains("Live"), "the as-tagged search was sent before: {}", requests[0]);
+    }
+
+    #[test]
+    fn an_error_midway_fails_the_lookup() {
+        let t = named_track("Song (Live)", "Artist", 200_000);
+        let (url, _) = fake_server(vec![(404, "{}".into()), list(&[]), (500, "{}".into())]);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
+        assert_eq!(found, Err(LookupError::Server(500)));
+    }
+
+    #[test]
+    fn search_falls_back_to_free_text() {
+        let hit = named(4, "Song", "Artist", 200.0, true);
+        let (url, requests) = fake_server(vec![list(&[]), list(&[hit])]);
+        let found = search_or_text(&Lrclib::new(&url, FakeClock::new()), "Song", Some("Artist")).unwrap();
+        assert_eq!(found.iter().map(|f| f.id).collect::<Vec<_>>(), [4]);
+        let second = requests.lock().unwrap()[1].clone();
+        assert!(second.starts_with("GET /api/search?q=Artist"), "{second}");
+
+        let (url, requests) = fake_server(vec![list(&[])]);
+        assert!(search_or_text(&Lrclib::new(&url, FakeClock::new()), "Song", None).unwrap().is_empty());
+        assert_eq!(requests.lock().unwrap().len(), 1, "no free text without an artist");
+    }
+
+    /// An LRCLIB entry flagged instrumental.
+    fn instrumental(id: u64, title: &str, artist: &str, duration: f64) -> String {
+        let names = format!(r#""trackName":"{title}","artistName":"{artist}","albumName":null"#);
+        format!(r#"{{"id":{id},{names},"duration":{duration},"instrumental":true,"plainLyrics":null,"syncedLyrics":null}}"#)
+    }
+
+    #[test]
+    fn an_instrumental_entry_never_stands_in_for_a_sung_song() {
+        // A TV-size song: a same-length "Off Vocal" entry and the full song flagged instrumental.
+        let t = named_track("Song (TV Size Ver.)", "Artist", 90_000);
+        let results = [instrumental(1, "Song (Off Vocal)", "Artist", 90.0), instrumental(2, "Song", "Artist", 240.0)];
+        let answers = vec![(404, "{}".into()), list(&results), list(&results), list(&results)];
+        let (url, _) = fake_server(answers);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
+        assert_eq!(found, Ok((Lyrics::None, None)));
+    }
+
+    #[test]
+    fn a_refused_search_counts_as_no_results() {
+        let t = named_track("Song (Live)", "Artist", 200_000);
+        let hit = named(3, "Song", "Artist", 200.0, true);
+        let (url, _) = fake_server(vec![(404, "{}".into()), (400, "{}".into()), list(&[hit])]);
+        let (_, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(3)), "the next step still runs");
     }
 }

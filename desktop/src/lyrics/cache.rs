@@ -14,6 +14,9 @@ use super::Source;
 /// A song whose lookup found nothing is tried again after this long.
 pub const RECHECK_NONE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const VERSION: u32 = 1;
+/// The lookup that wrote an entry; "none" found by an older one is looked up
+/// again once (it tries fewer names).
+pub const FINDER_VERSION: u32 = 2;
 
 /// What is known about one song's lyrics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +30,9 @@ pub struct Entry {
     /// Chosen by the person: never replaced automatically.
     pub pinned: bool,
     pub checked_at_ms: u64,
+    /// The lookup version (FINDER_VERSION) that wrote it; 0 before versions.
+    #[serde(default)]
+    pub finder: u32,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -102,9 +108,25 @@ impl LyricsCache {
             return false;
         }
         let (mtime_ms, size) = file_stamp(path).unwrap_or((0, 0));
-        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms };
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder: FINDER_VERSION };
         self.entries.insert(path.to_path_buf(), entry);
         true
+    }
+
+    /// Look a "none" song up again (not one the person chose, and not one
+    /// already waiting for a check); it keeps showing no lyrics meanwhile.
+    pub fn put_back(&mut self, path: &Path, stamp: Option<(u64, u64)>, now_ms: u64) -> bool {
+        if !self.tried_before(path, stamp) || self.needs_check(path, stamp, now_ms) {
+            return false;
+        }
+        // As if an older lookup wrote it: looked up again, skipping what was tried.
+        self.entries.get_mut(path).map(|e| e.finder = 0).is_some()
+    }
+
+    /// Whether the song was looked up with its current tags and nothing was
+    /// found (and the person didn't choose that).
+    pub fn tried_before(&self, path: &Path, stamp: Option<(u64, u64)>) -> bool {
+        self.current(path, stamp).is_some_and(|e| !e.pinned && e.lyrics == Lyrics::None)
     }
 
     /// Whether the song should be looked up (again).
@@ -113,7 +135,7 @@ impl LyricsCache {
             None => true,
             Some(e) if e.pinned => false,
             Some(e) if e.lyrics == Lyrics::None => {
-                now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
+                e.finder < FINDER_VERSION || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
             }
             Some(_) => false,
         }
@@ -136,6 +158,7 @@ mod tests {
             source: None,
             pinned: false,
             checked_at_ms,
+            finder: FINDER_VERSION,
         }
     }
 
@@ -220,5 +243,50 @@ mod tests {
         assert_eq!(size, 5);
         assert!(mtime > 0);
         assert_eq!(file_stamp(&dir.path().join("missing")), None);
+    }
+
+    #[test]
+    fn an_old_cache_without_finder_reads_and_rechecks_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lyrics-cache.json");
+        let (none_song, plain_song) = (dir.path().join("a.flac"), dir.path().join("b.flac"));
+        fs::write(&none_song, b"a").unwrap();
+        fs::write(&plain_song, b"b").unwrap();
+        let (none_stamp, plain_stamp) = (file_stamp(&none_song).unwrap(), file_stamp(&plain_song).unwrap());
+        let mut old = serde_json::json!({ "version": 1, "entries": {} });
+        for (song, lyrics, stamp) in [(&none_song, Lyrics::None, none_stamp), (&plain_song, plain(), plain_stamp)] {
+            let mut value = serde_json::to_value(entry(lyrics, stamp, DAY_MS)).unwrap();
+            value.as_object_mut().unwrap().remove("finder");
+            old["entries"][song.to_string_lossy().as_ref()] = value;
+        }
+        fs::write(&file, old.to_string()).unwrap();
+
+        let mut cache = LyricsCache::load(&file);
+        assert_eq!(cache.get(&none_song).map(|e| e.finder), Some(0));
+        assert!(cache.needs_check(&none_song, Some(none_stamp), 2 * DAY_MS), "an old none is looked up again");
+        assert!(!cache.needs_check(&plain_song, Some(plain_stamp), 2 * DAY_MS), "found lyrics are kept");
+
+        cache.record(&none_song, Lyrics::None, None, 2 * DAY_MS, false);
+        assert_eq!(cache.get(&none_song).map(|e| e.finder), Some(FINDER_VERSION));
+        assert!(!cache.needs_check(&none_song, Some(none_stamp), 3 * DAY_MS));
+        assert!(cache.needs_check(&none_song, Some(none_stamp), 33 * DAY_MS));
+    }
+
+    #[test]
+    fn pinned_none_is_never_put_back() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let (pinned, found, none) = (PathBuf::from("a.flac"), PathBuf::from("b.flac"), PathBuf::from("c.flac"));
+        cache.put(pinned.clone(), Entry { pinned: true, ..entry(Lyrics::None, (1, 2), DAY_MS) });
+        cache.put(found.clone(), entry(plain(), (1, 2), DAY_MS));
+        cache.put(none.clone(), entry(Lyrics::None, (1, 2), DAY_MS));
+        let now = 2 * DAY_MS;
+        assert!(!cache.put_back(&pinned, Some((1, 2)), now));
+        assert!(!cache.put_back(&found, Some((1, 2)), now));
+        assert!(!cache.put_back(Path::new("missing.flac"), Some((1, 2)), now));
+        assert!(!cache.needs_check(&none, Some((1, 2)), now));
+        assert!(cache.put_back(&none, Some((1, 2)), now));
+        assert!(cache.needs_check(&none, Some((1, 2)), now), "put back for a check");
+        assert!(cache.get(&none).is_some_and(|e| e.lyrics == Lyrics::None), "still shows no lyrics meanwhile");
+        assert!(!cache.put_back(&none, Some((1, 2)), now), "already waiting for a check");
     }
 }

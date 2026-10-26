@@ -5,9 +5,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use icu_normalizer::ComposingNormalizerBorrowed;
 use music_core::{Library, TrackId};
 
+use crate::textmatch::{nfkc_lower, similarity, words_only};
 use crate::youtube::jobs::youtube_id;
 
 /// A song may be this much shorter than its video (intros, outros)...
@@ -35,16 +35,6 @@ pub struct VideoInfo {
 pub struct Candidate {
     pub id: TrackId,
     pub score: f64,
-}
-
-fn nfkc_lower(text: &str) -> String {
-    ComposingNormalizerBorrowed::new_nfkc().normalize(text).to_lowercase()
-}
-
-/// Letters and digits only, in words separated by single spaces.
-fn words_only(text: &str) -> String {
-    let spaced: String = text.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `text` (already lower case) without bracketed parts that hold a noise word.
@@ -95,37 +85,6 @@ pub fn channel_hint(folder_name: &str) -> String {
     let name = name.strip_suffix(" - Topic").unwrap_or(name).trim();
     let name = name.strip_suffix(" Official").unwrap_or(name);
     words_only(&nfkc_lower(name))
-}
-
-/// 0–1: the better of shared words (Jaccard) and shared character pairs
-/// (Dice), so names in scripts without spaces compare by their characters.
-pub fn similarity(a: &str, b: &str) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    if a == b {
-        return 1.0;
-    }
-    let words_a: HashSet<&str> = a.split(' ').collect();
-    let words_b: HashSet<&str> = b.split(' ').collect();
-    let jaccard = words_a.intersection(&words_b).count() as f64 / words_a.union(&words_b).count() as f64;
-    let pairs = |s: &str| -> Vec<(char, char)> {
-        let chars: Vec<char> = s.chars().filter(|c| *c != ' ').collect();
-        chars.windows(2).map(|w| (w[0], w[1])).collect()
-    };
-    let (pairs_a, mut pairs_b) = (pairs(a), pairs(b));
-    let total = pairs_a.len() + pairs_b.len();
-    if total == 0 {
-        return jaccard;
-    }
-    let mut shared = 0;
-    for pair in &pairs_a {
-        if let Some(i) = pairs_b.iter().position(|p| p == pair) {
-            pairs_b.swap_remove(i);
-            shared += 1;
-        }
-    }
-    jaccard.max(2.0 * shared as f64 / total as f64)
 }
 
 /// 1 at the video's length, falling to 0 at the window's edge; `None` when
@@ -205,15 +164,6 @@ mod tests {
     fn channels_lose_topic_and_official() {
         assert_eq!(channel_hint("Yorushika - Topic"), "yorushika");
         assert_eq!(channel_hint("ヨルシカ n-buna Official"), "ヨルシカ n buna");
-    }
-
-    #[test]
-    fn similarity_counts_words_and_characters() {
-        assert_eq!(similarity("haru", "haru"), 1.0);
-        assert_eq!(similarity("忘れてください", "忘れてください"), 1.0);
-        assert!(similarity("忘れてください", "忘れて") >= 0.5);
-        assert_eq!(similarity("설국", "忘れてください"), 0.0);
-        assert_eq!(similarity("", "haru"), 0.0);
     }
 
     #[test]

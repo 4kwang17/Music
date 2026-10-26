@@ -1655,6 +1655,56 @@ img:not([hidden]) + .cover-placeholder {
   margin-right: auto;
 }
 
+.find-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 10px;
+}
+
+.find-also-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.find-also .button-secondary {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-own {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 8px;
+  height: 300px;
+}
+
+.find-own textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.find-own textarea:focus {
+  border-color: var(--accent);
+}
+
+.find-own-tools {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .link-button {
   padding: 0;
   color: var(--accent);
