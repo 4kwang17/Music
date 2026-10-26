@@ -41,6 +41,7 @@ pub fn peaks(samples: &[f32]) -> [Vec<Peak>; 4] {
     let mut written = 0usize;
     let mut bands: [Vec<Peak>; 4] = Default::default();
     let at = |pos: usize, k: i64| (pos as i64 + k).rem_euclid(RING as i64) as usize;
+    // ln(max(x, 1/64)), as SongRec's Python version and shazamio have it.
     let mag = |x: f32| x.max(1.0 / 64.0).ln() * 1477.3 + 6144.0;
     let mut buf = vec![Complex::new(0f32, 0f32); WINDOW];
     for chunk in samples.as_chunks::<HOP>().0 {

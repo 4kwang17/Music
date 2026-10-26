@@ -117,8 +117,8 @@ impl Lyricist {
         let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
         let shazam = Shazam::new(shazam_url, Arc::new(SystemClock));
         // A file that can't be decoded is a song that can't be recognized.
-        let recognize: Recognize = Arc::new(move |path| match crate::audio16k::samples_16k(path) {
-            Ok(samples) => shazam::recognize(&shazam, &samples),
+        let recognize: Recognize = Arc::new(move |t: &TrackInfo| match crate::audio16k::snippets_16k(&t.path, t.duration_ms) {
+            Ok(snippets) => shazam::recognize(&shazam, &snippets),
             Err(_) => Ok(None),
         });
         let recognizer = Recognizer::start(Parts {

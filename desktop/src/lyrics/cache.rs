@@ -54,6 +54,10 @@ pub struct Recognition {
     pub artist: Option<String>,
     pub at_ms: u64,
     pub fitted: bool,
+    /// Whether the lyrics stored are the ones found under this name (not
+    /// chosen or found by the tags since): only then is it credited.
+    #[serde(default)]
+    pub credited: bool,
 }
 
 /// A song recognized as nothing, or as a song without lyrics, is tried again after this long.
@@ -143,8 +147,15 @@ impl LyricsCache {
         // What Shazam heard stays while the file does; a lookup under the tag
         // names that finds nothing leaves the recognized song's lyrics alone.
         let same_file = self.entries.get(path).filter(|e| (e.mtime_ms, e.size) == (mtime_ms, size));
-        let recognized = same_file.and_then(|e| e.recognized.clone());
-        if !pinned && lyrics == Lyrics::None && same_file.is_some_and(|e| e.lyrics != Lyrics::None && recognized_name(e)) {
+        let recognized = same_file.and_then(|e| e.recognized.clone()).map(|r| Recognition { credited: false, ..r });
+        let keeps = !pinned && lyrics == Lyrics::None && same_file.is_some_and(|e| e.lyrics != Lyrics::None && recognized_name(e));
+        if keeps {
+            // Checked all the same: not looked up again until a recheck is due.
+            let lrc = sidecar::foreign_stamp(path);
+            if let Some(e) = self.entries.get_mut(path) {
+                e.lrc = lrc;
+                e.checked_at_ms = now_ms;
+            }
             return false;
         }
         // Without NetEase the lookup was the LRCLIB one only: NetEase is still owed.
@@ -275,9 +286,9 @@ impl LyricsCache {
     }
 }
 
-/// Whether Shazam named the song.
+/// Whether the song's lyrics are the ones found under the name Shazam heard.
 fn recognized_name(e: &Entry) -> bool {
-    e.recognized.as_ref().is_some_and(|r| r.title.is_some())
+    e.recognized.as_ref().is_some_and(|r| r.credited && r.title.is_some())
 }
 
 /// Plain lyrics found on LRCLIB (not chosen by the person).
@@ -567,7 +578,7 @@ mod tests {
     }
 
     fn heard(title: &str, at_ms: u64) -> Recognition {
-        Recognition { title: Some(title.into()), artist: Some("ITZY".into()), at_ms, fitted: true }
+        Recognition { title: Some(title.into()), artist: Some("ITZY".into()), at_ms, fitted: true, credited: true }
     }
 
     #[test]
@@ -580,7 +591,7 @@ mod tests {
         assert!(!cache.to_recognize(&song, stamp, 0), "not before the lookup");
         cache.record(&song, Lyrics::None, None, 0, false);
         assert!(cache.to_recognize(&song, stamp, 0));
-        assert!(cache.mark_recognized(&song, Recognition { title: None, artist: None, at_ms: 0, fitted: false }));
+        assert!(cache.mark_recognized(&song, Recognition { title: None, artist: None, at_ms: 0, fitted: false, credited: false }));
         assert!(!cache.to_recognize(&song, stamp, 29 * DAY_MS));
         assert!(cache.to_recognize(&song, stamp, 31 * DAY_MS));
         cache.record(&song, Lyrics::None, None, 0, true);
@@ -626,5 +637,32 @@ mod tests {
         let entry: Entry = serde_json::from_str(old).unwrap();
         assert_eq!(entry.recognized, None);
         assert!(!serde_json::to_string(&entry).unwrap().contains("recognized"), "left out while unset");
+    }
+
+    #[test]
+    fn lyrics_chosen_later_end_the_credit() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("rip.opus");
+        fs::write(&song, b"x").unwrap();
+        let stamp = file_stamp(&song);
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, Lyrics::None, None, 0, false);
+        cache.record_recognized(&song, plain(), Some(Source::Lrclib(9)), heard("LOCO", 1), 1);
+        // Find lyrics…: the person picks other lyrics for a wrong match.
+        cache.record(&song, plain(), Some(Source::Lrclib(10)), 2, true);
+        let kept = cache.recognized(&song, stamp).unwrap();
+        assert_eq!((kept.title.as_deref(), kept.credited), (Some("LOCO"), false), "the name stays for Find lyrics…, the credit goes");
+    }
+
+    #[test]
+    fn a_refused_none_still_counts_as_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("rip.opus");
+        fs::write(&song, b"x").unwrap();
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, Lyrics::None, None, 0, false);
+        cache.record_recognized(&song, plain(), None, heard("LOCO", 1), 1);
+        assert!(!cache.record(&song, Lyrics::None, None, 50, false));
+        assert_eq!(cache.get(&song).unwrap().checked_at_ms, 50);
     }
 }

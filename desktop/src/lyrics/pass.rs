@@ -238,12 +238,13 @@ impl LyricsPass {
         self.shared.progress(&self.shared.state())
     }
 
-    /// Whether the pass has looked every song up (or is off), asked from elsewhere.
+    /// Whether the pass is off or has walked the whole library (songs it
+    /// skipped, taken by the app meanwhile, don't hold it up), asked from elsewhere.
     pub fn idle(&self) -> crate::recognize::PassIdle {
         let shared = Arc::clone(&self.shared);
         Arc::new(move || {
             let state = shared.state();
-            !state.enabled || state.pending == 0
+            !state.enabled || (state.cursor >= state.tracks.len() && state.priority.is_empty())
         })
     }
 
@@ -651,5 +652,20 @@ mod tests {
         s.cache.lock().unwrap().set_netease(true);
         s.pass.refresh();
         wait_for("a for NetEase", || s.finder.calls().len() == 1);
+    }
+
+    #[test]
+    fn idle_once_the_walk_is_done_even_if_a_song_was_taken_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = setup(dir.path(), FakeFinder::default());
+        let tracks = songs(dir.path(), &["a", "b"]);
+        // The app is fetching b itself (the song on screen), and never stores it here.
+        assert!(s.pass.in_flight().begin(&tracks[1].path));
+        let idle = s.pass.idle();
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        wait_for("a's lookup", || s.finder.calls() == vec![tracks[0].path.clone()]);
+        wait_for("the walk's end", || idle());
+        assert_eq!(s.pass.progress().checked, 1, "b still counts as unchecked");
     }
 }

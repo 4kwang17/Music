@@ -13,14 +13,84 @@ pub const RATE: usize = 16_000;
 /// How long a snippet is, and how long a song must be for three of them.
 const SNIPPET: usize = 10 * RATE;
 const THREE_SNIPPETS: usize = 20 * RATE;
+/// The most of a song whose length isn't known that is decoded, in seconds.
+const LONGEST_DECODED_S: usize = 30 * 60;
 
-/// The song at `path` in mono at 16 kHz.
+/// Up to `frames` frames of `source`, mixed to mono as they're decoded.
+fn mono(source: impl Iterator<Item = f32>, channels: usize, frames: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    let (mut sum, mut taken) = (0f32, 0);
+    for sample in source {
+        sum += sample;
+        taken += 1;
+        if taken == channels {
+            out.push(sum / channels as f32);
+            (sum, taken) = (0.0, 0);
+            if out.len() >= frames {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The song at `path` in mono at 16 kHz (at most its first 30 minutes).
+#[cfg(test)]
 pub fn samples_16k(path: &Path) -> Result<Vec<f32>, String> {
     let source = open_source(path)?;
     let channels = usize::from(source.channels().get());
     let rate = source.sample_rate().get() as usize;
-    let interleaved: Vec<f32> = source.collect();
-    let mono: Vec<f32> = interleaved.chunks(channels).map(|frame| frame.iter().sum::<f32>() / frame.len() as f32).collect();
+    resample(mono(source, channels, LONGEST_DECODED_S * rate), rate)
+}
+
+/// The snippets of the song at `path` (see `snippets`), each as its start
+/// in seconds and its 16 kHz mono samples. Only the snippets are kept as the
+/// song is decoded, so a long file costs no more memory than a short one.
+pub fn snippets_16k(path: &Path, duration_ms: Option<u64>) -> Result<Vec<(f64, Vec<f32>)>, String> {
+    let source = open_source(path)?;
+    let channels = usize::from(source.channels().get());
+    let rate = source.sample_rate().get() as usize;
+    let Some(ms) = duration_ms.or_else(|| source.total_duration().map(|d| d.as_millis() as u64)) else {
+        return Ok(windows_of(&resample(mono(source, channels, LONGEST_DECODED_S * rate), rate)?));
+    };
+    let ranges = snippets((ms * RATE as u64 / 1000) as usize);
+    let native = |i: usize| i * rate / RATE;
+    let end = ranges.last().map_or(0, |r| native(r.1));
+    let mut windows: Vec<Vec<f32>> = vec![Vec::new(); ranges.len()];
+    let (mut frame, mut sum, mut taken) = (0usize, 0f32, 0);
+    for sample in source {
+        sum += sample;
+        taken += 1;
+        if taken < channels {
+            continue;
+        }
+        let value = sum / channels as f32;
+        (sum, taken) = (0.0, 0);
+        for (window, (a, b)) in windows.iter_mut().zip(&ranges) {
+            if (native(*a)..native(*b)).contains(&frame) {
+                window.push(value);
+            }
+        }
+        frame += 1;
+        if frame >= end {
+            break;
+        }
+    }
+    ranges
+        .iter()
+        .zip(windows)
+        .filter(|(_, window)| !window.is_empty())
+        .map(|((a, _), window)| Ok((*a as f64 / RATE as f64, resample(window, rate)?)))
+        .collect()
+}
+
+/// The snippets of 16 kHz samples already in memory.
+pub fn windows_of(samples: &[f32]) -> Vec<(f64, Vec<f32>)> {
+    snippets(samples.len()).into_iter().map(|(a, b)| (a as f64 / RATE as f64, samples[a..b].to_vec())).collect()
+}
+
+/// Mono samples at `rate` resampled to 16 kHz.
+fn resample(mono: Vec<f32>, rate: usize) -> Result<Vec<f32>, String> {
     if rate == RATE || mono.is_empty() {
         return Ok(mono);
     }
@@ -81,5 +151,27 @@ mod tests {
     #[test]
     fn a_25_s_song_has_three_that_overlap() {
         assert_eq!(snippets(16_000 * 25), vec![(20_000, 180_000), (120_000, 280_000), (220_000, 380_000)]);
+    }
+
+    #[test]
+    fn only_the_snippets_are_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.wav");
+        write_wav(&song, 60.0, 440.0);
+        for duration in [Some(60_000), None] {
+            let windows = snippets_16k(&song, duration).unwrap();
+            let starts: Vec<f64> = windows.iter().map(|(at, _)| *at).collect();
+            assert_eq!(starts, vec![10.0, 25.0, 40.0], "{duration:?}");
+            for (_, samples) in &windows {
+                assert!((159_000..=161_000).contains(&samples.len()), "{}", samples.len());
+                assert!(samples.iter().fold(0f32, |m, s| m.max(s.abs())) > 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn windows_of_samples_in_memory() {
+        let windows = windows_of(&vec![0.5; 16_000 * 200]);
+        assert_eq!(windows.iter().map(|(at, w)| (*at, w.len())).collect::<Vec<_>>(), vec![(45.0, 160_000), (95.0, 160_000), (145.0, 160_000)]);
     }
 }

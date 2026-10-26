@@ -379,7 +379,7 @@ pub fn state_dto(track_id: TrackId, state: &'static str) -> LyricsDto {
 
 /// "LOCO — ITZY": the name Shazam heard the song as, when lyrics were found under it.
 pub fn recognized_credit(entry: &lyrics::cache::Entry) -> Option<String> {
-    let heard = entry.recognized.as_ref()?;
+    let heard = entry.recognized.as_ref().filter(|h| h.credited)?;
     let title = heard.title.as_deref().filter(|_| entry.lyrics != Lyrics::None && entry.source != Some(Source::Own))?;
     Some(match heard.artist.as_deref() {
         Some(artist) => format!("{title} — {artist}"),
@@ -390,8 +390,10 @@ pub fn recognized_credit(entry: &lyrics::cache::Entry) -> Option<String> {
 /// Find lyrics…'s queries: the name Shazam heard first, then the song's other names.
 pub fn queries_with(heard: Option<&lyrics::cache::Recognition>, others: Vec<(String, Option<String>)>) -> Vec<QueryDto> {
     let heard = heard.and_then(|h| h.title.clone().map(|title| (title, h.artist.clone())));
+    let key = |(title, artist): &(String, Option<String>)| (title.to_lowercase(), artist.as_deref().map(str::to_lowercase));
     let first = heard.clone().into_iter();
-    first.chain(others.into_iter().filter(|q| Some(q) != heard.as_ref())).map(|(title, artist)| QueryDto { title, artist }).collect()
+    let others = others.into_iter().filter(|q| heard.as_ref().is_none_or(|h| key(h) != key(q)));
+    first.chain(others).map(|(title, artist)| QueryDto { title, artist }).collect()
 }
 
 /// An LRCLIB search result for Find lyrics.
@@ -1281,7 +1283,7 @@ mod tests {
             checked_at_ms: 0,
             finder: 3,
             lrc: None,
-            recognized: Some(crate::lyrics::cache::Recognition { title: Some("LOCO".into()), artist: Some("ITZY".into()), at_ms: 0, fitted: true }),
+            recognized: Some(crate::lyrics::cache::Recognition { title: Some("LOCO".into()), artist: Some("ITZY".into()), at_ms: 0, fitted: true, credited: true }),
         }
     }
 
@@ -1292,6 +1294,9 @@ mod tests {
         assert_eq!(recognized_credit(&heard_entry(Lyrics::None, None)), None, "nothing found under it");
         let own = heard_entry(Lyrics::Plain { text: "a".into() }, Some(Source::Own));
         assert_eq!(recognized_credit(&own), None, "the person's own lyrics");
+        let mut other = found.clone();
+        other.recognized.as_mut().unwrap().credited = false;
+        assert_eq!(recognized_credit(&other), None, "lyrics from elsewhere since");
         let nothing = crate::lyrics::cache::Entry { recognized: None, ..found };
         assert_eq!(recognized_credit(&nothing), None);
     }
@@ -1299,7 +1304,7 @@ mod tests {
     #[test]
     fn find_lyrics_tries_the_recognized_name_first() {
         let heard = heard_entry(Lyrics::None, None).recognized.unwrap();
-        let others = vec![("Loco".to_string(), None), ("LOCO".to_string(), Some("ITZY".to_string()))];
+        let others = vec![("Loco".to_string(), None), ("loco".to_string(), Some("itzy".to_string()))];
         let queries = queries_with(Some(&heard), others);
         let names: Vec<(String, Option<String>)> = queries.into_iter().map(|q| (q.title, q.artist)).collect();
         assert_eq!(names, vec![("LOCO".into(), Some("ITZY".into())), ("Loco".into(), None)]);

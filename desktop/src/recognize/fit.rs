@@ -69,7 +69,7 @@ pub fn to_file(lyrics: Lyrics, fit: Option<(f64, f64)>, length_ms: Option<u64>) 
         })
         .collect();
     if lines.is_empty() {
-        return Lyrics::None;
+        return without_times(lyrics);
     }
     Lyrics::Synced { lines }
 }
@@ -122,6 +122,11 @@ mod tests {
     fn lines_outside_the_file_are_dropped() {
         let Lyrics::Synced { lines } = to_file(synced(&[5.0, 20.0, 200.0]), Some((1.0, 10.0)), Some(150_000)) else { panic!() };
         assert_eq!(lines.iter().map(|l| l.at_ms).collect::<Vec<_>>(), vec![10_000]);
+    }
+
+    #[test]
+    fn no_line_in_the_file_gives_plain() {
+        assert_eq!(to_file(synced(&[300.0]), Some((1.0, 0.0)), Some(100_000)), Lyrics::Plain { text: "at 300".into() });
     }
 
     #[test]

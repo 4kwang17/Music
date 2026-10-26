@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::signature;
-use crate::audio16k::{RATE, snippets};
+use crate::audio16k::RATE;
 use crate::lyrics::{Clock, LookupError};
 
 /// At least this long between two requests.
@@ -102,6 +102,10 @@ fn read_answer(text: &str) -> Result<Heard, LookupError> {
     let odd = || LookupError::Network("Shazam answered in an unknown shape".into());
     let answer: Value = serde_json::from_str(text).map_err(|_| odd())?;
     let matches = answer.get("matches").and_then(Value::as_array).ok_or_else(odd)?;
+    // An empty answer that asks to come back later is Shazam being busy.
+    if matches.is_empty() && answer.get("retryms").is_some() {
+        return Err(LookupError::Network("Shazam asked to try again later".into()));
+    }
     let Some(first) = matches.first() else { return Ok(Heard::NoMatch) };
     let track = answer.get("track").ok_or_else(odd)?;
     let name = |key: &str| track.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
@@ -119,14 +123,14 @@ fn same_song(a: &Hit, b: &Hit) -> bool {
 /// A recognized song, with a `(file s, original s)` pair per snippet that named it.
 pub type Recognized = Option<(Hit, Vec<(f64, f64)>)>;
 
-/// The song the snippets of `samples` are, with a `(file s, original s)` pair
-/// per snippet that named it: the song two snippets agree on, or the only one
-/// recognized. Snippets that disagree recognize nothing.
-pub fn recognize(shazam: &Shazam, samples: &[f32]) -> Result<Recognized, LookupError> {
+/// The song these snippets (start s, 16 kHz samples) are, with a `(file s,
+/// original s)` pair per snippet that named it: the song two snippets agree
+/// on, or the only one recognized. Snippets that disagree recognize nothing.
+pub fn recognize(shazam: &Shazam, snippets: &[(f64, Vec<f32>)]) -> Result<Recognized, LookupError> {
     let mut hits: Vec<(f64, Hit)> = Vec::new();
-    for (start, end) in snippets(samples.len()) {
-        if let Heard::Hit(hit) = shazam.identify(&samples[start..end])? {
-            hits.push((start as f64 / RATE as f64, hit));
+    for (start, samples) in snippets {
+        if let Heard::Hit(hit) = shazam.identify(samples)? {
+            hits.push((*start, hit));
         }
     }
     let agreed = hits.iter().find(|(_, a)| hits.iter().filter(|(_, b)| same_song(a, b)).count() >= 2);
@@ -144,6 +148,7 @@ mod tests {
     use std::f32::consts::PI;
 
     use super::*;
+    use crate::audio16k::windows_of;
     use crate::lyrics::testing::{FakeClock, fake_server};
 
     /// `secs` of plucked 1 kHz notes, one a second.
@@ -193,6 +198,12 @@ mod tests {
     }
 
     #[test]
+    fn retry_later_is_not_a_no_match() {
+        let (url, _) = fake_server(vec![(200, r#"{"matches":[],"retryms":12000}"#.into())]);
+        assert!(Shazam::new(&url, FakeClock::new()).identify(&plucked(10)).is_err());
+    }
+
+    #[test]
     fn nothing_is_sent_without_peaks() {
         let (url, seen) = fake_server(vec![no_match()]);
         assert_eq!(Shazam::new(&url, FakeClock::new()).identify(&vec![0.0; 160_000]).unwrap(), Heard::NoMatch);
@@ -204,7 +215,7 @@ mod tests {
         let (url, seen) = fake_server(vec![hit("LOCO", "ITZY", 60.0), hit("Loco ", "itzy", 110.0), hit("Other", "B", 5.0)]);
         let clock = FakeClock::new();
         let shazam = Shazam::new(&url, clock.clone());
-        let (song, pairs) = recognize(&shazam, &plucked(200)).unwrap().unwrap();
+        let (song, pairs) = recognize(&shazam, &windows_of(&plucked(200))).unwrap().unwrap();
         assert_eq!(song.title, "LOCO");
         assert_eq!(pairs, vec![(45.0, 60.0), (95.0, 110.0)]);
         assert_eq!(seen.lock().unwrap().len(), 3);
@@ -214,13 +225,13 @@ mod tests {
     #[test]
     fn disagreeing_snippets_are_not_recognized() {
         let (url, _) = fake_server(vec![hit("A", "X", 1.0), hit("B", "Y", 2.0), hit("C", "Z", 3.0)]);
-        assert_eq!(recognize(&Shazam::new(&url, FakeClock::new()), &plucked(200)).unwrap(), None);
+        assert_eq!(recognize(&Shazam::new(&url, FakeClock::new()), &windows_of(&plucked(200))).unwrap(), None);
     }
 
     #[test]
     fn one_hit_alone_is_the_song() {
         let (url, _) = fake_server(vec![no_match(), hit("LOCO", "ITZY", 100.0), no_match()]);
-        let (song, pairs) = recognize(&Shazam::new(&url, FakeClock::new()), &plucked(200)).unwrap().unwrap();
+        let (song, pairs) = recognize(&Shazam::new(&url, FakeClock::new()), &windows_of(&plucked(200))).unwrap().unwrap();
         assert_eq!((song.title.as_str(), pairs), ("LOCO", vec![(95.0, 100.0)]));
     }
 
@@ -235,7 +246,7 @@ mod tests {
         for line in list.lines().filter(|l| !l.trim().is_empty()) {
             let (kind, path) = line.split_once('\t').unwrap();
             let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
-            let samples = match crate::audio16k::samples_16k(std::path::Path::new(path)) {
+            let samples = match crate::audio16k::snippets_16k(std::path::Path::new(path), None) {
                 Ok(s) => s,
                 Err(e) => {
                     println!("{kind}\t{name}\tDECODE {e}");

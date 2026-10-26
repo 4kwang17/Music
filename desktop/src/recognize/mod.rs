@@ -21,7 +21,7 @@ use shazam::Recognized;
 use shazam::Hit;
 
 /// What a song is, from its audio: the song and its `(file s, original s)` pairs.
-pub type Recognize = Arc<dyn Fn(&Path) -> Result<Recognized, LookupError> + Send + Sync>;
+pub type Recognize = Arc<dyn Fn(&TrackInfo) -> Result<Recognized, LookupError> + Send + Sync>;
 /// Whether the lyrics pass has nothing left to look up.
 pub type PassIdle = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -37,6 +37,8 @@ struct State {
     /// No requests before this time (after a failure), and the next pause.
     paused_until_ms: u64,
     pause_ms: u64,
+    /// Bumped by every change (library, switch, poke): a worker about to wait looks again.
+    generation: u64,
 }
 
 struct Shared {
@@ -81,7 +83,9 @@ impl Shared {
         }
         let now = self.clock.now_ms();
         tracks.into_iter().find(|t| {
-            let wanted = self.cache().to_recognize(&t.path, (self.stat)(&t.path), now);
+            // The file is looked at without the cache held.
+            let stamp = (self.stat)(&t.path);
+            let wanted = self.cache().to_recognize(&t.path, stamp, now);
             wanted && self.in_flight.begin(&t.path)
         })
     }
@@ -90,10 +94,10 @@ impl Shared {
     /// service failed (nothing is stored then).
     fn handle(&self, t: &TrackInfo) -> bool {
         let now = self.clock.now_ms();
-        let (hit, pairs) = match (self.recognize)(&t.path) {
+        let (hit, pairs) = match (self.recognize)(t) {
             Ok(Some(found)) => found,
             Ok(None) => {
-                let nothing = Recognition { title: None, artist: None, at_ms: now, fitted: false };
+                let nothing = Recognition { title: None, artist: None, at_ms: now, fitted: false, credited: false };
                 let mut cache = self.cache();
                 cache.mark_recognized(&t.path, nothing);
                 let _ = cache.save();
@@ -104,6 +108,10 @@ impl Shared {
                 return false;
             }
         };
+        // A switch turned off meanwhile: no lookup, nothing stored.
+        if !self.state().enabled {
+            return true;
+        }
         let heard = TrackInfo { path: t.path.clone(), title: hit.title.clone(), artist: Some(hit.artist.clone()), album: None, duration_ms: None };
         let (lyrics, source) = match self.finder.find(&heard, Tried::Fresh) {
             Ok(found) => found,
@@ -116,7 +124,7 @@ impl Shared {
         let lyrics = fit::to_file(lyrics, timing, t.duration_ms);
         let fitted = timing.is_some() && matches!(lyrics, Lyrics::Synced { .. });
         let found = lyrics != Lyrics::None;
-        let mark = Recognition { title: Some(hit.title), artist: Some(hit.artist), at_ms: now, fitted };
+        let mark = Recognition { title: Some(hit.title), artist: Some(hit.artist), at_ms: now, fitted, credited: found };
         {
             let mut cache = self.cache();
             cache.record_recognized(&t.path, lyrics, source, mark, now);
@@ -149,7 +157,7 @@ pub struct Parts {
 
 impl Recognizer {
     pub fn start(parts: Parts) -> Recognizer {
-        let state = State { tracks: Vec::new(), enabled: false, paused_until_ms: 0, pause_ms: FIRST_PAUSE_MS };
+        let state = State { tracks: Vec::new(), enabled: false, paused_until_ms: 0, pause_ms: FIRST_PAUSE_MS, generation: 0 };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
             wake: Condvar::new(),
@@ -183,6 +191,7 @@ impl Recognizer {
 
     /// Look for work now (the lyrics pass finished, say).
     pub fn poke(&self) {
+        self.shared.state().generation += 1;
         self.shared.wake.notify_all();
     }
 
@@ -194,9 +203,13 @@ impl Recognizer {
 
 fn run(shared: &Shared) {
     loop {
+        let seen = shared.state().generation;
         let Some(t) = shared.next() else {
             let state = shared.state();
-            let _ = shared.wake.wait_timeout(state, LOOK_AGAIN).unwrap_or_else(PoisonError::into_inner);
+            // A change since `next` looked: look again at once.
+            if state.generation == seen {
+                let _ = shared.wake.wait_timeout(state, LOOK_AGAIN).unwrap_or_else(PoisonError::into_inner);
+            }
             continue;
         };
         let ok = shared.handle(&t);
