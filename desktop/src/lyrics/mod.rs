@@ -22,7 +22,7 @@ use netease::Netease;
 use sidecar::{SidecarSweep, Sidecars};
 
 pub use cache::{LyricsCache, file_stamp};
-pub use find::{Tried, find};
+pub use find::{Tried, find, without_times};
 pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, search_or_text, to_lyrics};
 pub use pass::{Finder, LyricsPass, Progress};
 
