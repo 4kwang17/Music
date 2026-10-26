@@ -20,8 +20,46 @@ pub struct Alias {
 }
 
 impl Alias {
-    fn names(&self) -> impl Iterator<Item = &String> {
+    pub fn names(&self) -> impl Iterator<Item = &String> {
         [&self.en, &self.kr, &self.jp].into_iter().flatten()
+    }
+
+    /// The name in `lang` ("en", "kr" or "jp"), if it has one.
+    pub fn get(&self, lang: &str) -> Option<&str> {
+        match lang {
+            "en" => self.en.as_deref(),
+            "kr" => self.kr.as_deref(),
+            "jp" => self.jp.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// The aliases as the backend looks names up: a whole name gives its row.
+#[derive(Clone, Debug, Default)]
+pub struct AliasBook {
+    rows: Vec<Alias>,
+    by_name: HashMap<String, usize>,
+}
+
+impl AliasBook {
+    pub fn new(rows: &[Alias]) -> AliasBook {
+        let mut by_name = HashMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            for name in row.names() {
+                by_name.entry(name_key(name.trim())).or_insert(i);
+            }
+        }
+        AliasBook { rows: rows.to_vec(), by_name }
+    }
+
+    /// The row `name` (as a whole) is in.
+    pub fn row(&self, name: &str) -> Option<&Alias> {
+        self.by_name.get(&name_key(name.trim())).map(|&i| &self.rows[i])
+    }
+
+    pub fn rows(&self) -> &[Alias] {
+        &self.rows
     }
 }
 
@@ -54,7 +92,7 @@ pub fn save(file: &Path, rows: &[Alias]) -> io::Result<()> {
 }
 
 /// A name for comparing: case and Unicode composition don't count.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     ComposingNormalizerBorrowed::new_nfc().normalize(name).to_lowercase()
 }
 

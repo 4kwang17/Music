@@ -3,6 +3,7 @@
 
 pub mod cache;
 pub mod lrclib;
+pub mod names;
 pub mod pass;
 
 use std::path::Path;
