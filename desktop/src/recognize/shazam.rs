@@ -102,10 +102,6 @@ fn read_answer(text: &str) -> Result<Heard, LookupError> {
     let odd = || LookupError::Network("Shazam answered in an unknown shape".into());
     let answer: Value = serde_json::from_str(text).map_err(|_| odd())?;
     let matches = answer.get("matches").and_then(Value::as_array).ok_or_else(odd)?;
-    // An empty answer that asks to come back later is Shazam being busy.
-    if matches.is_empty() && answer.get("retryms").is_some() {
-        return Err(LookupError::Network("Shazam asked to try again later".into()));
-    }
     let Some(first) = matches.first() else { return Ok(Heard::NoMatch) };
     let track = answer.get("track").ok_or_else(odd)?;
     let name = |key: &str| track.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
@@ -198,9 +194,10 @@ mod tests {
     }
 
     #[test]
-    fn retry_later_is_not_a_no_match() {
-        let (url, _) = fake_server(vec![(200, r#"{"matches":[],"retryms":12000}"#.into())]);
-        assert!(Shazam::new(&url, FakeClock::new()).identify(&plucked(10)).is_err());
+    fn a_retry_hint_with_no_matches_is_no_match() {
+        // Shazam's ordinary "no match" carries a retry hint too (seen on the real library).
+        let (url, _) = fake_server(vec![(200, r#"{"matches":[],"retryms":12000,"tagid":"x"}"#.into())]);
+        assert_eq!(Shazam::new(&url, FakeClock::new()).identify(&plucked(10)).unwrap(), Heard::NoMatch);
     }
 
     #[test]
