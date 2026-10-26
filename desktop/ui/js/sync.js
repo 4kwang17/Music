@@ -3,8 +3,15 @@
 
 /** Re-tapping starts the song this long before the line above. */
 const LEAD_MS = 3000;
-const STAMP = /^\[(\d+):(\d+(?:\.\d+)?)\]/;
-const TAG = /^\[[a-z]+:[^\]]*\]$/i;
+/** `[mm:ss]`, `[mm:ss.xx]` or `[mm:ss:xx]`, as parse_lrc (core/src/lyrics.rs) reads them. */
+const STAMP = /^\[(\d+):(\d+)(?:[.:](\d+))?\]/;
+/** `[offset:+500]`: every time is that many ms earlier. */
+const OFFSET = /^\[offset:\s*([+-]?\d+)\s*\]$/i;
+/** A line that is only a bracket: a tag (`[ar:…]`) or a section header (`[Chorus]`), not sung. */
+const BRACKETED = /^\[[^\]]*\]$/;
+
+const stampMs = (stamp) =>
+  Number(stamp[1]) * 60000 + Number(stamp[2]) * 1000 + (stamp[3] ? Math.round(Number(`0.${stamp[3]}`) * 1000) : 0);
 
 /** "0:42.15": minutes, seconds and hundredths. */
 export function formatStamp(ms) {
@@ -20,18 +27,20 @@ function lrcStamp(ms) {
   return `[${minutes.padStart(2, "0")}:${rest}]`;
 }
 
-/** Lines to time from text: blank lines and LRC tags dropped, a line's first time stamp kept. */
+/** Lines to time from text: blank lines, tags and section headers dropped, a line's first time stamp kept (with the offset applied). */
 export function fromText(text) {
+  const rows = String(text ?? "").split(/\r?\n/).map((row) => row.trim());
+  const offset = rows.map((row) => OFFSET.exec(row)).find(Boolean);
+  const shift = offset ? Number(offset[1]) : 0;
   const lines = [];
-  for (const raw of String(text ?? "").split(/\r?\n/)) {
-    let line = raw.trim();
-    if (!line || TAG.test(line)) continue;
+  for (let line of rows) {
+    if (!line || (BRACKETED.test(line) && !STAMP.test(line))) continue;
     let atMs = null;
     for (let stamp = STAMP.exec(line); stamp; stamp = STAMP.exec(line)) {
-      atMs ??= Number(stamp[1]) * 60000 + Math.round(Number(stamp[2]) * 1000);
+      atMs ??= Math.max(0, stampMs(stamp) - shift);
       line = line.slice(stamp[0].length).trimStart();
     }
-    if (line) lines.push({ text: line, atMs });
+    if (line && !BRACKETED.test(line)) lines.push({ text: line, atMs });
   }
   return lines;
 }
@@ -54,11 +63,14 @@ export function createSync(lines) {
   return {
     lines: () => all.map((l) => ({ ...l })),
     next: () => next,
-    /** The next line starts at `ms`; later lines timed before it lose their time. */
+    /** The next line starts at `ms`; lines that would now be out of order lose their time. */
     tap(ms) {
       if (next >= all.length) return;
       all[next].atMs = ms;
-      for (const later of all.slice(next + 1)) if (later.atMs != null && later.atMs < ms) later.atMs = null;
+      all.forEach((line, i) => {
+        if (line.atMs == null || i === next) return;
+        if ((i < next && line.atMs > ms) || (i > next && line.atMs < ms)) line.atMs = null;
+      });
       next += 1;
     },
     /** The line before next loses its time and is next again. */
@@ -71,7 +83,7 @@ export function createSync(lines) {
     retapFrom(index) {
       next = Math.max(0, Math.min(index, all.length - 1));
     },
-    complete: () => all.length > 0 && all.every((l) => l.atMs != null),
+    complete: () => all.length > 0 && all.every((l, i) => l.atMs != null && (i === 0 || l.atMs >= all[i - 1].atMs)),
     /** Where the song should play from: a little before the closest timed line above next. */
     startMs() {
       for (let i = Math.min(next, all.length) - 1; i >= 0; i--) {

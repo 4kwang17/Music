@@ -98,3 +98,20 @@ test("startMs opens a text with some times at the first untimed line", () => {
   assert.equal(s.next(), 1);
   assert.equal(s.startMs(), 7000);
 });
+
+test("a tap earlier than a line above clears it, so times never go backwards", () => {
+  const s = createSync(fromText("[00:10.00]a\n[00:20.00]b\n[00:30.00]c\n[00:40.00]d"));
+  s.retapFrom(2);
+  s.tap(18000); // the song starts 3 s before b's 20 s: c lands before b
+  assert.deepEqual(times(s), [10000, null, 18000, 40000]);
+  assert.equal(s.complete(), false);
+});
+
+test("fromText drops section headers, reads colon stamps and applies the offset", () => {
+  const lines = fromText("[Verse 1]\n[offset:+500]\n[00:05:00]a\n[Chorus]\n[00:10.5]b\n(echo)");
+  assert.deepEqual(lines, [
+    { text: "a", atMs: 4500 },
+    { text: "b", atMs: 10000 },
+    { text: "(echo)", atMs: null },
+  ]);
+});

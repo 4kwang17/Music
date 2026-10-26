@@ -144,7 +144,8 @@ export function createFindLyrics(root, { onChosen, player }) {
         return item;
       }),
     );
-    syncLines.children[Math.min(next, syncLines.children.length - 1)]?.scrollIntoView({ block: "nearest" });
+    // Centered, so the lines after it can be read ahead.
+    syncLines.children[Math.min(next, syncLines.children.length - 1)]?.scrollIntoView({ block: "center" });
     use.disabled = !canUse();
   }
 
@@ -355,8 +356,7 @@ export function createFindLyrics(root, { onChosen, player }) {
       dialog.close();
       return;
     }
-    // Cancel leaves the sync step and drops its taps.
-    sync = null;
+    // Cancel leaves the sync step like Esc: the taps stay until the dialog closes.
     showSync(false);
   });
 
