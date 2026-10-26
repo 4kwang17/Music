@@ -29,6 +29,7 @@ use crate::videomatch::links;
 use crate::videomatch::run::{Suggestion, VideoMatchSummary};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
+use crate::lyrics::names::Query;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -416,6 +417,7 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
     let client = Arc::clone(&state.lyrics.client);
     let cache = Arc::clone(&state.lyrics.cache);
     let flight = Arc::clone(state.lyrics.pass.in_flight());
+    let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let lookup = track.clone();
     let fetched = tauri::async_runtime::spawn_blocking(move || {
         // The background pass is fetching this song already: use its answer.
@@ -423,7 +425,8 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
             flight.wait(&lookup.path, IN_FLIGHT_WAIT);
             return Ok(());
         }
-        let found = lyrics::find(&client, &lookup);
+        let again = lock(&cache).tried_before(&lookup.path, file_stamp(&lookup.path));
+        let found = lyrics::find(&client, &lookup, &book, again);
         if let Ok((found, source)) = &found {
             let mut cache = lock(&cache);
             cache.record(&lookup.path, found.clone(), source.clone(), SystemClock.now_ms(), false);
@@ -646,7 +649,7 @@ pub async fn search_lyrics(
         return Err("Lyrics lookup is off".into());
     }
     let client = Arc::clone(&state.lyrics.client);
-    let search = move || client.search(&title, artist.as_deref());
+    let search = move || client.search(&Query::Fields { title, artist });
     let results = tauri::async_runtime::spawn_blocking(search)
         .await
         .map_err(|e| e.to_string())?

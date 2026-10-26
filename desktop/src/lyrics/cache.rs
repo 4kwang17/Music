@@ -107,6 +107,12 @@ impl LyricsCache {
         true
     }
 
+    /// Whether the song was looked up with its current tags and nothing was
+    /// found (and the person didn't choose that).
+    pub fn tried_before(&self, path: &Path, stamp: Option<(u64, u64)>) -> bool {
+        self.current(path, stamp).is_some_and(|e| !e.pinned && e.lyrics == Lyrics::None)
+    }
+
     /// Whether the song should be looked up (again).
     pub fn needs_check(&self, path: &Path, stamp: Option<(u64, u64)>, now_ms: u64) -> bool {
         match self.current(path, stamp) {

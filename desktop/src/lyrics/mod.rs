@@ -7,41 +7,68 @@ pub mod names;
 pub mod pass;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use music_core::Track;
+use music_core::lyrics::Lyrics;
+
+use crate::aliases::{Alias, AliasBook};
 
 pub use cache::{LyricsCache, file_stamp};
-pub use lrclib::{Clock, Found, Lrclib, Source, SystemClock, TrackInfo, find, to_lyrics};
-pub use pass::{LyricsPass, Progress};
+pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find, to_lyrics};
+pub use pass::{Finder, LyricsPass, Progress};
 
 /// Where lyrics are looked up.
 pub const LRCLIB: &str = "https://lrclib.net";
 
-/// The app's lyrics: the cache, the LRCLIB client and the background pass.
+/// The app's lyrics: the cache, the LRCLIB client, the aliases lookups try
+/// and the background pass.
 pub struct Lyricist {
     pub cache: Arc<Mutex<LyricsCache>>,
     pub client: Arc<Lrclib>,
+    pub aliases: Arc<RwLock<AliasBook>>,
     pub pass: LyricsPass,
+}
+
+/// Lookups on LRCLIB with the aliases of the moment.
+pub struct LrclibFinder {
+    pub client: Arc<Lrclib>,
+    pub aliases: Arc<RwLock<AliasBook>>,
+}
+
+impl LrclibFinder {
+    /// The aliases now, so that no lock is held across requests.
+    pub fn book(&self) -> AliasBook {
+        self.aliases.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Finder for LrclibFinder {
+    fn find(&self, t: &TrackInfo, again: bool) -> Result<(Lyrics, Option<Source>), LookupError> {
+        find(&self.client, t, &self.book(), again)
+    }
 }
 
 impl Lyricist {
     pub fn start(
         cache_file: &Path,
         base_url: &str,
+        aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Box<dyn Fn(&Path) + Send>,
     ) -> Lyricist {
         let cache = Arc::new(Mutex::new(LyricsCache::load(cache_file)));
         let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
+        let aliases = Arc::new(RwLock::new(AliasBook::new(&aliases)));
+        let finder = LrclibFinder { client: Arc::clone(&client), aliases: Arc::clone(&aliases) };
         let pass = LyricsPass::start(
             Arc::clone(&cache),
-            client.clone(),
+            Arc::new(finder),
             Arc::new(SystemClock),
             on_progress,
             on_found,
         );
-        Lyricist { cache, client, pass }
+        Lyricist { cache, client, aliases, pass }
     }
 }
 

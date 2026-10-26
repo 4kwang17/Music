@@ -340,6 +340,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     pictures.tidy();
     let youtube = start_youtube(app, &paths);
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
+    let aliases = crate::aliases::load(&paths.aliases_file);
     apply_color_mode(app, settings.appearance.color_mode);
     let root = settings::resolve_library_dir(
         std::env::args().nth(1).map(PathBuf::from),
@@ -373,7 +374,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         photo_version: AtomicU64::new(crate::photos::start_version()),
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
-        lyrics: start_lyrics(app, &lyrics_cache),
+        lyrics: start_lyrics(app, &lyrics_cache, aliases),
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
@@ -398,7 +399,7 @@ struct LyricsProgress {
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(app: &AppHandle, cache_file: &Path) -> Lyricist {
+fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<crate::aliases::Alias>) -> Lyricist {
     let (progress_app, found_app) = (app.clone(), app.clone());
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
@@ -417,7 +418,7 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path) -> Lyricist {
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, on_progress, on_found)
+    Lyricist::start(cache_file, lyrics::LRCLIB, aliases, on_progress, on_found)
 }
 
 /// A library song as a lyrics lookup sees it.
@@ -812,6 +813,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         lyrics: Lyricist::start(
             &PathBuf::new(),
             "http://127.0.0.1:9",
+            Vec::new(),
             Box::new(|_| {}),
             Box::new(|_| {}),
         ),

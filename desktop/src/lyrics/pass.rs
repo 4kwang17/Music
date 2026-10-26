@@ -10,22 +10,17 @@ use std::time::{Duration, Instant};
 use music_core::lyrics::Lyrics;
 
 use super::cache::{LyricsCache, file_stamp};
-use super::lrclib::{self, Clock, LookupError, Lrclib, Source, TrackInfo};
+use super::lrclib::{Clock, LookupError, Source, TrackInfo};
 
 const BACKOFF_START: Duration = Duration::from_secs(30);
 const BACKOFF_MAX: Duration = Duration::from_secs(10 * 60);
 /// The cache is saved after this many results (and whenever the pass idles).
 const SAVE_EVERY: usize = 20;
 
-/// Finds one song's lyrics; LRCLIB in the app, scripted in tests.
+/// Finds one song's lyrics; LRCLIB in the app, scripted in tests. `again`:
+/// the song was looked up before with these tags and nothing was found.
 pub trait Finder: Send + Sync {
-    fn find(&self, t: &TrackInfo) -> Result<(Lyrics, Option<Source>), LookupError>;
-}
-
-impl Finder for Lrclib {
-    fn find(&self, t: &TrackInfo) -> Result<(Lyrics, Option<Source>), LookupError> {
-        lrclib::find(self, t)
-    }
+    fn find(&self, t: &TrackInfo, again: bool) -> Result<(Lyrics, Option<Source>), LookupError>;
 }
 
 /// A file's modification time and size; injectable for tests.
@@ -248,7 +243,8 @@ fn run(shared: &Shared, finder: &dyn Finder, on_found: &dyn Fn(&Path)) {
             shared.state().priority.push_front(track.path);
             continue;
         }
-        let answer = finder.find(&track);
+        let again = shared.cache().tried_before(&track.path, (shared.stat)(&track.path));
+        let answer = finder.find(&track, again);
         match answer {
             Ok((lyrics, source)) => {
                 backoff = BACKOFF_START;
@@ -305,12 +301,14 @@ mod tests {
     struct FakeFinder {
         answers: Mutex<Vec<Answer>>,
         calls: Mutex<Vec<PathBuf>>,
+        agains: Mutex<Vec<bool>>,
         gate: Option<Mutex<mpsc::Receiver<()>>>,
     }
 
     impl Finder for FakeFinder {
-        fn find(&self, t: &TrackInfo) -> Answer {
+        fn find(&self, t: &TrackInfo, again: bool) -> Answer {
             self.calls.lock().unwrap().push(t.path.clone());
+            self.agains.lock().unwrap().push(again);
             if let Some(gate) = &self.gate {
                 let _ = gate.lock().unwrap().recv();
             }
@@ -533,5 +531,19 @@ mod tests {
         let entry = s.cache.lock().unwrap().get(&tracks[0].path).cloned().unwrap();
         assert_eq!((entry.source, entry.pinned), (Some(Source::Lrclib(1)), false));
         assert_eq!(entry.checked_at_ms, s.clock.now_ms());
+    }
+
+    #[test]
+    fn a_song_cached_as_none_is_looked_up_again_with_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = setup(dir.path(), FakeFinder::default());
+        let tracks = songs(dir.path(), &["a", "b"]);
+        s.cache.lock().unwrap().record(&tracks[0].path, Lyrics::None, None, s.clock.now_ms(), false);
+        s.clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        wait_for("both checked", || s.finder.calls().len() == 2);
+        assert_eq!(s.finder.calls(), vec![tracks[0].path.clone(), tracks[1].path.clone()]);
+        assert_eq!(*s.finder.agains.lock().unwrap(), [true, false]);
     }
 }
