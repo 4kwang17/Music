@@ -1705,6 +1705,76 @@ img:not([hidden]) + .cover-placeholder {
   gap: 8px;
 }
 
+.find-own-tools #find-sync {
+  margin-right: auto;
+}
+
+/* Find lyrics… → Sync…: tap as each line starts. */
+.find-sync {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 8px;
+  height: 300px;
+}
+
+.find-sync-hint,
+.find-sync-changed {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.find-sync-changed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.find-sync-lines {
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  list-style: none;
+  outline: none;
+}
+
+.find-sync-lines:focus-visible {
+  border-color: var(--accent);
+}
+
+.find-sync-line {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  padding: 5px 9px;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.find-sync-line[aria-current="true"] {
+  background: var(--select);
+}
+
+.find-sync-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.find-sync-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.find-sync-position {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .link-button {
   padding: 0;
   color: var(--accent);
