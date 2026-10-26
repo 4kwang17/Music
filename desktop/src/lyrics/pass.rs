@@ -592,7 +592,7 @@ mod tests {
         s.pass.set_enabled(true);
         wait_for("a again", || s.finder.calls().len() == 4);
         assert_eq!(s.finder.calls()[3], tracks[0].path);
-        assert_eq!(s.finder.agains.lock().unwrap()[3], true);
+        assert!(s.finder.agains.lock().unwrap()[3]);
         wait_for("all checked", || s.pass.progress().checked == 3);
     }
 

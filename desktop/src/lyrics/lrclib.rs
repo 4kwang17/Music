@@ -250,12 +250,15 @@ fn length_gap(found: &Found, duration_ms: Option<u64>) -> f64 {
     }
 }
 
+/// A search's good pick, and its closest off-length one (with its gap in seconds).
+type Picks = (Option<Found>, Option<(f64, Found)>);
+
 /// The best of a search's results: a good one (within 3 s and named alike:
 /// synced first, then the closest length), and the closest off-length one
 /// whose names match well.
-fn pick(results: Vec<Found>, names: &Names, duration_ms: Option<u64>) -> (Option<Found>, Option<(f64, Found)>) {
+fn pick(results: Vec<Found>, names: &Names, duration_ms: Option<u64>) -> Picks {
     let synced = |f: &Found| matches!(to_lyrics(f), Lyrics::Synced { .. });
-    let (mut good, mut off): (Vec<(f64, Found)>, Vec<(f64, Found)>) = (Vec::new(), Vec::new());
+    let (mut good, mut off) = (Vec::<(f64, Found)>::new(), Vec::<(f64, Found)>::new());
     for found in results.into_iter().filter(|f| to_lyrics(f) != Lyrics::None) {
         let gap = length_gap(&found, duration_ms);
         let (title, artist) = (names.title_match(&found.title), names.artist_match(&found.artist));
