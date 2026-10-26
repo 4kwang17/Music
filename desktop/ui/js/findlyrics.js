@@ -38,6 +38,8 @@ export function createFindLyrics(root, { onChosen, player }) {
   let songLines = [];
   /** The sync step: open or not, the taps (kept while the dialog is open), and what they were made from. */
   let syncing = false;
+  // Time automatically is running: taps wait.
+  let timing = false;
   let sync = null;
   let syncSource = "";
   let ticking = 0;
@@ -205,13 +207,43 @@ export function createFindLyrics(root, { onChosen, player }) {
     playFrom(sync.startMs());
   }
 
+  /** Time automatically's buttons: busy while it runs (taps wait), or ready. */
+  function showTiming(busy) {
+    timing = busy;
+    $("find-sync-auto").textContent = busy ? "Timing…" : "Time automatically";
+    for (const id of ["find-sync-auto", "find-sync-tap", "find-sync-undo"]) $(id).disabled = busy;
+  }
+
+  /** Time automatically: every line's time from the app's own timing (taps stay off meanwhile). */
+  async function timeAutomatically() {
+    // It can take a minute or two: the result belongs to this dialog and these lines only.
+    const [mine, ticket] = [sync, opened];
+    const still = () => sync === mine && opened === ticket;
+    showTiming(true);
+    status.textContent = "";
+    try {
+      const times = await invoke("time_lyrics", { trackId: track.id, lines: mine.lines().map((l) => l.text) });
+      if (!still()) return;
+      sync.fill(times);
+      renderSyncLines();
+    } catch (error) {
+      if (still()) status.textContent = String(error);
+    } finally {
+      if (still()) {
+        showTiming(false);
+        syncLines.focus();
+      }
+    }
+  }
+
   function tap() {
-    if (!onTheSong()) return;
+    if (timing || !onTheSong()) return;
     sync.tap(player.positionMs());
     renderSyncLines();
   }
 
   function undo() {
+    if (timing) return;
     sync.undo();
     renderSyncLines();
   }
@@ -389,6 +421,7 @@ export function createFindLyrics(root, { onChosen, player }) {
     undo();
     syncLines.focus();
   });
+  $("find-sync-auto").addEventListener("click", timeAutomatically);
   $("find-sync-play").addEventListener("click", async () => {
     if (!onTheSong()) {
       await playFrom(sync.startMs());
@@ -446,6 +479,7 @@ export function createFindLyrics(root, { onChosen, player }) {
       songLines = [];
       sync = null;
       syncSource = "";
+      showTiming(false);
       showAlso([]);
       showSync(false);
       showOwn(false);

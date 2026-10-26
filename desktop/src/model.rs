@@ -5,6 +5,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -54,6 +55,20 @@ pub fn ensure_model(
     ensure_model_within(dir, url, size, sha256, progress, DOWNLOAD_BUDGET)
 }
 
+/// The file `name` in `dir`, downloaded from `url` first as `ensure_model`
+/// does; `what` names it in messages ("the timing models").
+pub fn ensure_file(
+    dir: &Path,
+    name: &str,
+    what: &str,
+    url: &str,
+    size: u64,
+    sha256: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, String> {
+    download(dir, name, what, url, size, sha256, progress, DOWNLOAD_BUDGET)
+}
+
 /// How long the whole download may take (176 MB at about 1 Mbit/s), so a
 /// stalled connection ends in an error instead of waiting for ever. ureq has
 /// no per-read timeout, only one for the whole body.
@@ -67,13 +82,27 @@ fn ensure_model_within(
     progress: &mut dyn FnMut(u64, u64),
     budget: Duration,
 ) -> Result<PathBuf, String> {
-    let file = dir.join(FILE);
+    download(dir, FILE, "the cutout model", url, size, sha256, progress, budget)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download(
+    dir: &Path,
+    name: &str,
+    what: &str,
+    url: &str,
+    size: u64,
+    sha256: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    budget: Duration,
+) -> Result<PathBuf, String> {
+    let file = dir.join(name);
     if valid(&file, size, sha256) {
         return Ok(file);
     }
-    let failed = |e: &dyn std::fmt::Display| format!("Couldn't download the cutout model: {e}");
+    let failed = |e: &dyn std::fmt::Display| format!("Couldn't download {what}: {e}");
     fs::create_dir_all(dir).map_err(|e| failed(&e))?;
-    let part = dir.join(format!("{FILE}.part"));
+    let part = dir.join(format!("{name}.part"));
     let _ = fs::remove_file(&part);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
@@ -106,10 +135,62 @@ fn ensure_model_within(
     }
     if done != size || hex(&hasher.finalize()) != sha256 {
         let _ = fs::remove_file(&part);
-        return Err("The cutout model didn't download correctly".into());
+        let mut what = what.to_string();
+        if let Some(first) = what.get(..1) {
+            what.replace_range(..1, &first.to_uppercase());
+        }
+        return Err(format!("{what} didn't download correctly"));
     }
     fs::rename(&part, &file).map_err(|e| failed(&e))?;
     Ok(file)
+}
+
+/// The ONNX Runtime environment every model runs in: a process may have only
+/// one, and it can't be made again once a model has let go of it, so it's kept
+/// for the whole run. Nothing about the person's pictures or music leaves
+/// the PC: no telemetry.
+pub fn onnx() -> Result<ort::environment::Environment, String> {
+    static ENVIRONMENT: OnceLock<ort::environment::Environment> = OnceLock::new();
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init().with_name("music-player").with_telemetry(false).build().map_err(|e| e.to_string())?;
+    Ok(ENVIRONMENT.get_or_init(|| environment).clone())
+}
+
+/// Runs the calling thread below normal priority, so that long work in the
+/// background (timing lyrics) doesn't get in the way of playing music.
+pub fn lower_this_thread() {
+    #[cfg(windows)]
+    // SAFETY: the pseudo-handle of the current thread, valid for the call.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+/// ONNX Runtime's worker threads for a session, below normal priority.
+pub struct LowPriority;
+
+impl ort::environment::ThreadManager for LowPriority {
+    type Thread = std::thread::JoinHandle<()>;
+
+    fn create(&self, work: impl FnOnce() + Send + 'static) -> ort::Result<Self::Thread> {
+        std::thread::Builder::new()
+            .name("model-worker".into())
+            .spawn(move || {
+                lower_this_thread();
+                work();
+            })
+            .map_err(|e| ort::Error::new(e.to_string()))
+    }
+
+    fn join(thread: Self::Thread) -> ort::Result<()> {
+        let _ = thread.join();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -227,5 +308,28 @@ mod tests {
         let (url, _) = serve(BODY);
         let file = ensure_model(dir.path(), &url, BODY.len() as u64, &sha(BODY), &mut |_, _| {}).unwrap();
         assert_eq!(fs::read(file).unwrap(), BODY);
+    }
+
+    #[test]
+    fn any_file_downloads_under_its_own_name_and_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, _) = serve(BODY);
+        let file = ensure_file(dir.path(), "mms.onnx", "the timing models", &url, BODY.len() as u64, &sha(BODY), &mut |_, _| {}).unwrap();
+        assert_eq!(file, dir.path().join("mms.onnx"));
+        assert_eq!(fs::read(&file).unwrap(), BODY);
+        let (url, _) = serve(BODY);
+        let error = ensure_file(dir.path(), "x.onnx", "the timing models", &url, BODY.len() as u64, &sha(b"other"), &mut |_, _| {});
+        assert_eq!(error, Err("The timing models didn't download correctly".into()));
+    }
+
+    #[test]
+    fn every_model_shares_one_runtime_environment() {
+        // ONNX Runtime allows one environment per process: the cutout and the
+        // timing models must all be able to start, in any order.
+        let first = onnx().unwrap();
+        let second = onnx().unwrap();
+        drop(first);
+        assert!(onnx().is_ok(), "still there after a model let go of it");
+        drop(second);
     }
 }

@@ -84,6 +84,11 @@ const state = {
     recognize: true,
     recognizedNamed: 0,
     recognizedAsked: 0,
+    timing: false,
+    timed: 0,
+    timingTotal: 0,
+    timingLeft: 0,
+    timingModel: null,
     checked: 0,
     total: 0,
   },
@@ -253,6 +258,7 @@ const settings = createSettings(document, {
   onLyricsNetease: chooseLyricsNetease,
   onLyricsFiles: chooseLyricsFiles,
   onLyricsRecognize: chooseLyricsRecognize,
+  onLyricsTiming: chooseLyricsTiming,
   onLookAgain: lookAgainForLyrics,
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
@@ -481,6 +487,16 @@ async function chooseLyricsRecognize(on) {
   state.lyricsSettings = { ...state.lyricsSettings, recognize: on };
   try {
     await invoke("set_lyrics_recognize", { on });
+  } catch {
+    toast("Couldn't save the Lyrics setting");
+  }
+}
+
+/** The timing switch in Settings: applies at once (the models download first), then it's saved. */
+async function chooseLyricsTiming(on) {
+  state.lyricsSettings = { ...state.lyricsSettings, timing: on };
+  try {
+    await invoke("set_lyrics_timing", { on });
   } catch {
     toast("Couldn't save the Lyrics setting");
   }
@@ -719,6 +735,11 @@ async function loadSettings() {
     recognize: loaded.lyricsRecognize,
     recognizedNamed: loaded.lyricsRecognizedNamed,
     recognizedAsked: loaded.lyricsRecognizedAsked,
+    timing: loaded.lyricsTiming,
+    timed: loaded.lyricsTimed,
+    timingTotal: loaded.lyricsTimingTotal,
+    timingLeft: loaded.lyricsTimingLeft,
+    timingModel: state.lyricsSettings.timingModel,
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
   };
@@ -1603,6 +1624,17 @@ async function start() {
     listen("lyrics-files", ({ saved, failed }) => {
       state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
       settings.showLyricsFiles(saved, failed);
+    }),
+    listen("timing-progress", ({ timed, total, left }) => {
+      state.lyricsSettings = { ...state.lyricsSettings, timed, timingTotal: total, timingLeft: left };
+      settings.showLyricsTiming({ timed, total, left, model: state.lyricsSettings.timingModel });
+    }),
+    listen("timing-model", (model) => {
+      // A finished download leaves the line to the songs' count.
+      const timingModel = model.state === "ready" ? null : model;
+      state.lyricsSettings = { ...state.lyricsSettings, timingModel };
+      const { timed, timingTotal, timingLeft } = state.lyricsSettings;
+      settings.showLyricsTiming({ timed, total: timingTotal, left: timingLeft, model: timingModel });
     }),
     listen("lyrics-recognized", ({ named, asked }) => {
       state.lyricsSettings = { ...state.lyricsSettings, recognizedNamed: named, recognizedAsked: asked };

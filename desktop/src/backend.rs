@@ -377,7 +377,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         photo_version: AtomicU64::new(crate::photos::start_version()),
         file_writes: Mutex::new(()),
         playlists: RwLock::new(Playlists::default()),
-        lyrics: start_lyrics(app, &lyrics_cache, aliases),
+        lyrics: start_lyrics(app, &lyrics_cache, &paths_models, aliases),
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
@@ -393,6 +393,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
     let recognize = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_recognize };
     state.lyrics.recognizer.set_enabled(recognize);
+    let timing = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_timing };
+    if timing {
+        start_timing(app);
+    }
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
@@ -408,7 +412,7 @@ struct LyricsProgress {
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyricist {
+fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<Alias>) -> Lyricist {
     let (progress_app, found_app) = (app.clone(), app.clone());
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
@@ -435,7 +439,51 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
     let on_recognized = Box::new(move |named: usize, asked: usize| {
         let _ = recognized_app.emit("lyrics-recognized", crate::commands::LyricsRecognized { named, asked });
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, lyrics::SHAZAM, aliases, on_progress, on_found, on_files, on_recognized)
+    let timing_app = app.clone();
+    let on_timing = Box::new(move |timed: usize, total: usize, left: usize| {
+        let _ = timing_app.emit("timing-progress", crate::commands::TimingProgress { timed, total, left });
+    });
+    Lyricist::start(
+        cache_file,
+        lyrics::LRCLIB,
+        lyrics::NETEASE,
+        lyrics::SHAZAM,
+        models,
+        aliases,
+        on_progress,
+        on_found,
+        on_files,
+        on_recognized,
+        on_timing,
+    )
+}
+
+/// The timing models, downloaded if needed (with `timing-model` events);
+/// then the timing pass runs. In the background.
+pub fn start_timing(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut last = -1i64;
+        let mut progress = |done: u64, total: u64| {
+            let percent = (done * 100 / total.max(1)) as i64;
+            if percent != last {
+                last = percent;
+                let event = crate::commands::TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
+                let _ = app.emit("timing-model", event);
+            }
+        };
+        match state.lyrics.engine.ensure(&mut progress) {
+            Ok(_) => {
+                let _ = app.emit("timing-model", crate::commands::TimingModel { state: "ready", progress: 1.0, error: None });
+                let on = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_timing };
+                state.lyrics.timer.set_enabled(on);
+            }
+            Err(e) => {
+                let _ = app.emit("timing-model", crate::commands::TimingModel { state: "failed", progress: 0.0, error: Some(e) });
+            }
+        }
+    });
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -539,6 +587,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         state.lyrics.sidecars.set_names(&infos);
         state.lyrics.sweep.set_library(tracks.root.clone(), infos.iter().map(|t| t.path.clone()).collect());
         state.lyrics.recognizer.set_library(infos.clone());
+        state.lyrics.timer.set_library(infos.clone());
         state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
@@ -870,11 +919,13 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             "http://127.0.0.1:9",
             "http://127.0.0.1:9",
             "http://127.0.0.1:9",
+            &PathBuf::new(),
             Vec::new(),
             Box::new(|_| {}),
             Arc::new(|_| {}),
             Box::new(|_, _| {}),
             Box::new(|_, _| {}),
+            Box::new(|_, _, _| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
         pictures: Arc::clone(&pictures),

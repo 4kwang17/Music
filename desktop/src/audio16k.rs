@@ -91,11 +91,16 @@ pub fn windows_of(samples: &[f32]) -> Vec<(f64, Vec<f32>)> {
 
 /// Mono samples at `rate` resampled to 16 kHz.
 fn resample(mono: Vec<f32>, rate: usize) -> Result<Vec<f32>, String> {
-    if rate == RATE || mono.is_empty() {
+    resample_to(mono, rate, RATE)
+}
+
+/// One channel's samples at `from` resampled to `to` Hz.
+pub fn resample_to(mono: Vec<f32>, from: usize, to: usize) -> Result<Vec<f32>, String> {
+    if from == to || mono.is_empty() {
         return Ok(mono);
     }
     let failed = |e: &dyn std::fmt::Display| format!("Couldn't resample the song: {e}");
-    let mut resampler = Fft::<f32>::new(rate, RATE, 1024, 1, FixedSync::Input).map_err(|e| failed(&e))?;
+    let mut resampler = Fft::<f32>::new(from, to, 1024, 1, FixedSync::Input).map_err(|e| failed(&e))?;
     let needed = resampler.process_all_needed_output_len(mono.len());
     let mut out = vec![0f32; needed];
     let input = InterleavedSlice::new(&mono, 1, mono.len()).map_err(|e| failed(&e))?;

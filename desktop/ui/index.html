@@ -310,6 +310,7 @@
           <div class="find-sync-tools">
             <button class="button-secondary" id="find-sync-tap" type="button">Tap</button>
             <button class="button-secondary" id="find-sync-undo" type="button">Undo</button>
+            <button class="button-secondary" id="find-sync-auto" type="button">Time automatically</button>
             <button class="button-secondary" id="find-sync-play" type="button">Pause</button>
             <span class="find-sync-position" id="find-sync-position"></span>
           </div>
@@ -485,6 +486,12 @@
             <input class="switch" id="lyrics-recognize" type="checkbox" role="switch" aria-describedby="lyrics-recognize-help lyrics-recognize-count" />
             <p class="setting-help" id="lyrics-recognize-help">A fingerprint of a few seconds of each song without lyrics is sent to Shazam to learn its name; the audio stays on this PC.</p>
             <p class="setting-help" id="lyrics-recognize-count" aria-live="polite"></p>
+          </div>
+          <div class="setting-row switch-row">
+            <label for="lyrics-timing">Time plain lyrics on this PC</label>
+            <input class="switch" id="lyrics-timing" type="checkbox" role="switch" aria-describedby="lyrics-timing-help lyrics-timing-count" />
+            <p class="setting-help" id="lyrics-timing-help">Times lyrics that have no timing by listening to the song, on this PC. Only timings it's sure of are kept. Needs a one-time download of about 440 MB. Uses the MMS speech model (Meta, CC-BY-NC 4.0: personal use only).</p>
+            <p class="setting-help" id="lyrics-timing-count" aria-live="polite"></p>
           </div>
           <div class="setting-row switch-row">
             <label for="lyrics-files">Save lyrics as .lrc files beside songs</label>

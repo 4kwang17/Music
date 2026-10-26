@@ -100,7 +100,8 @@
       const lines = SYNCED.map((text, i) => ({ atMs: i * 4000, text }));
       // ?recognized: its lyrics were found under the name Shazam heard.
       const recognized = params.has("recognized") ? "LOCO — ITZY" : null;
-      return { trackId, state: "synced", lines, text: "", source: "lrclib", recognized };
+      // ?timed: its lyrics were timed on this PC.
+      return { trackId, state: "synced", lines, text: "", source: params.has("timed") ? "timed" : "lrclib", recognized };
     }
     const plain = "Plain words\n\nNo timing here\nThird line";
     if (trackId === 1) return { trackId, state: "plain", lines: [], text: plain, source: "file" };
@@ -112,6 +113,7 @@
   // .lrc files beside songs: on, and a sweep reports 300 ms after load (?filesFailed: 3 couldn't be saved).
   let lyricsFiles = true;
   let lyricsRecognize = !params.has("recognizeOff");
+  let lyricsTiming = params.has("timingOn");
   let filesSaved = 0;
   let filesFailed = 0;
   setTimeout(() => {
@@ -171,6 +173,10 @@
     lyricsRecognize,
     lyricsRecognizedNamed: 31,
     lyricsRecognizedAsked: 54,
+    lyricsTiming,
+    lyricsTimed: 9,
+    lyricsTimingTotal: 23,
+    lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
     showVideos,
     language,
     lyricsChecked: 812,
@@ -476,6 +482,21 @@
     set_lyrics_files: ({ on }) => {
       lyricsFiles = on;
       return settingsDto();
+    },
+    // ?timingFails: Time automatically isn't sure. The switch "downloads" in two steps.
+    set_lyrics_timing: ({ on }) => {
+      lyricsTiming = on;
+      if (on) {
+        setTimeout(() => emit("timing-model", { state: "downloading", progress: 0.3, error: null }), 100);
+        setTimeout(() => emit("timing-model", { state: "downloading", progress: 0.8, error: null }), 200);
+        setTimeout(() => emit("timing-model", { state: "ready", progress: 1, error: null }), 300);
+      }
+      return settingsDto();
+    },
+    time_lyrics: async ({ lines }) => {
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("timingDelay") ?? 300)));
+      if (params.has("timingFails")) throw "Couldn't time these lyrics confidently";
+      return lines.map((_, i) => 2000 + i * 4000);
     },
     set_lyrics_recognize: ({ on }) => {
       lyricsRecognize = on;

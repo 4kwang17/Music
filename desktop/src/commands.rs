@@ -250,6 +250,11 @@ pub struct SettingsDto {
     /// Songs Shazam named, of those it was asked about.
     pub lyrics_recognized_named: usize,
     pub lyrics_recognized_asked: usize,
+    pub lyrics_timing: bool,
+    /// Songs timed on this PC, of those that are or were plain.
+    pub lyrics_timed: usize,
+    pub lyrics_timing_total: usize,
+    pub lyrics_timing_left: usize,
     pub show_videos: bool,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
@@ -262,6 +267,7 @@ pub struct SettingsDto {
 fn settings_dto(state: &AppState) -> SettingsDto {
     let progress = state.lyrics.pass.progress();
     let (named, asked) = state.lyrics.recognizer.progress();
+    let (timed, timing_total, timing_left) = state.lyrics.timer.progress();
     let settings = lock(&state.settings);
     SettingsDto {
         views: settings.views.clone(),
@@ -276,6 +282,10 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_recognize: settings.lyrics_recognize,
         lyrics_recognized_named: named,
         lyrics_recognized_asked: asked,
+        lyrics_timing: settings.lyrics_timing,
+        lyrics_timed: timed,
+        lyrics_timing_total: timing_total,
+        lyrics_timing_left: timing_left,
         show_videos: settings.show_videos,
         language: settings.language,
         lyrics_checked: progress.checked,
@@ -355,6 +365,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
         Source::Lrclib(_) => "lrclib",
         Source::Own => "own",
         Source::Netease(_) => "netease",
+        Source::Timed => "timed",
     });
     match lyrics {
         Lyrics::Synced { lines } => {
@@ -847,6 +858,11 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
     update_settings(&state, |settings| settings.lyrics_online = on);
     state.lyrics.pass.set_enabled(on);
     state.lyrics.recognizer.set_enabled(on && lock(&state.settings).lyrics_recognize);
+    if on && lock(&state.settings).lyrics_timing {
+        backend::start_timing(&app);
+    } else {
+        state.lyrics.timer.set_enabled(false);
+    }
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
     Ok(settings_dto(&state))
@@ -872,6 +888,23 @@ pub struct LyricsFiles {
     pub failed: usize,
 }
 
+/// The timing pass's progress: songs timed, of those that are or were plain.
+#[derive(Clone, Serialize)]
+pub struct TimingProgress {
+    pub timed: usize,
+    pub total: usize,
+    /// Still waiting to be timed.
+    pub left: usize,
+}
+
+/// The timing models' download: "downloading" (with `progress` 0–1), "ready" or "failed".
+#[derive(Clone, Serialize)]
+pub struct TimingModel {
+    pub state: &'static str,
+    pub progress: f64,
+    pub error: Option<String>,
+}
+
 /// The recognizer's progress: songs Shazam named, of those it was asked about.
 #[derive(Clone, Serialize)]
 pub struct LyricsRecognized {
@@ -893,6 +926,56 @@ pub async fn set_lyrics_files(app: AppHandle, on: bool) -> Result<SettingsDto, S
     saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
     Ok(settings_dto(&state))
 }
+
+/// Time plain lyrics on this PC, or not. Saved at once; turning it on
+/// downloads the models first (`timing-model` events).
+#[tauri::command]
+pub async fn set_lyrics_timing(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.lyrics_timing = on);
+    if on && lock(&state.settings).lyrics_online {
+        backend::start_timing(&app);
+    } else {
+        state.lyrics.timer.set_enabled(false);
+    }
+    let saved = backend::save_settings_now(&state);
+    saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// Find lyrics… → Sync… → Time automatically: each line's start in the song
+/// (ms), timed now (the models downloaded first if needed).
+#[tauri::command]
+pub async fn time_lyrics(app: AppHandle, track_id: TrackId, lines: Vec<String>) -> Result<Vec<u64>, String> {
+    let state = app.state::<AppState>();
+    let track = backend::track_info(&state, track_id).ok_or(GONE)?;
+    let engine = Arc::clone(&state.lyrics.engine);
+    let events = app.clone();
+    let timed = tauri::async_runtime::spawn_blocking(move || {
+        // The background pass makes way until this is done.
+        let _wanted = engine.want();
+        let models = engine.ensure(&mut |done, total| {
+            let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
+            if done == total || done % (8 << 20) < 65_536 {
+                let _ = events.emit("timing-model", event);
+            }
+        });
+        let (state, error) = match &models {
+            Ok(_) => ("ready", None),
+            Err(e) => ("failed", Some(e.clone())),
+        };
+        let _ = events.emit("timing-model", TimingModel { state, progress: 1.0, error });
+        models?;
+        engine.time(&track.path, &lines)
+    });
+    match timed.await.map_err(|e| e.to_string())?? {
+        Some(times) => Ok(times),
+        None => Err(UNSURE_TIMING.to_string()),
+    }
+}
+
+/// What Time automatically says when it isn't sure.
+pub const UNSURE_TIMING: &str = "Couldn't time these lyrics confidently";
 
 /// Recognize songs still without lyrics with Shazam, or not. Saved at once.
 #[tauri::command]
@@ -1284,6 +1367,7 @@ mod tests {
             finder: 3,
             lrc: None,
             recognized: Some(crate::lyrics::cache::Recognition { title: Some("LOCO".into()), artist: Some("ITZY".into()), at_ms: 0, fitted: true, credited: true }),
+            timing: None,
         }
     }
 

@@ -18,6 +18,7 @@ mod playlists;
 mod recognize;
 mod settings;
 mod textmatch;
+mod timing;
 mod youtube;
 mod video;
 mod videomatch;
@@ -95,6 +96,8 @@ fn main() {
             commands::set_lyrics_netease,
             commands::set_lyrics_files,
             commands::set_lyrics_recognize,
+            commands::set_lyrics_timing,
+            commands::time_lyrics,
             commands::lyrics_preview,
             commands::lyrics_queries,
             commands::own_lyrics,

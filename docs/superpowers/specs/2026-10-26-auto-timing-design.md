@@ -182,3 +182,68 @@ run in §5, not guessed. Starting values: line threshold −1.5 nats per letter,
   time.
 - **Binary size:** the embedded IPADIC dictionary adds tens of MB to the app. Measured in the plan; if it is too
   much, Japanese falls back to per-kana romanization (kanji dropped).
+
+## 7. Measurement, 2026-10-26 (step 1: the full mix, no separation)
+
+Sample: 30 songs that already had synced lyrics (10 Japanese, 3 of them Vocaloid; 10 Korean; 10 in Latin script),
+1,373 lines. CPU time was 16–49 s per song, about 34 s on average, with half the cores.
+
+| | Within 0.5 s | Within 1 s |
+|---|---|---|
+| All lines | 59 % | 73 % |
+| All lines, shifted −250 ms | 62 % | — |
+| Songs with a mean line confidence ≥ −2.4 (15 of 30), shifted −250 ms | 81 % | 91 % |
+
+What the numbers say:
+
+- **By line confidence,** the share within 0.5 s is:
+
+  | Line confidence | Within 0.5 s |
+  |---|---|
+  | ≥ −1.5 | 80–90 % |
+  | −3 to −1.5 | 63–75 % |
+  | below −3 | 38 % |
+
+  So the confidence separates good timing from bad.
+- **Most misses are songs that sound unlike their text:**
+  - an electronic track with processed vocals (`The Thrill`, 0 %);
+  - dense mixes;
+  - two references that are themselves wrong: `Yu, Sansan`'s lyrics are a translation (36 s off), and `Uchu Yuei` is off by 10 s throughout.
+- **Errors lean late,** with a median of about +250 ms (lines are written slightly before the voice starts), but a fixed
+  shift barely helps.
+
+Decision under §5: below 70 % overall, so step 1 alone is not enough to time the whole library. Two ways on:
+
+- **Step 2 (recommended):** HTDemucs vocal separation before MMS (`htdemucs.onnx`, 85 MB, MIT). It is the stage the
+  published comparisons and PotLyrics credit for most of the accuracy. Expect about +40–70 s of CPU per song. Then
+  measure again on the same 30 songs.
+- **Ship step 1 gated:** keep only songs with a mean confidence ≥ −2.4 and shift −250 ms. That times about half the
+  songs at 81 % within 0.5 s; the rest stay plain.
+
+## 8. Measurement, 2026-10-26 (step 2: separated vocals)
+
+The same 30 songs and 1,373 lines, with HTDemucs separating the vocals first. CPU time was about 63 s per song
+on average (99 s at most), against 34 s for the mix alone, with half the cores.
+
+| | Mix (step 1) | Separated vocals (step 2) |
+|---|---|---|
+| All lines within 0.5 s | 59 % | 63 % |
+| All lines within 1 s | 73 % | 76 % |
+| All lines, shifted −250 ms, within 0.5 s | 62 % | 66 % |
+| Songs with a mean confidence ≥ −2.4, shifted −250 ms | 15 of 30, 81 % | 14 of 30, 81 % (92 % within 1 s) |
+| Lines with a confidence ≥ −1.5 | 219, 83 % | 405, 81 % |
+
+What changed:
+
+- **Biggest gains:**
+  - `Uchu Yuei` went from 15 % to 100 %. Its reference is right after all; the mix had misled the aligner.
+  - `물 만난 물고기` went from 49 % to 77 %, `Snake` from 84 % to 97 %, `Unknown Planet` from 81 % to 96 % and
+    `Loyal` from 34 % to 52 %.
+- **No change:** `The Thrill` (0 %) and `Yu, Sansan` (its reference is a translation) stay at nothing.
+- **Gated songs:** the share of the songs the rule keeps barely moves. Separation mostly helps songs the rule
+  already refused or already kept.
+- **Song rules:** no song-level rule (mean, median or share of confident lines) keeps two thirds of the songs at
+  80 % within 0.5 s. At 20 songs kept, it is 76–77 %.
+
+Decision under the step-2 plan's gate: **not met** (63 % overall < 70 %; no rule keeps 20 songs at ≥ 80 %).
+Stopped and reported to the person.

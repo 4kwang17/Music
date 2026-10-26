@@ -79,6 +79,13 @@ export function createSync(lines) {
       next -= 1;
       all[next].atMs = null;
     },
+    /** Every line's time at once (Time automatically); taps can still change any line. */
+    fill(timesMs) {
+      timesMs.forEach((ms, i) => {
+        if (all[i] && ms != null) all[i].atMs = ms;
+      });
+      next = all.length;
+    },
     /** Tap on from this line; it and later lines keep their times until tapped again. */
     retapFrom(index) {
       next = Math.max(0, Math.min(index, all.length - 1));
