@@ -6,6 +6,7 @@ pub mod fit;
 pub mod shazam;
 pub mod signature;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -14,11 +15,10 @@ use std::time::Duration;
 use music_core::lyrics::Lyrics;
 
 use crate::lyrics::cache::Recognition;
+use crate::lyrics::names::{clean_title, compare_text, credited_artists};
 use crate::lyrics::pass::{InFlight, Stat};
 use crate::lyrics::{Clock, Finder, LookupError, LyricsCache, TrackInfo, Tried};
-use shazam::Recognized;
-#[cfg(test)]
-use shazam::Hit;
+use shazam::{Hit, Match, Recognized};
 
 /// What a song is, from its audio: the song and its `(file s, original s)` pairs.
 pub type Recognize = Arc<dyn Fn(&TrackInfo) -> Result<Recognized, LookupError> + Send + Sync>;
@@ -30,6 +30,19 @@ const FIRST_PAUSE_MS: u64 = 10 * 60 * 1000;
 const LONGEST_PAUSE_MS: u64 = 6 * 60 * 60 * 1000;
 /// How often a waiting worker looks again on its own.
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
+/// A name shorter than this (in letters) says too little to vouch for a lone snippet.
+const SHORTEST_NAME: usize = 3;
+
+/// Whether the song's own title, artist or file name contains the hit's title
+/// or one of its artists: a lone snippet is taken for the song only then (an
+/// unknown song is now and then heard as some other song).
+fn named_like(hit: &Hit, t: &TrackInfo) -> bool {
+    let squeezed = |text: &str| compare_text(text).replace(' ', "");
+    let file = t.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let own = squeezed(&format!("{} {} {file}", t.title, t.artist.as_deref().unwrap_or("")));
+    let names = std::iter::once(clean_title(&hit.title)).chain(credited_artists(&hit.artist));
+    names.map(|name| squeezed(&name)).any(|name| name.chars().count() >= SHORTEST_NAME && own.contains(&name))
+}
 
 struct State {
     tracks: Vec<TrackInfo>,
@@ -53,6 +66,8 @@ struct Shared {
     stat: Stat,
     on_found: Box<dyn Fn(&Path) + Send + Sync>,
     on_progress: Box<dyn Fn(usize, usize) + Send + Sync>,
+    /// What Shazam heard, kept while the lyrics lookup under it failed (no new request then).
+    heard: Mutex<HashMap<PathBuf, Match>>,
 }
 
 impl Shared {
@@ -94,7 +109,13 @@ impl Shared {
     /// service failed (nothing is stored then).
     fn handle(&self, t: &TrackInfo) -> bool {
         let now = self.clock.now_ms();
-        let (hit, pairs) = match (self.recognize)(t) {
+        let kept = self.heard.lock().unwrap_or_else(PoisonError::into_inner).remove(&t.path);
+        let answer = match kept {
+            Some(found) => Ok(Some(found)),
+            None => (self.recognize)(t),
+        };
+        let answer = answer.map(|found| found.filter(|(hit, pairs)| pairs.len() >= 2 || named_like(hit, t)));
+        let (hit, pairs) = match answer {
             Ok(Some(found)) => found,
             Ok(None) => {
                 let nothing = Recognition { title: None, artist: None, at_ms: now, fitted: false, credited: false };
@@ -108,8 +129,12 @@ impl Shared {
                 return false;
             }
         };
+        let keep = |hit: Hit, pairs: Vec<(f64, f64)>| {
+            self.heard.lock().unwrap_or_else(PoisonError::into_inner).insert(t.path.clone(), (hit, pairs));
+        };
         // A switch turned off meanwhile: no lookup, nothing stored.
         if !self.state().enabled {
+            keep(hit, pairs);
             return true;
         }
         let heard = TrackInfo { path: t.path.clone(), title: hit.title.clone(), artist: Some(hit.artist.clone()), album: None, duration_ms: None };
@@ -117,6 +142,7 @@ impl Shared {
             Ok(found) => found,
             Err(e) => {
                 eprintln!("lyrics for {} (recognized): {e}", t.path.display());
+                keep(hit, pairs);
                 return false;
             }
         };
@@ -170,6 +196,7 @@ impl Recognizer {
             stat: parts.stat,
             on_found: parts.on_found,
             on_progress: parts.on_progress,
+            heard: Mutex::default(),
         });
         let worker = Arc::clone(&shared);
         thread::Builder::new()
@@ -250,11 +277,18 @@ mod tests {
     #[derive(Default)]
     struct FakeFinder {
         asked: Mutex<Vec<Asked>>,
+        /// Lookups that fail (the service busy) before the rest answer.
+        failures: Mutex<usize>,
     }
 
     impl Finder for FakeFinder {
         fn find(&self, t: &TrackInfo, _: Tried) -> Result<(Lyrics, Option<Source>), LookupError> {
             self.asked.lock().unwrap().push((t.title.clone(), t.artist.clone(), t.duration_ms));
+            let mut failures = self.failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(LookupError::Server(503));
+            }
             let line = |s: u64, text: &str| LyricLine { at_ms: s * 1000, text: text.into() };
             Ok((Lyrics::Synced { lines: vec![line(20, "one"), line(60, "two")] }, Some(Source::Lrclib(4))))
         }
@@ -408,5 +442,45 @@ mod tests {
         let s = setup(false);
         thread::sleep(Duration::from_millis(50));
         assert_eq!(calls(&s), 0);
+    }
+
+    fn marker(s: &Setup) -> Option<Recognition> {
+        s.cache.lock().unwrap().get(&s.song).and_then(|e| e.recognized.clone())
+    }
+
+    #[test]
+    fn a_lone_snippet_must_resemble_the_song() {
+        let s = setup(false);
+        let other = Hit { title: "The Funeral".into(), artist: "Band of Horses".into(), offset_s: 30.0 };
+        s.script.lock().unwrap().push_back(Ok(Some((other, vec![(45.0, 30.0)]))));
+        s.recognizer.set_enabled(true);
+        wait_for("the marker", || marker(&s).is_some());
+        assert_eq!(marker(&s).unwrap().title, None, "not taken as what the song is");
+        assert!(s.finder.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_lone_snippet_named_like_the_song_counts() {
+        let s = setup(false);
+        s.script.lock().unwrap().push_back(Ok(Some((loco(), vec![(45.0, 50.0)]))));
+        s.recognizer.set_enabled(true);
+        wait_for("the marker", || marker(&s).is_some());
+        assert_eq!(marker(&s).unwrap().title.as_deref(), Some("LOCO"), "【MMD】LOCO names it");
+    }
+
+    #[test]
+    fn a_lyrics_error_keeps_what_shazam_heard() {
+        let s = setup(false);
+        *s.finder.failures.lock().unwrap() = 1;
+        s.script.lock().unwrap().push_back(Ok(Some((loco(), vec![(10.0, 15.0), (50.0, 55.0)]))));
+        s.recognizer.set_enabled(true);
+        wait_for("the failed lookup", || s.finder.asked.lock().unwrap().len() == 1);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(marker(&s), None, "nothing stored yet");
+        s.clock.advance(Duration::from_secs(11 * 60));
+        s.recognizer.poke();
+        wait_for("the second lookup", || marker(&s).is_some());
+        assert_eq!(calls(&s), 1, "Shazam was asked once");
+        assert_eq!(s.finder.asked.lock().unwrap().len(), 2);
     }
 }

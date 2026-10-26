@@ -117,7 +117,8 @@ fn same_song(a: &Hit, b: &Hit) -> bool {
 }
 
 /// A recognized song, with a `(file s, original s)` pair per snippet that named it.
-pub type Recognized = Option<(Hit, Vec<(f64, f64)>)>;
+pub type Match = (Hit, Vec<(f64, f64)>);
+pub type Recognized = Option<Match>;
 
 /// The song these snippets (start s, 16 kHz samples) are, with a `(file s,
 /// original s)` pair per snippet that named it: the song two snippets agree
