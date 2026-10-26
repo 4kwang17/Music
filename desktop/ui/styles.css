@@ -1963,6 +1963,89 @@ img:not([hidden]) + .cover-placeholder {
   margin-top: 24px;
 }
 
+/* Big video (click the video): the video takes the view, every look alike,
+   and the lyrics shrink to the sung line and the next one under it. */
+.lyrics-view {
+  --big-strip: 96px;
+}
+
+.lyrics-view.big-video .lv-stage,
+.lyrics-view.big-video .lv-side {
+  position: static !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+.lyrics-view.big-video .lv-glass,
+.lyrics-view.big-video .lv-names,
+.lyrics-view.big-video .lv-lobby,
+.lyrics-view.big-video .lv-cover {
+  display: none !important;
+}
+
+:root[data-video] .lyrics-view.big-video .lv-video {
+  display: block;
+  position: absolute !important;
+  z-index: 2;
+  top: 24px !important;
+  left: 50% !important;
+  width: min(calc(100% - 48px), calc(var(--video-aspect, 1.7778) * (100vh - 80px - var(--big-strip) - 48px))) !important;
+  max-width: none !important;
+  margin: 0 !important;
+  translate: -50% 0;
+}
+
+.lv-strip {
+  display: none;
+}
+
+.lyrics-view.big-video .lv-strip:not([hidden]) {
+  display: flex;
+  position: absolute;
+  z-index: 2;
+  bottom: 12px;
+  left: 50%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: min(calc(100% - 48px), 72ch);
+  min-height: calc(var(--big-strip) - 24px);
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  text-align: center;
+  cursor: pointer;
+  translate: -50% 0;
+}
+
+/* A long line keeps to two rows (the next one to one), so the video keeps its room. */
+.lv-now {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  font: 700 22px/1.3 var(--font-record, inherit);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.lv-next {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lv-now:empty,
+.lv-next:empty {
+  display: none;
+}
+
 .lv-title {
   margin: 0;
   font: 700 24px/1.25 var(--font-record);

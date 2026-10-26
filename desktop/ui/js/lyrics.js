@@ -46,6 +46,12 @@ export function sungIndex(lines, ms) {
   return found;
 }
 
+/** The big-video strip: the line being sung (`sung`, -1 before the first) and the next one. */
+export function stripLines(lines, sung) {
+  const text = (i) => (i >= 0 && i < lines.length ? lines[i].text || "…" : "");
+  return { now: text(sung), next: text(sung + 1) };
+}
+
 /** A computed corner radius in px; a percentage is of `size`. */
 function radiusPx(value, size) {
   const n = parseFloat(value) || 0;
@@ -79,6 +85,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const video = view.querySelector(".lv-video");
   const names = view.querySelector(".lv-names");
   const glass = view.querySelector(".lv-glass");
+  const strip = $("lv-strip");
   const boxes = [$("lyrics-panel").querySelector(".lyrics-lines"), view.querySelector(".lyrics-lines")];
   const pausedUntil = new Map(boxes.map((box) => [box, 0]));
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -95,6 +102,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   let morphs = [];
   let origin = null; // the picture the view was opened from, which it closes back into
   let coverToken = 0;
+  let big = false; // the video takes the view, the lyrics a two-line strip
 
   function content() {
     const parts = [];
@@ -130,7 +138,37 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       box.scrollTop = 0;
     }
     sung = -1;
+    showStrip();
     update(true);
+  }
+
+  /** The strip's two lines (shown only in big video, with synced lyrics). */
+  function showStrip() {
+    const { now, next } = stripLines(lines, sung);
+    $("lv-now").textContent = now;
+    $("lv-next").textContent = next;
+    strip.hidden = !(big && lines.length);
+  }
+
+  /** Big video on or off; the video grows (or shrinks) where it stands. */
+  function setBig(on) {
+    if (on === big) return;
+    const from = video.getBoundingClientRect();
+    big = on;
+    view.classList.toggle("big-video", on);
+    video.setAttribute("aria-label", on ? "Back to lyrics" : "Bigger video");
+    video.title = on ? "Back to lyrics (Esc)" : "Bigger video";
+    showStrip();
+    const to = video.getBoundingClientRect();
+    if (viewOpen && !reduceMotion?.matches && from.width && to.width) {
+      const s = from.width / to.width;
+      const moved = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${s})`;
+      video.animate([{ transformOrigin: "0 0", transform: moved }, { transformOrigin: "0 0", transform: "none" }], {
+        duration: VIEW_OPEN_MS,
+        easing: VIEW_EASING,
+      });
+    }
+    if (!on) update(true);
   }
 
   function currentMs() {
@@ -143,6 +181,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     const index = sungIndex(lines, currentMs());
     if (index === sung && !instant) return;
     sung = index;
+    showStrip();
     for (const box of boxes) {
       const items = box.querySelectorAll(".lyric");
       items.forEach((item, i) => {
@@ -182,7 +221,12 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   }
   closeButton.addEventListener("click", () => closeView());
   cover.addEventListener("click", () => closeView());
-  video.addEventListener("click", () => closeView());
+  video.addEventListener("click", () => setBig(!big));
+  strip.addEventListener("click", () => setBig(false));
+  // The next song without a video: back to the lyrics.
+  new MutationObserver(() => {
+    if (!document.documentElement.hasAttribute("data-video")) setBig(false);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-video"] });
 
   /**
    * Where the full view grows from: the picture it was opened from, else the lyrics in the panel,
@@ -367,6 +411,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     /** Open the full view, growing out of `from` (the playing cover) if given, else out of the panel. */
     openView(from = null) {
       if (viewOpen) return;
+      setBig(false);
       viewOpen = true;
       origin = from;
       returnFocus = document.activeElement;
@@ -377,5 +422,8 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     },
     closeView,
     isViewOpen: () => viewOpen,
+    /** Big video: Esc leaves it before it closes the view. */
+    isBig: () => big,
+    leaveBig: () => setBig(false),
   };
 }

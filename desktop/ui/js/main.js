@@ -1505,6 +1505,11 @@ document.addEventListener("keydown", (e) => {
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
 
+  if (lyrics.isViewOpen() && e.key === "Escape" && lyrics.isBig()) {
+    e.preventDefault();
+    lyrics.leaveBig();
+    return;
+  }
   if (lyrics.isViewOpen() && (e.key === "Escape" || (!typing && !mod && e.key.toLowerCase() === "l"))) {
     e.preventDefault();
     lyrics.closeView();
