@@ -2,7 +2,7 @@
 //! JP), so search finds them and the interface can show them. The interface
 //! applies them (ui/js/aliases.js); no music file is touched.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -91,6 +91,23 @@ pub fn save(file: &Path, rows: &[Alias]) -> io::Result<()> {
     fs::rename(&tmp, file)
 }
 
+/// The names (as `name_key` gives them) of every row in one list that the
+/// other doesn't have: what an edit added, changed or removed.
+pub fn touched(old: &[Alias], new: &[Alias]) -> HashSet<String> {
+    let key = |row: &Alias| {
+        let name = |n: &Option<String>| n.as_deref().map(|n| name_key(n.trim()));
+        (name(&row.en), name(&row.kr), name(&row.jp))
+    };
+    let (old_keys, new_keys): (HashSet<_>, HashSet<_>) = (old.iter().map(key).collect(), new.iter().map(key).collect());
+    let mut names = HashSet::new();
+    for (row, others) in old.iter().map(|r| (r, &new_keys)).chain(new.iter().map(|r| (r, &old_keys))) {
+        if !others.contains(&key(row)) {
+            names.extend(row.names().map(|n| name_key(n.trim())));
+        }
+    }
+    names
+}
+
 /// A name for comparing: case and Unicode composition don't count.
 pub(crate) fn name_key(name: &str) -> String {
     ComposingNormalizerBorrowed::new_nfc().normalize(name).to_lowercase()
@@ -123,6 +140,8 @@ pub fn check(rows: Vec<Alias>) -> Result<Vec<Alias>, String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use std::collections::HashSet;
 
     use icu_normalizer::DecomposingNormalizerBorrowed;
 
@@ -176,5 +195,22 @@ mod tests {
         let decomposed = nfd("하츠네 미쿠");
         let rows = vec![alias(Some("A"), Some("하츠네 미쿠"), None), alias(Some("B"), Some(&decomposed), None)];
         assert!(check(rows).is_err());
+    }
+
+    #[test]
+    fn unchanged_rows_touch_nothing() {
+        let old = vec![alias(Some("Yorushika"), Some("요루시카"), Some("ヨルシカ")), alias(Some("Snow Country"), Some("설국"), None)];
+        let new = vec![alias(Some(" Snow Country"), Some("설국 "), None), alias(Some("YORUSHIKA"), Some("요루시카"), Some("ヨルシカ"))];
+        assert!(touched(&old, &new).is_empty());
+    }
+
+    #[test]
+    fn a_changed_row_touches_its_old_and_new_names() {
+        let old = vec![alias(Some("Snow Country"), Some("설국"), None), alias(Some("Gone"), Some("간"), None)];
+        let new = vec![alias(Some("Snow Country"), Some("설국"), Some("雪国")), alias(Some("Added"), Some("추가"), None)];
+        let keys = touched(&old, &new);
+        let want: HashSet<String> =
+            ["snow country", "설국", "雪国", "gone", "간", "added", "추가"].iter().map(|k| k.to_string()).collect();
+        assert_eq!(keys, want);
     }
 }

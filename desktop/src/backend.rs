@@ -24,6 +24,8 @@ use crate::youtube::jobs::{JobDto, JobsNotify};
 use crate::youtube::tools::Sources;
 use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
 use crate::genres::{self, GenreFinder};
+use crate::aliases::{Alias, AliasBook};
+use crate::lyrics::names::uses_names;
 use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
@@ -399,7 +401,7 @@ struct LyricsProgress {
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<crate::aliases::Alias>) -> Lyricist {
+fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyricist {
     let (progress_app, found_app) = (app.clone(), app.clone());
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
@@ -419,6 +421,25 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<crate::aliases:
         }
     });
     Lyricist::start(cache_file, lyrics::LRCLIB, aliases, on_progress, on_found)
+}
+
+/// Save the aliases (checked), use them for lyrics lookups at once, and look
+/// the songs without lyrics whose names they changed up again.
+pub fn apply_aliases(state: &AppState, rows: Vec<Alias>) -> Result<Vec<Alias>, String> {
+    let rows = crate::aliases::check(rows)?;
+    crate::aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
+    let touched = {
+        let mut book = state.lyrics.aliases.write().unwrap_or_else(PoisonError::into_inner);
+        let touched = crate::aliases::touched(book.rows(), &rows);
+        *book = AliasBook::new(&rows);
+        touched
+    };
+    if !touched.is_empty() {
+        let library = loaded_library(state);
+        let uses = |t: &&music_core::Track| uses_names(&t.meta.title, t.meta.artist.as_deref(), &touched);
+        state.lyrics.pass.recheck(library.tracks.iter().filter(uses).map(|t| t.path.clone()).collect());
+    }
+    Ok(rows)
 }
 
 /// A library song as a lyrics lookup sees it.
@@ -853,10 +874,12 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
 mod tests {
     use std::fs;
 
+    use music_core::lyrics::Lyrics;
     use music_core::testutil::{TestTags, solid_png, tag, virtual_output, write_wav};
     use music_core::{read_meta, scan};
 
     use super::*;
+    use crate::lyrics::Clock;
 
     #[test]
     fn saving_settings_now_reports_a_failure_and_keeps_them_unsaved() {
@@ -1193,5 +1216,39 @@ mod tests {
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["content-type"], "image/png");
         assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
+    }
+
+    #[test]
+    fn saving_aliases_rechecks_songs_that_use_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = [("a.wav", "10. 설국", "Yorushika"), ("b.wav", "Other", "Someone"), ("c.wav", "설국", "X")];
+        for (file, title, artist) in named {
+            let song = dir.path().join(file);
+            write_wav(&song, 0.2, 440.0);
+            tag(&song, &TestTags { title: Some(title), artist: Some(artist), ..Default::default() });
+        }
+        let mut state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        state.paths.aliases_file = dir.path().join("aliases.json");
+        let tracks = loaded_library(&state).tracks.iter().map(lyrics::track_info).collect();
+        state.lyrics.pass.set_library(tracks);
+        let now = SystemClock.now_ms();
+        let (a, b, c) = (dir.path().join("a.wav"), dir.path().join("b.wav"), dir.path().join("c.wav"));
+        {
+            let mut cache = lock(&state.lyrics.cache);
+            cache.record(&a, Lyrics::None, None, now, false);
+            cache.record(&b, Lyrics::None, None, now, false);
+            cache.record(&c, Lyrics::None, None, now, true);
+        }
+        let row = Alias { en: Some("Snow Country".into()), kr: Some("설국".into()), jp: Some("雪国".into()) };
+
+        apply_aliases(&state, vec![row]).unwrap();
+
+        let cache = lock(&state.lyrics.cache);
+        let needs = |path: &Path| cache.needs_check(path, crate::lyrics::file_stamp(path), now);
+        assert!(needs(&a), "its title is in the new alias");
+        assert!(!needs(&b), "untouched");
+        assert!(!needs(&c), "a person's choice is kept (alias_change_skips_pinned)");
+        assert!(state.lyrics.aliases.read().unwrap().row("雪国").is_some(), "lookups use the new aliases");
+        assert_eq!(crate::aliases::load(&state.paths.aliases_file).len(), 1, "saved");
     }
 }

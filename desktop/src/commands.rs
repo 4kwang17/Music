@@ -799,13 +799,11 @@ pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
     aliases::load(&state.paths.aliases_file)
 }
 
-/// Save every alias (the Edit aliases dialog's rows): checked, then saved;
-/// what was saved comes back.
+/// Save every alias (the Edit aliases dialog's rows): checked, then saved and
+/// used for lyrics lookups; what was saved comes back.
 #[tauri::command]
 pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
-    let rows = aliases::check(rows)?;
-    aliases::save(&state.paths.aliases_file, &rows).map_err(|_| "Couldn't save the aliases".to_string())?;
-    Ok(rows)
+    backend::apply_aliases(&state, rows)
 }
 
 /// Scan the music folder again without stopping the music.
