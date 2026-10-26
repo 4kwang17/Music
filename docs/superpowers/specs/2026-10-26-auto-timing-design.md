@@ -220,3 +220,30 @@ Decision under §5: below 70 % overall, so step 1 alone is not enough to time th
 - **Ship step 1 gated:** keep only songs with a mean confidence ≥ −2.4 and shift −250 ms. That times about half the
   songs at 81 % within 0.5 s; the rest stay plain.
 
+## 8. Measurement, 2026-10-26 (step 2: separated vocals)
+
+The same 30 songs and 1,373 lines, with HTDemucs separating the vocals first. CPU time was about 63 s per song
+on average (99 s at most), against 34 s for the mix alone, with half the cores.
+
+| | Mix (step 1) | Separated vocals (step 2) |
+|---|---|---|
+| All lines within 0.5 s | 59 % | 63 % |
+| All lines within 1 s | 73 % | 76 % |
+| All lines, shifted −250 ms, within 0.5 s | 62 % | 66 % |
+| Songs with a mean confidence ≥ −2.4, shifted −250 ms | 15 of 30, 81 % | 14 of 30, 81 % (92 % within 1 s) |
+| Lines with a confidence ≥ −1.5 | 219, 83 % | 405, 81 % |
+
+What changed:
+
+- **Biggest gains:**
+  - `Uchu Yuei` went from 15 % to 100 %. Its reference is right after all; the mix had misled the aligner.
+  - `물 만난 물고기` went from 49 % to 77 %, `Snake` from 84 % to 97 %, `Unknown Planet` from 81 % to 96 % and
+    `Loyal` from 34 % to 52 %.
+- **No change:** `The Thrill` (0 %) and `Yu, Sansan` (its reference is a translation) stay at nothing.
+- **Gated songs:** the share of the songs the rule keeps barely moves. Separation mostly helps songs the rule
+  already refused or already kept.
+- **Song rules:** no song-level rule (mean, median or share of confident lines) keeps two thirds of the songs at
+  80 % within 0.5 s. At 20 songs kept, it is 76–77 %.
+
+Decision under the step-2 plan's gate: **not met** (63 % overall < 70 %; no rule keeps 20 songs at ≥ 80 %).
+Stopped and reported to the person.
