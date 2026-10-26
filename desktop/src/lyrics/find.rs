@@ -100,10 +100,15 @@ pub fn find(
         return Ok((lyrics, Some(Source::File)));
     }
     // Beside the song: someone else's `.lrc` always; the app's own only on a
-    // first lookup (another PC), since here it's a copy of the cache.
+    // first lookup (another PC) and while it still names the song (not after
+    // a tag edit), since here it's a copy of the cache.
     match sidecar::read(&t.path) {
         Lrc::Theirs { lyrics, .. } if lyrics != Lyrics::None => return Ok((lyrics, Some(Source::File))),
-        Lrc::Ours(text) if tried == Tried::Fresh && parse_lrc(&text) != Lyrics::None => {
+        Lrc::Ours(text)
+            if tried == Tried::Fresh
+                && sidecar::names_match(&text, &t.title, t.artist.as_deref())
+                && parse_lrc(&text) != Lyrics::None =>
+        {
             return Ok((parse_lrc(&text), Some(Source::File)));
         }
         _ => {}
@@ -586,7 +591,9 @@ mod tests {
         assert_eq!(source, Some(Source::File));
         assert!(matches!(lyrics, Lyrics::Synced { .. }));
         // The app's own file (another PC): read on a first lookup...
-        std::fs::write(crate::lyrics::sidecar::path_for(&song), "[re:Music Player]\n[00:05.00]ours").unwrap();
+        std::fs::remove_file(crate::lyrics::sidecar::path_for(&song)).unwrap();
+        let ours = Lyrics::Synced { lines: vec![music_core::lyrics::LyricLine { at_ms: 5_000, text: "ours".into() }] };
+        crate::lyrics::sidecar::save(&song, &ours, Some("Song"), Some("Artist")).unwrap();
         let (_, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
         assert_eq!(source, Some(Source::File));
         assert!(requests.lock().unwrap().is_empty());
@@ -594,5 +601,34 @@ mod tests {
         let kept = Tried::LrclibDone { kept: Lyrics::Plain { text: "p".into() }, source: Some(Source::Lrclib(1)) };
         let found = find(&lrclib, None, &t, &AliasBook::default(), kept).unwrap();
         assert_eq!(found.1, Some(Source::Lrclib(1)));
+    }
+
+    #[test]
+    fn after_a_tag_edit_the_apps_old_file_isnt_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.flac");
+        std::fs::write(&song, b"x").unwrap();
+        let old = crate::lyrics::sidecar::render(&Lyrics::Plain { text: "old words".into() }, Some("Old Title"), Some("Artist")).unwrap();
+        std::fs::write(crate::lyrics::sidecar::path_for(&song), old).unwrap();
+        let t = TrackInfo { path: song.clone(), ..named_track("New Title", "Artist", 200_000) };
+        let (url, requests) = fake_server(vec![(200, named(4, "New Title", "Artist", 200.0, true))]);
+        let lrclib = Lrclib::new(&url, FakeClock::new());
+        let (_, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(4)), "looked up under the new title");
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_apps_plain_file_reads_back_as_its_lyrics() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.flac");
+        std::fs::write(&song, b"x").unwrap();
+        let plain = Lyrics::Plain { text: "line one\nline two".into() };
+        let text = crate::lyrics::sidecar::render(&plain, Some("Song"), Some("Artist")).unwrap();
+        std::fs::write(crate::lyrics::sidecar::path_for(&song), text).unwrap();
+        let t = TrackInfo { path: song.clone(), ..named_track("Song", "Artist", 200_000) };
+        let (url, _) = fake_server(vec![]);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(found, (plain, Some(Source::File)));
     }
 }

@@ -80,13 +80,44 @@ pub fn render(lyrics: &Lyrics, title: Option<&str>, artist: Option<&str>) -> Opt
 /// What is beside `song`.
 pub fn read(song: &Path) -> Lrc {
     let path = path_for(song);
-    let Ok(bytes) = fs::read(&path) else { return Lrc::Missing };
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Lrc::Missing,
+        // There but not readable (a folder, an offline placeholder, no access): never touched.
+        Err(_) => return Lrc::Unreadable,
+    };
     let Some(text) = decode_text(&bytes) else { return Lrc::Unreadable };
     if is_ours(&text) {
         return Lrc::Ours(text);
     }
     let stamp = file_stamp(&path).unwrap_or((0, 0));
     Lrc::Theirs { lyrics: parse_lrc(&text), stamp }
+}
+
+/// Whether the app's file was written for the song as it is named now (its
+/// `[ti:]`/`[ar:]` header): after a tag edit it's out of date.
+pub fn names_match(text: &str, title: &str, artist: Option<&str>) -> bool {
+    let header = |key: &str| {
+        let prefix = format!("[{key}:");
+        text.lines().take(TAG_LINES).find_map(|l| l.trim().strip_prefix(prefix.as_str()).and_then(|v| v.strip_suffix(']')).map(str::to_string))
+    };
+    let tag = |value: Option<&str>| value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    header("ti") == tag(Some(title)) && header("ar") == tag(artist)
+}
+
+/// Lyrics on the PC itself, needing no lookup: embedded in the song, or in
+/// someone else's `.lrc` beside it; and the app's own `.lrc` when `own_names`
+/// (title, artist) are given and it still names the song.
+pub fn local(song: &Path, own_names: Option<(&str, Option<&str>)>) -> Option<(Lyrics, super::Source)> {
+    if let Some(lyrics) = music_core::lyrics::read_embedded(song) {
+        return Some((lyrics, super::Source::File));
+    }
+    let lyrics = match read(song) {
+        Lrc::Theirs { lyrics, .. } => lyrics,
+        Lrc::Ours(text) if own_names.is_some_and(|(title, artist)| names_match(&text, title, artist)) => parse_lrc(&text),
+        _ => Lyrics::None,
+    };
+    (lyrics != Lyrics::None).then_some((lyrics, super::Source::File))
 }
 
 /// The time and size of a `.lrc` beside `song` that isn't the app's.
@@ -447,5 +478,41 @@ mod tests {
         unlock(&path_for(&songs[4]));
         assert!(counts.is_err(), "the sweep didn't run: {counts:?}");
         assert!(!path_for(&songs[0]).exists());
+    }
+
+    #[test]
+    fn plain_lyrics_round_trip() {
+        let plain = Lyrics::Plain { text: "a\n\nb".into() };
+        assert_eq!(parse_lrc(&render(&plain, Some("T"), Some("A")).unwrap()), plain);
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_is_left_alone() {
+        let (_dir, song, lrc) = song();
+        fs::create_dir(&lrc).unwrap();
+        assert_eq!(read(&song), Lrc::Unreadable);
+        assert_eq!(save(&song, &synced(), None, None).unwrap(), Saved::Skipped);
+        assert!(lrc.is_dir());
+    }
+
+    #[test]
+    fn the_apps_file_names_its_song() {
+        let text = render(&synced(), Some("After Rain"), Some("Aimer")).unwrap();
+        assert!(names_match(&text, "After Rain", Some("Aimer")));
+        assert!(!names_match(&text, "Before Rain", Some("Aimer")), "retitled");
+        assert!(!names_match(&text, "After Rain", None), "artist removed");
+        assert!(names_match(&render(&synced(), Some("T"), None).unwrap(), "T", Some("  ")));
+    }
+
+    #[test]
+    fn local_lyrics_need_no_lookup() {
+        let (_dir, song, lrc) = song();
+        assert_eq!(local(&song, Some(("T", None))), None);
+        save(&song, &synced(), Some("T"), None).unwrap();
+        assert!(local(&song, None).is_none(), "the app's own file only when its names are given");
+        assert!(local(&song, Some(("T", None))).is_some(), "another PC with lookups off");
+        assert!(local(&song, Some(("Retitled", None))).is_none());
+        fs::write(&lrc, "[00:05.00]theirs").unwrap();
+        assert_eq!(local(&song, None).map(|(l, _)| matches!(l, Lyrics::Synced { .. })), Some(true));
     }
 }

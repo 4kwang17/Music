@@ -481,6 +481,14 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
         return Ok(shown(cached.as_ref(), "none"));
     }
     if !lock(&state.settings).lyrics_online {
+        // Lookups are off, but lyrics on the PC itself (tags, .lrc beside the song) still show.
+        let own_names = cached.is_none().then_some((track.title.as_str(), track.artist.as_deref()));
+        if let Some((lyrics, source)) = lyrics::sidecar::local(&track.path, own_names) {
+            let mut cache = lock(&state.lyrics.cache);
+            cache.record(&track.path, lyrics, Some(source), SystemClock.now_ms(), false);
+            let _ = cache.save();
+            return Ok(shown(cache.current(&track.path, file_stamp(&track.path)), "off"));
+        }
         return Ok(shown(cached.as_ref(), "off"));
     }
     let client = Arc::clone(&state.lyrics.client);
