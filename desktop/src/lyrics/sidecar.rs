@@ -59,13 +59,48 @@ fn stamp(ms: u64) -> String {
     format!("[{:02}:{:02}.{:02}]", hundredths / 6000, (hundredths % 6000) / 100, hundredths % 100)
 }
 
+/// What an app's `.lrc` says about its song: title, artist and length (whole
+/// seconds), each left out when unknown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Header {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub length_s: Option<u64>,
+}
+
+impl Header {
+    pub fn of(title: &str, artist: Option<&str>, duration_ms: Option<u64>) -> Header {
+        let named = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        Header { title: named(Some(title)), artist: named(artist), length_s: duration_ms.map(|ms| (ms + 500) / 1000) }
+    }
+}
+
+/// The header in a `.lrc`'s first lines (`[ti:]`, `[ar:]`, `[length:mm:ss]`).
+pub fn read_header(text: &str) -> Header {
+    let value = |key: &str| {
+        let prefix = format!("[{key}:");
+        text.lines()
+            .take(TAG_LINES)
+            .find_map(|l| l.trim().strip_prefix(prefix.as_str()).and_then(|v| v.strip_suffix(']')).map(|v| v.trim().to_string()))
+            .filter(|v| !v.is_empty())
+    };
+    let length_s = value("length").and_then(|v| {
+        let (m, s) = v.split_once(':')?;
+        Some(m.trim().parse::<u64>().ok()? * 60 + s.trim().parse::<u64>().ok()?)
+    });
+    Header { title: value("ti"), artist: value("ar"), length_s }
+}
+
 /// The `.lrc` text for `lyrics`; none for no lyrics or an instrumental.
-pub fn render(lyrics: &Lyrics, title: Option<&str>, artist: Option<&str>) -> Option<String> {
+pub fn render(lyrics: &Lyrics, header: &Header) -> Option<String> {
     let mut out = String::new();
-    for (key, value) in [("ti", title), ("ar", artist)] {
-        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+    for (key, value) in [("ti", &header.title), ("ar", &header.artist)] {
+        if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             out.push_str(&format!("[{key}:{value}]\n"));
         }
+    }
+    if let Some(s) = header.length_s {
+        out.push_str(&format!("[length:{:02}:{:02}]\n", s / 60, s % 60));
     }
     out.push_str(TAG);
     out.push('\n');
@@ -97,12 +132,8 @@ pub fn read(song: &Path) -> Lrc {
 /// Whether the app's file was written for the song as it is named now (its
 /// `[ti:]`/`[ar:]` header): after a tag edit it's out of date.
 pub fn names_match(text: &str, title: &str, artist: Option<&str>) -> bool {
-    let header = |key: &str| {
-        let prefix = format!("[{key}:");
-        text.lines().take(TAG_LINES).find_map(|l| l.trim().strip_prefix(prefix.as_str()).and_then(|v| v.strip_suffix(']')).map(str::to_string))
-    };
-    let tag = |value: Option<&str>| value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    header("ti") == tag(Some(title)) && header("ar") == tag(artist)
+    let (found, now) = (read_header(text), Header::of(title, artist, None));
+    found.title == now.title && found.artist == now.artist
 }
 
 /// Lyrics on the PC itself, needing no lookup: embedded in the song, or in
@@ -131,7 +162,7 @@ pub fn foreign_stamp(song: &Path) -> Option<(u64, u64)> {
 
 /// Keep `song`'s `.lrc` in step with `lyrics`: written when there are lyrics,
 /// removed when there are none, and only ever the app's own file.
-pub fn save(song: &Path, lyrics: &Lyrics, title: Option<&str>, artist: Option<&str>) -> io::Result<Saved> {
+pub fn save(song: &Path, lyrics: &Lyrics, header: &Header) -> io::Result<Saved> {
     let existing = read(song);
     let ours = match &existing {
         Lrc::Missing => None,
@@ -139,7 +170,7 @@ pub fn save(song: &Path, lyrics: &Lyrics, title: Option<&str>, artist: Option<&s
         Lrc::Theirs { .. } | Lrc::Unreadable => return Ok(Saved::Skipped),
     };
     let path = path_for(song);
-    let Some(text) = render(lyrics, title, artist) else {
+    let Some(text) = render(lyrics, header) else {
         if ours.is_some() {
             fs::remove_file(&path)?;
             return Ok(Saved::Removed);
@@ -164,7 +195,7 @@ pub fn save(song: &Path, lyrics: &Lyrics, title: Option<&str>, artist: Option<&s
 #[derive(Default)]
 pub struct Sidecars {
     enabled: AtomicBool,
-    names: Mutex<HashMap<PathBuf, (String, Option<String>)>>,
+    names: Mutex<HashMap<PathBuf, Header>>,
     saved: AtomicUsize,
     failed: AtomicUsize,
 }
@@ -178,7 +209,7 @@ impl Sidecars {
     pub fn set_names(&self, tracks: &[TrackInfo]) {
         let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
         for t in tracks {
-            names.insert(t.path.clone(), (t.title.clone(), t.artist.clone()));
+            names.insert(t.path.clone(), Header::of(&t.title, t.artist.as_deref(), t.duration_ms));
         }
     }
 
@@ -190,11 +221,10 @@ impl Sidecars {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    /// `save` with the song's title and artist.
+    /// `save` with the song's title, artist and length.
     fn save_song(&self, song: &Path, lyrics: &Lyrics) -> io::Result<Saved> {
-        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner).get(song).cloned();
-        let (title, artist) = names.map_or((None, None), |(t, a)| (Some(t), a));
-        save(song, lyrics, title.as_deref(), artist.as_deref())
+        let header = self.names.lock().unwrap_or_else(PoisonError::into_inner).get(song).cloned().unwrap_or_default();
+        save(song, lyrics, &header)
     }
 
     /// `song`'s lyrics were just recorded: keep its `.lrc` in step (while the switch is on).
@@ -312,6 +342,10 @@ mod tests {
 
     use super::*;
 
+    fn h(title: Option<&str>, artist: Option<&str>) -> Header {
+        Header { title: title.map(str::to_string), artist: artist.map(str::to_string), length_s: None }
+    }
+
     fn line(at_ms: u64, text: &str) -> LyricLine {
         LyricLine { at_ms, text: text.into() }
     }
@@ -332,14 +366,14 @@ mod tests {
     #[test]
     fn render_synced_plain_and_none() {
         assert_eq!(
-            render(&synced(), Some("After Rain"), Some("Aimer")).unwrap(),
+            render(&synced(), &h(Some("After Rain"), Some("Aimer"))).unwrap(),
             "[ti:After Rain]\n[ar:Aimer]\n[re:Music Player]\n[00:12.34]first\n[00:18.02]second\n"
         );
-        assert_eq!(render(&Lyrics::Plain { text: "a\n\nb".into() }, None, Some(" ")).unwrap(), "[re:Music Player]\na\n\nb\n");
-        assert_eq!(render(&Lyrics::None, None, None), None);
-        assert_eq!(render(&Lyrics::Instrumental, None, None), None);
+        assert_eq!(render(&Lyrics::Plain { text: "a\n\nb".into() }, &h(None, Some(" "))).unwrap(), "[re:Music Player]\na\n\nb\n");
+        assert_eq!(render(&Lyrics::None, &h(None, None)), None);
+        assert_eq!(render(&Lyrics::Instrumental, &h(None, None)), None);
         // Read back by parse_lrc: the tags are ignored, the lines and times stay.
-        assert_eq!(parse_lrc(&render(&synced(), None, None).unwrap()), synced());
+        assert_eq!(parse_lrc(&render(&synced(), &h(None, None)).unwrap()), synced());
     }
 
     #[test]
@@ -360,12 +394,12 @@ mod tests {
     #[test]
     fn save_writes_replaces_and_removes_ours() {
         let (_dir, song, lrc) = song();
-        assert_eq!(save(&song, &synced(), Some("T"), None).unwrap(), Saved::Written);
+        assert_eq!(save(&song, &synced(), &h(Some("T"), None)).unwrap(), Saved::Written);
         assert!(is_ours(&fs::read_to_string(&lrc).unwrap()));
-        assert_eq!(save(&song, &synced(), Some("T"), None).unwrap(), Saved::Unchanged);
-        assert_eq!(save(&song, &Lyrics::Plain { text: "words".into() }, Some("T"), None).unwrap(), Saved::Written);
+        assert_eq!(save(&song, &synced(), &h(Some("T"), None)).unwrap(), Saved::Unchanged);
+        assert_eq!(save(&song, &Lyrics::Plain { text: "words".into() }, &h(Some("T"), None)).unwrap(), Saved::Written);
         assert!(fs::read_to_string(&lrc).unwrap().ends_with("words\n"));
-        assert_eq!(save(&song, &Lyrics::None, None, None).unwrap(), Saved::Removed);
+        assert_eq!(save(&song, &Lyrics::None, &h(None, None)).unwrap(), Saved::Removed);
         assert!(!lrc.exists());
         assert_eq!(fs::read(&song).unwrap(), b"x", "the song itself is never written");
     }
@@ -374,8 +408,8 @@ mod tests {
     fn save_leaves_other_files_alone() {
         let (_dir, song, lrc) = song();
         fs::write(&lrc, "[00:01.00]theirs").unwrap();
-        assert_eq!(save(&song, &synced(), None, None).unwrap(), Saved::Skipped);
-        assert_eq!(save(&song, &Lyrics::None, None, None).unwrap(), Saved::Skipped);
+        assert_eq!(save(&song, &synced(), &h(None, None)).unwrap(), Saved::Skipped);
+        assert_eq!(save(&song, &Lyrics::None, &h(None, None)).unwrap(), Saved::Skipped);
         assert_eq!(fs::read_to_string(&lrc).unwrap(), "[00:01.00]theirs");
     }
 
@@ -384,7 +418,7 @@ mod tests {
         let (_dir, song, lrc) = song();
         fs::write(&lrc, [0x82, 0xa0]).unwrap();
         assert!(matches!(read(&song), Lrc::Unreadable));
-        assert_eq!(save(&song, &synced(), None, None).unwrap(), Saved::Skipped);
+        assert_eq!(save(&song, &synced(), &h(None, None)).unwrap(), Saved::Skipped);
         assert!(foreign_stamp(&song).is_some());
         assert_eq!(fs::read(&lrc).unwrap(), [0x82, 0xa0]);
     }
@@ -393,12 +427,12 @@ mod tests {
     #[allow(clippy::permissions_set_readonly_false)]
     fn a_failed_write_leaves_no_tmp() {
         let (dir, song, lrc) = song();
-        save(&song, &synced(), None, None).unwrap();
+        save(&song, &synced(), &h(None, None)).unwrap();
         let before = fs::read_to_string(&lrc).unwrap();
         let mut permissions = fs::metadata(&lrc).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&lrc, permissions.clone()).unwrap();
-        let result = save(&song, &Lyrics::Plain { text: "new".into() }, None, None);
+        let result = save(&song, &Lyrics::Plain { text: "new".into() }, &h(None, None));
         permissions.set_readonly(false);
         fs::set_permissions(&lrc, permissions).unwrap();
         assert!(result.is_err(), "{result:?}");
@@ -416,7 +450,7 @@ mod tests {
         assert_eq!(lyrics, Lyrics::Synced { lines: vec![line(5_000, "a")] });
         assert_eq!(foreign_stamp(&song), Some(stamp));
         fs::remove_file(&lrc).unwrap();
-        save(&song, &synced(), None, None).unwrap();
+        save(&song, &synced(), &h(None, None)).unwrap();
         assert!(matches!(read(&song), Lrc::Ours(_)));
         assert_eq!(foreign_stamp(&song), None, "the app's own file isn't foreign");
     }
@@ -483,7 +517,7 @@ mod tests {
     #[test]
     fn plain_lyrics_round_trip() {
         let plain = Lyrics::Plain { text: "a\n\nb".into() };
-        assert_eq!(parse_lrc(&render(&plain, Some("T"), Some("A")).unwrap()), plain);
+        assert_eq!(parse_lrc(&render(&plain, &h(Some("T"), Some("A"))).unwrap()), plain);
     }
 
     #[test]
@@ -491,28 +525,45 @@ mod tests {
         let (_dir, song, lrc) = song();
         fs::create_dir(&lrc).unwrap();
         assert_eq!(read(&song), Lrc::Unreadable);
-        assert_eq!(save(&song, &synced(), None, None).unwrap(), Saved::Skipped);
+        assert_eq!(save(&song, &synced(), &h(None, None)).unwrap(), Saved::Skipped);
         assert!(lrc.is_dir());
     }
 
     #[test]
     fn the_apps_file_names_its_song() {
-        let text = render(&synced(), Some("After Rain"), Some("Aimer")).unwrap();
+        let text = render(&synced(), &h(Some("After Rain"), Some("Aimer"))).unwrap();
         assert!(names_match(&text, "After Rain", Some("Aimer")));
         assert!(!names_match(&text, "Before Rain", Some("Aimer")), "retitled");
         assert!(!names_match(&text, "After Rain", None), "artist removed");
-        assert!(names_match(&render(&synced(), Some("T"), None).unwrap(), "T", Some("  ")));
+        assert!(names_match(&render(&synced(), &h(Some("T"), None)).unwrap(), "T", Some("  ")));
     }
 
     #[test]
     fn local_lyrics_need_no_lookup() {
         let (_dir, song, lrc) = song();
         assert_eq!(local(&song, Some(("T", None))), None);
-        save(&song, &synced(), Some("T"), None).unwrap();
+        save(&song, &synced(), &h(Some("T"), None)).unwrap();
         assert!(local(&song, None).is_none(), "the app's own file only when its names are given");
         assert!(local(&song, Some(("T", None))).is_some(), "another PC with lookups off");
         assert!(local(&song, Some(("Retitled", None))).is_none());
         fs::write(&lrc, "[00:05.00]theirs").unwrap();
         assert_eq!(local(&song, None).map(|(l, _)| matches!(l, Lyrics::Synced { .. })), Some(true));
+    }
+
+    #[test]
+    fn render_has_the_length() {
+        let header = Header::of("451", Some("Yorushika"), Some(226_400));
+        let text = render(&synced(), &header).unwrap();
+        assert!(text.starts_with("[ti:451]\n[ar:Yorushika]\n[length:03:46]\n[re:Music Player]\n[00:12.34]first"), "{text}");
+        assert_eq!(parse_lrc(&text), synced());
+        assert_eq!(read_header(&text), header);
+    }
+
+    #[test]
+    fn no_length_no_line() {
+        let text = render(&synced(), &Header::of("T", Some("  "), None)).unwrap();
+        assert!(!text.contains("[length:"), "{text}");
+        assert!(!text.contains("[ar:"), "{text}");
+        assert_eq!(read_header(&text), Header { title: Some("T".into()), artist: None, length_s: None });
     }
 }

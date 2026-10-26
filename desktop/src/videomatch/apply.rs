@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn recycling_a_download_recycles_its_lrc() {
         let s = setup();
-        crate::lyrics::sidecar::save(&s.audio, &music_core::lyrics::Lyrics::Plain { text: "words".into() }, None, None).unwrap();
+        crate::lyrics::sidecar::save(&s.audio, &music_core::lyrics::Lyrics::Plain { text: "words".into() }, &Default::default()).unwrap();
         let lrc = crate::lyrics::sidecar::path_for(&s.audio);
         let (bin, recycled) = bin(s.dir.path());
         let recycle = |path: &Path| {
