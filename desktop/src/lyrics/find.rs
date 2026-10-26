@@ -6,6 +6,7 @@ use music_core::lyrics::{Lyrics, parse_lrc, read_embedded};
 use super::lrclib::{Found, LookupError, Lrclib, Source, TrackInfo, to_lyrics};
 use super::names::{Names, is_instrumental};
 use super::netease::{Netease, NeteaseSong, clean_credits};
+use super::sidecar::{self, Lrc};
 use crate::aliases::AliasBook;
 
 /// A NetEase song matching the title or the artist, not both, must be this close in length.
@@ -97,6 +98,20 @@ pub fn find(
 ) -> Result<(Lyrics, Option<Source>), LookupError> {
     if let Some(lyrics) = read_embedded(&t.path) {
         return Ok((lyrics, Some(Source::File)));
+    }
+    // Beside the song: someone else's `.lrc` always; the app's own only on a
+    // first lookup (another PC) and while it still names the song (not after
+    // a tag edit), since here it's a copy of the cache.
+    match sidecar::read(&t.path) {
+        Lrc::Theirs { lyrics, .. } if lyrics != Lyrics::None => return Ok((lyrics, Some(Source::File))),
+        Lrc::Ours(text)
+            if tried == Tried::Fresh
+                && sidecar::names_match(&text, &t.title, t.artist.as_deref())
+                && parse_lrc(&text) != Lyrics::None =>
+        {
+            return Ok((parse_lrc(&text), Some(Source::File)));
+        }
+        _ => {}
     }
     if is_instrumental(&t.title) {
         return Ok((Lyrics::Instrumental, None));
@@ -561,5 +576,59 @@ mod tests {
         let (url, _) = fake_server(vec![ne_search(&[(3, "Forget it", "SETI", 216_000)]), ne_lyric(NE_SYNCED)]);
         let (lrclib, netease) = clients(&url);
         assert_eq!(find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet()), Ok((Lyrics::None, None)));
+    }
+
+    #[test]
+    fn find_reads_a_songs_lrc_without_asking() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.flac");
+        std::fs::write(&song, b"x").unwrap();
+        let t = TrackInfo { path: song.clone(), ..named_track("Song", "Artist", 200_000) };
+        let (url, requests) = fake_server(vec![]);
+        let lrclib = Lrclib::new(&url, FakeClock::new());
+        std::fs::write(crate::lyrics::sidecar::path_for(&song), "[00:05.00]theirs").unwrap();
+        let (lyrics, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(source, Some(Source::File));
+        assert!(matches!(lyrics, Lyrics::Synced { .. }));
+        // The app's own file (another PC): read on a first lookup...
+        std::fs::remove_file(crate::lyrics::sidecar::path_for(&song)).unwrap();
+        let ours = Lyrics::Synced { lines: vec![music_core::lyrics::LyricLine { at_ms: 5_000, text: "ours".into() }] };
+        crate::lyrics::sidecar::save(&song, &ours, Some("Song"), Some("Artist")).unwrap();
+        let (_, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(source, Some(Source::File));
+        assert!(requests.lock().unwrap().is_empty());
+        // ...but not when looking again: it's only a copy of the cache, and NetEase may have them synced.
+        let kept = Tried::LrclibDone { kept: Lyrics::Plain { text: "p".into() }, source: Some(Source::Lrclib(1)) };
+        let found = find(&lrclib, None, &t, &AliasBook::default(), kept).unwrap();
+        assert_eq!(found.1, Some(Source::Lrclib(1)));
+    }
+
+    #[test]
+    fn after_a_tag_edit_the_apps_old_file_isnt_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.flac");
+        std::fs::write(&song, b"x").unwrap();
+        let old = crate::lyrics::sidecar::render(&Lyrics::Plain { text: "old words".into() }, Some("Old Title"), Some("Artist")).unwrap();
+        std::fs::write(crate::lyrics::sidecar::path_for(&song), old).unwrap();
+        let t = TrackInfo { path: song.clone(), ..named_track("New Title", "Artist", 200_000) };
+        let (url, requests) = fake_server(vec![(200, named(4, "New Title", "Artist", 200.0, true))]);
+        let lrclib = Lrclib::new(&url, FakeClock::new());
+        let (_, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(4)), "looked up under the new title");
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_apps_plain_file_reads_back_as_its_lyrics() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.flac");
+        std::fs::write(&song, b"x").unwrap();
+        let plain = Lyrics::Plain { text: "line one\nline two".into() };
+        let text = crate::lyrics::sidecar::render(&plain, Some("Song"), Some("Artist")).unwrap();
+        std::fs::write(crate::lyrics::sidecar::path_for(&song), text).unwrap();
+        let t = TrackInfo { path: song.clone(), ..named_track("Song", "Artist", 200_000) };
+        let (url, _) = fake_server(vec![]);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
+        assert_eq!(found, (plain, Some(Source::File)));
     }
 }

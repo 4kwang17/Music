@@ -50,7 +50,8 @@ pub fn parse_lrc(text: &str) -> Lyrics {
         }
     }
     if stamped.is_empty() {
-        let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+        // ID tags (`[ti:…]`, `[ar:…]`, `[re:…]`) aren't lyrics; `[Chorus]` is kept.
+        let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|line| !is_id_tag(line)).collect();
         let plain = lines.join("\n");
         let plain = plain.trim();
         return if plain.is_empty() { Lyrics::None } else { Lyrics::Plain { text: plain.into() } };
@@ -61,6 +62,12 @@ pub fn parse_lrc(text: &str) -> Lyrics {
         .map(|(ms, text)| LyricLine { at_ms: (ms - offset_ms).max(0) as u64, text })
         .collect();
     Lyrics::Synced { lines }
+}
+
+/// A line that is only an LRC ID tag: `[key:value]` with a letters-only key.
+fn is_id_tag(line: &str) -> bool {
+    let Some(inner) = line.trim().strip_prefix('[').and_then(|r| r.strip_suffix(']')) else { return false };
+    inner.split_once(':').is_some_and(|(key, _)| !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 /// A FLAC file's `SYNCEDLYRICS` comment, which the generic tag view drops.
@@ -190,5 +197,12 @@ mod tests {
         let bare = dir.path().join("bare.wav");
         write_wav(&bare, 0.2, 440.0);
         assert_eq!(read_embedded(&bare), None);
+    }
+
+    #[test]
+    fn plain_text_drops_id_tags() {
+        let text = "[ti:After Rain]\n[ar:Aimer]\n[re:Music Player]\nfirst\n[Chorus]\nsecond";
+        assert_eq!(parse_lrc(text), Lyrics::Plain { text: "first\n[Chorus]\nsecond".into() });
+        assert_eq!(parse_lrc("[ti:x]\n[ar:y]\n"), Lyrics::None, "only tags: no lyrics");
     }
 }

@@ -107,6 +107,15 @@
   };
   let lyricsOnline = !params.has("lyricsOff");
   let lyricsNetease = !params.has("neteaseOff");
+  // .lrc files beside songs: on, and a sweep reports 300 ms after load (?filesFailed: 3 couldn't be saved).
+  let lyricsFiles = true;
+  let filesSaved = 0;
+  let filesFailed = 0;
+  setTimeout(() => {
+    filesSaved = 386;
+    filesFailed = params.has("filesFailed") ? 3 : 0;
+    emit("lyrics-files", { saved: filesSaved, failed: filesFailed });
+  }, 300);
   // ?video: the test clip, held in memory so it can be seeked (a plain test
   // server doesn't answer byte ranges; the app's own server does).
   let videoBlob = null;
@@ -153,6 +162,9 @@
     losslessAvailable,
     lyricsOnline,
     lyricsNetease,
+    lyricsFiles,
+    lyricsFilesSaved: filesSaved,
+    lyricsFilesFailed: filesFailed,
     showVideos,
     language,
     lyricsChecked: 812,
@@ -455,6 +467,10 @@
       return lyricsNetease ? [...sorted, netease] : sorted;
     },
     lyrics_preview: ({ source }) => (source === "netease" ? ["고래야 적어도 바다는", "네가 가졌으면 좋겠어"] : []),
+    set_lyrics_files: ({ on }) => {
+      lyricsFiles = on;
+      return settingsDto();
+    },
     set_lyrics_netease: ({ on }) => {
       lyricsNetease = on;
       return settingsDto();

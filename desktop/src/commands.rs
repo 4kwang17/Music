@@ -242,6 +242,10 @@ pub struct SettingsDto {
     pub lossless_available: bool,
     pub lyrics_online: bool,
     pub lyrics_netease: bool,
+    pub lyrics_files: bool,
+    /// Songs whose `.lrc` the last sweep saved, and couldn't.
+    pub lyrics_files_saved: usize,
+    pub lyrics_files_failed: usize,
     pub show_videos: bool,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
@@ -261,6 +265,9 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lossless_available: cfg!(windows),
         lyrics_online: settings.lyrics_online,
         lyrics_netease: settings.lyrics_netease,
+        lyrics_files: settings.lyrics_files,
+        lyrics_files_saved: state.lyrics.sidecars.counts().0,
+        lyrics_files_failed: state.lyrics.sidecars.counts().1,
         show_videos: settings.show_videos,
         language: settings.language,
         lyrics_checked: progress.checked,
@@ -474,6 +481,14 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
         return Ok(shown(cached.as_ref(), "none"));
     }
     if !lock(&state.settings).lyrics_online {
+        // Lookups are off, but lyrics on the PC itself (tags, .lrc beside the song) still show.
+        let own_names = cached.is_none().then_some((track.title.as_str(), track.artist.as_deref()));
+        if let Some((lyrics, source)) = lyrics::sidecar::local(&track.path, own_names) {
+            let mut cache = lock(&state.lyrics.cache);
+            cache.record(&track.path, lyrics, Some(source), SystemClock.now_ms(), false);
+            let _ = cache.save();
+            return Ok(shown(cache.current(&track.path, file_stamp(&track.path)), "off"));
+        }
         return Ok(shown(cached.as_ref(), "off"));
     }
     let client = Arc::clone(&state.lyrics.client);
@@ -817,6 +832,28 @@ pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// How the last sweep of `.lrc` files went.
+#[derive(Clone, Serialize)]
+pub struct LyricsFiles {
+    pub saved: usize,
+    pub failed: usize,
+}
+
+/// Save lyrics as `.lrc` files beside the songs, or not. Saved at once;
+/// turning it on writes the missing files in the background.
+#[tauri::command]
+pub async fn set_lyrics_files(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let state = app.state::<AppState>();
+    update_settings(&state, |settings| settings.lyrics_files = on);
+    state.lyrics.sidecars.set_enabled(on);
+    if on {
+        state.lyrics.sweep.restart();
+    }
+    let saved = backend::save_settings_now(&state);
+    saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
+    Ok(settings_dto(&state))
 }
 
 /// Look synced lyrics up on NetEase too, or not. Saved at once.

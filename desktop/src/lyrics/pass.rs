@@ -543,6 +543,7 @@ mod tests {
             pinned: true,
             checked_at_ms: 0,
             finder: crate::lyrics::cache::FINDER_VERSION,
+            lrc: None,
         };
         s.cache.lock().unwrap().put(tracks[0].path.clone(), pinned.clone());
         s.pass.set_library(tracks.clone());

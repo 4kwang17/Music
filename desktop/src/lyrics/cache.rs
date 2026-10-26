@@ -10,6 +10,8 @@ use music_core::lyrics::Lyrics;
 use serde::{Deserialize, Serialize};
 
 use super::Source;
+use super::sidecar::{self, Sidecars};
+use std::sync::Arc;
 use super::find::Tried;
 
 /// A song whose lookup found nothing is tried again after this long.
@@ -34,6 +36,9 @@ pub struct Entry {
     /// The lookup version (FINDER_VERSION) that wrote it; 0 before versions.
     #[serde(default)]
     pub finder: u32,
+    /// The time and size of a `.lrc` beside the song that isn't the app's, when recorded.
+    #[serde(default)]
+    pub lrc: Option<(u64, u64)>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,6 +52,8 @@ pub struct LyricsCache {
     entries: HashMap<PathBuf, Entry>,
     /// Whether lookups ask NetEase (its switch); what they owe it depends on that.
     netease: bool,
+    /// The app's `.lrc` files, kept in step with every record.
+    sidecars: Option<Arc<Sidecars>>,
 }
 
 /// The lookup version whose LRCLIB part is the current one; a "none" or plain
@@ -69,7 +76,7 @@ impl LyricsCache {
             .filter(|cache| cache.version == VERSION)
             .map(|cache| cache.entries)
             .unwrap_or_default();
-        LyricsCache { file: file.to_path_buf(), entries, netease: true }
+        LyricsCache { file: file.to_path_buf(), entries, netease: true, sidecars: None }
     }
 
     /// Write the cache (to a temporary file, then renamed over the old one).
@@ -117,7 +124,11 @@ impl LyricsCache {
         let (mtime_ms, size) = file_stamp(path).unwrap_or((0, 0));
         // Without NetEase the lookup was the LRCLIB one only: NetEase is still owed.
         let finder = if self.netease { FINDER_VERSION } else { LRCLIB_DONE };
-        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder };
+        let lrc = sidecar::foreign_stamp(path);
+        if let Some(sidecars) = &self.sidecars {
+            sidecars.on_record(path, &lyrics);
+        }
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder, lrc };
         self.entries.insert(path.to_path_buf(), entry);
         true
     }
@@ -151,6 +162,16 @@ impl LyricsCache {
         }
     }
 
+    /// The song's lyrics as cached for the file as it is now.
+    pub fn lyrics_now(&self, path: &Path) -> Option<Lyrics> {
+        self.current(path, file_stamp(path)).map(|e| e.lyrics.clone())
+    }
+
+    /// The app's `.lrc` files to keep in step with every record.
+    pub fn set_sidecars(&mut self, sidecars: Arc<Sidecars>) {
+        self.sidecars = Some(sidecars);
+    }
+
     /// NetEase's switch: with it off, nothing is looked up again only for NetEase.
     pub fn set_netease(&mut self, on: bool) {
         self.netease = on;
@@ -161,6 +182,8 @@ impl LyricsCache {
         match self.current(path, stamp) {
             None => true,
             Some(e) if e.pinned => false,
+            // A `.lrc` from elsewhere appeared, changed or went away: it wins over the cache.
+            Some(e) if e.lrc != sidecar::foreign_stamp(path) => true,
             Some(e) if e.lyrics == Lyrics::None => {
                 let owes_netease = self.netease && e.finder < FINDER_VERSION;
                 e.finder < LRCLIB_DONE || owes_netease || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
@@ -195,6 +218,7 @@ mod tests {
             pinned: false,
             checked_at_ms,
             finder: FINDER_VERSION,
+            lrc: None,
         }
     }
 
@@ -395,5 +419,64 @@ mod tests {
         cache.set_netease(true);
         assert!(cache.needs_check(&song, stamp, 41 * DAY_MS));
         assert!(cache.needs_check(&plain, file_stamp(&plain), 41 * DAY_MS));
+    }
+
+    fn song_in(dir: &Path) -> PathBuf {
+        let song = dir.join("song.flac");
+        fs::write(&song, b"x").unwrap();
+        song
+    }
+
+    #[test]
+    fn a_foreign_lrc_appearing_or_changing_needs_a_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = song_in(dir.path());
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, plain(), Some(Source::Lrclib(1)), DAY_MS, false);
+        let stamp = file_stamp(&song);
+        assert!(!cache.needs_check(&song, stamp, 2 * DAY_MS));
+        fs::write(crate::lyrics::sidecar::path_for(&song), "[00:01.00]theirs").unwrap();
+        assert!(cache.needs_check(&song, stamp, 2 * DAY_MS), "a file appeared");
+        cache.record(&song, plain(), Some(Source::File), 2 * DAY_MS, false);
+        assert!(!cache.needs_check(&song, stamp, 2 * DAY_MS));
+        fs::write(crate::lyrics::sidecar::path_for(&song), "[00:01.00]theirs, longer now").unwrap();
+        assert!(cache.needs_check(&song, stamp, 3 * DAY_MS), "the file changed");
+        cache.record(&song, plain(), None, 3 * DAY_MS, true);
+        fs::write(crate::lyrics::sidecar::path_for(&song), "[00:01.00]changed again").unwrap();
+        assert!(!cache.needs_check(&song, stamp, 4 * DAY_MS), "the person's choice stays");
+    }
+
+    #[test]
+    fn an_own_tagged_file_is_a_copy_not_a_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = song_in(dir.path());
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, plain(), Some(Source::Lrclib(1)), DAY_MS, false);
+        fs::write(crate::lyrics::sidecar::path_for(&song), "[re:Music Player]\nhand edit").unwrap();
+        assert!(!cache.needs_check(&song, file_stamp(&song), 2 * DAY_MS));
+    }
+
+    #[test]
+    fn record_writes_the_lrc_through_the_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = song_in(dir.path());
+        let sidecars = crate::lyrics::sidecar::Sidecars::new();
+        sidecars.set_names(&[crate::lyrics::TrackInfo {
+            path: song.clone(),
+            title: "After Rain".into(),
+            artist: Some("Aimer".into()),
+            album: None,
+            duration_ms: None,
+        }]);
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.set_sidecars(sidecars.clone());
+        let synced = Lyrics::Synced { lines: vec![music_core::lyrics::LyricLine { at_ms: 1_000, text: "a".into() }] };
+        cache.record(&song, synced.clone(), Some(Source::Lrclib(1)), DAY_MS, false);
+        let text = fs::read_to_string(crate::lyrics::sidecar::path_for(&song)).unwrap();
+        assert!(text.starts_with("[ti:After Rain]\n[ar:Aimer]\n[re:Music Player]\n[00:01.00]a"), "{text}");
+        sidecars.set_enabled(false);
+        fs::remove_file(crate::lyrics::sidecar::path_for(&song)).unwrap();
+        cache.record(&song, synced, Some(Source::Lrclib(1)), DAY_MS, false);
+        assert!(!crate::lyrics::sidecar::path_for(&song).exists(), "the switch off writes nothing");
     }
 }
