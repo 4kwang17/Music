@@ -162,9 +162,9 @@ impl LyricsCache {
         }
     }
 
-    /// Every song the cache has an entry for.
-    pub fn paths(&self) -> Vec<PathBuf> {
-        self.entries.keys().cloned().collect()
+    /// Every song the cache has an entry for, with its file's time and size then.
+    pub fn stamps(&self) -> Vec<(PathBuf, (u64, u64))> {
+        self.entries.iter().map(|(p, e)| (p.clone(), (e.mtime_ms, e.size))).collect()
     }
 
     /// Give `from`'s entry to `to` (a renamed song), unless `to` has one.
