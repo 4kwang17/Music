@@ -8,6 +8,8 @@ use super::names::{Names, is_instrumental};
 use super::netease::{Netease, NeteaseSong, clean_credits};
 use crate::aliases::AliasBook;
 
+/// A NetEase song matching the title or the artist, not both, must be this close in length.
+const ONE_NAME_GAP_S: f64 = 0.5;
 /// NetEase's lyrics for songs without vocals: "pure music, enjoy".
 const PURE_MUSIC: &str = "纯音乐，请欣赏";
 /// How far a match's length may be from the song's.
@@ -177,8 +179,11 @@ fn pick_song(songs: Vec<NeteaseSong>, names: &Names, duration_ms: Option<u64>) -
         .into_iter()
         .filter(|song| !is_instrumental(&song.name) && gap(song) <= LENGTH_TOLERANCE_S)
         .filter(|song| {
-            let artist = song.artists.join(", ");
-            names.title_match(&song.name) >= GOOD_NAME || names.artist_match(&artist) >= GOOD_NAME
+            // Free-text search also finds the artist's other songs and other artists' songs of the
+            // same name: a match on one name only must also be the same length.
+            let title = names.title_match(&song.name) >= GOOD_NAME;
+            let artist = names.artist_match(&song.artists.join(", ")) >= GOOD_NAME;
+            (title && artist) || ((title || artist) && gap(song) <= ONE_NAME_GAP_S)
         })
         .min_by(|a, b| {
             let titled = |song: &NeteaseSong| names.title_match(&song.name) >= GOOD_NAME;
@@ -531,5 +536,30 @@ mod tests {
         let (lrclib, netease) = clients(&url);
         let found = find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet());
         assert_eq!(found, Ok((Lyrics::Instrumental, Some(Source::Netease(8)))));
+    }
+
+
+    #[test]
+    fn a_netease_match_on_one_name_needs_the_same_length() {
+        // The same artist's other song, 1.2 s off: not it. At 0.3 s off (a translated title): it.
+        let t = named_track("Doppelganger", "kessoku band", 227_000);
+        let (url, requests) = fake_server(vec![ne_search(&[(1, "ギターと孤独と蒼い惑星", "kessoku band", 228_200)]), ne_lyric(NE_SYNCED)]);
+        let (lrclib, netease) = clients(&url);
+        assert_eq!(find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet()), Ok((Lyrics::None, None)));
+        assert_eq!(requests.lock().unwrap().len(), 1, "no lyric fetch");
+
+        let t = named_track("Aishigure", "Aqu3ra", 186_000);
+        let (url, _) = fake_server(vec![ne_search(&[(2, "藍時雨", "Aqu3ra", 186_300)]), ne_lyric(NE_SYNCED)]);
+        let (lrclib, netease) = clients(&url);
+        let (_, source) = find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet()).unwrap();
+        assert_eq!(source, Some(Source::Netease(2)));
+    }
+
+    #[test]
+    fn a_title_match_by_another_artist_needs_the_same_length() {
+        let t = named_track("Forget it", "Yorushika", 217_000);
+        let (url, _) = fake_server(vec![ne_search(&[(3, "Forget it", "SETI", 216_000)]), ne_lyric(NE_SYNCED)]);
+        let (lrclib, netease) = clients(&url);
+        assert_eq!(find(&lrclib, Some(&netease), &t, &AliasBook::default(), nothing_yet()), Ok((Lyrics::None, None)));
     }
 }
