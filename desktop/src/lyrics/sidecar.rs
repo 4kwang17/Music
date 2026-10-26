@@ -3,7 +3,7 @@
 //! The app writes, replaces and removes only its own files, tagged
 //! `[re:Music Player]`; any other `.lrc` is the person's or another app's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,12 +48,13 @@ const RANK: [&str; 10] = ["flac", "wav", "aiff", "m4a", "alac", "mp3", "aac", "o
 
 /// `.lrc` paths of songs that share a name with another song in their folder
 /// (set by the sweep for each library); every other song has `Stem.lrc`.
-static SHARED: LazyLock<RwLock<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Default::default);
+static SHARED: LazyLock<RwLock<HashMap<PathBuf, HashMap<PathBuf, PathBuf>>>> = LazyLock::new(Default::default);
 
 /// The song's `.lrc`: its file name with the extension replaced, or
 /// `Stem.<ext>.lrc` when another song in its folder has the same name.
 pub fn path_for(song: &Path) -> PathBuf {
-    if let Some(path) = SHARED.read().unwrap_or_else(PoisonError::into_inner).get(song) {
+    let shared = SHARED.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(path) = shared.values().find_map(|songs| songs.get(song)) {
         return path.clone();
     }
     song.with_extension("lrc")
@@ -83,9 +84,9 @@ pub fn shared_names(songs: &[PathBuf]) -> HashMap<PathBuf, PathBuf> {
     map
 }
 
-/// What `path_for` uses for songs that share a name.
-pub fn set_shared_names(map: HashMap<PathBuf, PathBuf>) {
-    *SHARED.write().unwrap_or_else(PoisonError::into_inner) = map;
+/// What `path_for` uses for the songs under `root` that share a name.
+pub fn set_shared_names(root: &Path, map: HashMap<PathBuf, PathBuf>) {
+    SHARED.write().unwrap_or_else(PoisonError::into_inner).insert(root.to_path_buf(), map);
 }
 
 /// Whether a `.lrc`'s text is the app's (its tag in the first lines).
@@ -278,10 +279,136 @@ impl Sidecars {
         }
     }
 
+    /// Each song with the header its `.lrc` gets.
+    fn headers(&self, songs: &[PathBuf]) -> Vec<(PathBuf, Header)> {
+        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        songs.iter().map(|s| (s.clone(), names.get(s).cloned().unwrap_or_default())).collect()
+    }
+
     /// Saved and failed songs, as the last sweep counted them.
     pub fn counts(&self) -> (usize, usize) {
         (self.saved.load(Ordering::Relaxed), self.failed.load(Ordering::Relaxed))
     }
+}
+
+/// What `follow` did: leftovers moved beside their song, and leftovers kept
+/// where they were (no single song to give them to, or the move failed).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Followed {
+    pub moved: usize,
+    pub left: usize,
+}
+
+/// How far a leftover's length may be from its song's, in seconds.
+const LENGTH_TOLERANCE_S: u64 = 2;
+
+/// A path as Windows compares it: without regard to case.
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+/// Every `.lrc` under `root`; folders that can't be read are skipped.
+fn lrc_files(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(path),
+                Ok(kind) if kind.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lrc")) => {
+                    found.push(path)
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// Songs renamed or moved outside the app get their lyrics back: the app's
+/// `.lrc` files that no song points to any more ("leftovers") move beside
+/// the one song with the same title, artist and length (±2 s) that has no
+/// `.lrc` yet, and that song's cache entry moves with them. A leftover with
+/// no such song, or with several, or two leftovers for one song, stay put.
+/// Cache entries whose path changed only in case follow too.
+pub fn follow(root: &Path, songs: &[(PathBuf, Header)], cache: &Mutex<LyricsCache>) -> Followed {
+    let current: HashSet<String> = songs.iter().map(|(p, _)| path_key(p)).collect();
+    let expected: HashSet<String> = songs.iter().map(|(p, _)| path_key(&path_for(p))).collect();
+    {
+        // A change of case only (`song.flac` → `Song.flac`): the same file to Windows.
+        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let by_key: HashMap<String, PathBuf> = cache.paths().into_iter().map(|p| (path_key(&p), p)).collect();
+        for (song, _) in songs {
+            if let Some(old) = by_key.get(&path_key(song)).filter(|old| *old != song) {
+                cache.move_entry(old, song);
+            }
+        }
+    }
+    let leftovers: Vec<(PathBuf, Header)> = lrc_files(root)
+        .into_iter()
+        .filter(|lrc| !expected.contains(&path_key(lrc)))
+        .filter_map(|lrc| match fs::read(&lrc).ok().and_then(|b| decode_text(&b)) {
+            Some(text) if is_ours(&text) => Some((lrc, read_header(&text))),
+            _ => None,
+        })
+        .collect();
+    let homeless: Vec<&(PathBuf, Header)> = songs.iter().filter(|(p, _)| !path_for(p).exists()).collect();
+    let fits = |left: &Header, song: &Header| {
+        left.title.is_some()
+            && left.title == song.title
+            && left.artist == song.artist
+            && match (left.length_s, song.length_s) {
+                (Some(a), Some(b)) => a.abs_diff(b) <= LENGTH_TOLERANCE_S,
+                _ => true,
+            }
+    };
+    // Each leftover's one candidate; a song two leftovers claim goes to neither.
+    let claims: Vec<(usize, Option<&PathBuf>)> = leftovers
+        .iter()
+        .enumerate()
+        .map(|(i, (_, header))| {
+            let mut matching = homeless.iter().filter(|(_, h)| fits(header, h));
+            match (matching.next(), matching.next()) {
+                (Some((song, _)), None) => (i, Some(song)),
+                _ => (i, None),
+            }
+        })
+        .collect();
+    let mut claimed: HashMap<&PathBuf, usize> = HashMap::new();
+    for (_, song) in &claims {
+        if let Some(song) = song {
+            *claimed.entry(song).or_default() += 1;
+        }
+    }
+    let mut followed = Followed::default();
+    let old_entries: Vec<PathBuf> = cache.lock().unwrap_or_else(PoisonError::into_inner).paths();
+    for (i, song) in claims {
+        let (lrc, _) = &leftovers[i];
+        let Some(song) = song.filter(|s| claimed.get(s) == Some(&1)) else {
+            followed.left += 1;
+            continue;
+        };
+        let target = path_for(song);
+        if target.exists() || fs::rename(lrc, &target).is_err() {
+            followed.left += 1;
+            continue;
+        }
+        followed.moved += 1;
+        // The song's old path: a cached song no longer in the library whose `.lrc` was this one.
+        let old = old_entries.iter().find(|p| {
+            !current.contains(&path_key(p)) && {
+                let plain = path_key(&p.with_extension("lrc"));
+                let own = path_key(&p.with_file_name(format!("{}.lrc", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())));
+                plain == path_key(lrc) || own == path_key(lrc)
+            }
+        });
+        if let Some(old) = old {
+            cache.lock().unwrap_or_else(PoisonError::into_inner).move_entry(old, song);
+        }
+    }
+    followed
 }
 
 /// Writes the missing or outdated `.lrc` files for the whole library, one
@@ -297,6 +424,7 @@ struct SweepShared {
 
 #[derive(Default)]
 struct SweepWork {
+    root: PathBuf,
     songs: Vec<PathBuf>,
     /// Bumped by every request; a walk that sees it change starts again.
     asked: u64,
@@ -318,8 +446,9 @@ impl SidecarSweep {
     }
 
     /// The library's songs (after a scan): their files are checked again.
-    pub fn set_library(&self, songs: Vec<PathBuf>) {
+    pub fn set_library(&self, root: PathBuf, songs: Vec<PathBuf>) {
         let mut work = self.shared.work.lock().unwrap_or_else(PoisonError::into_inner);
+        work.root = root;
         work.songs = songs;
         work.asked += 1;
         self.shared.wake.notify_all();
@@ -335,7 +464,7 @@ impl SidecarSweep {
 fn sweep(shared: &SweepShared, cache: &Mutex<LyricsCache>, sidecars: &Sidecars, on_done: &dyn Fn(usize, usize)) {
     let mut done = 0u64;
     loop {
-        let (songs, asked) = {
+        let (root, songs, asked) = {
             let mut work = shared.work.lock().unwrap_or_else(PoisonError::into_inner);
             while work.asked == done || !sidecars.enabled() {
                 if work.asked != done && !sidecars.enabled() {
@@ -343,8 +472,15 @@ fn sweep(shared: &SweepShared, cache: &Mutex<LyricsCache>, sidecars: &Sidecars, 
                 }
                 work = shared.wake.wait(work).unwrap_or_else(PoisonError::into_inner);
             }
-            (work.songs.clone(), work.asked)
+            (work.root.clone(), work.songs.clone(), work.asked)
         };
+        // First the names of same-name songs, then the files of renamed songs.
+        set_shared_names(&root, shared_names(&songs));
+        let headers = sidecars.headers(&songs);
+        let followed = follow(&root, &headers, cache);
+        if followed.moved > 0 {
+            let _ = cache.lock().unwrap_or_else(PoisonError::into_inner).save();
+        }
         let (mut saved, mut failed) = (0, 0);
         let mut interrupted = false;
         for song in &songs {
@@ -529,7 +665,7 @@ mod tests {
         let (cache, sidecars, songs) = sweep_setup(dir.path());
         let (done, finished) = std::sync::mpsc::channel();
         let sweep = SidecarSweep::start(cache, sidecars.clone(), Box::new(move |saved, failed| done.send((saved, failed)).unwrap()));
-        sweep.set_library(songs.clone());
+        sweep.set_library(dir.path().to_path_buf(), songs.clone());
         let counts = finished.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         unlock(&path_for(&songs[4]));
         assert_eq!(counts, (2, 1));
@@ -547,7 +683,7 @@ mod tests {
         sidecars.set_enabled(false);
         let (done, finished) = std::sync::mpsc::channel();
         let sweep = SidecarSweep::start(cache, sidecars, Box::new(move |saved, failed| done.send((saved, failed)).unwrap()));
-        sweep.set_library(songs.clone());
+        sweep.set_library(dir.path().to_path_buf(), songs.clone());
         let counts = finished.recv_timeout(std::time::Duration::from_millis(300));
         unlock(&path_for(&songs[4]));
         assert!(counts.is_err(), "the sweep didn't run: {counts:?}");
@@ -635,10 +771,195 @@ mod tests {
     #[test]
     fn path_for_follows_the_map() {
         let song = PathBuf::from("zz-shared-test/Song.mp3");
-        set_shared_names(HashMap::from([(song.clone(), PathBuf::from("zz-shared-test/Song.mp3.lrc"))]));
+        let root = Path::new("zz-shared-test");
+        set_shared_names(root, HashMap::from([(song.clone(), PathBuf::from("zz-shared-test/Song.mp3.lrc"))]));
         assert_eq!(path_for(&song), PathBuf::from("zz-shared-test/Song.mp3.lrc"));
         assert_eq!(path_for(Path::new("zz-shared-test/Other.mp3")), PathBuf::from("zz-shared-test/Other.lrc"));
-        set_shared_names(HashMap::new());
+        set_shared_names(root, HashMap::new());
         assert_eq!(path_for(&song), PathBuf::from("zz-shared-test/Song.lrc"));
+    }
+
+    /// A library folder with songs (bytes "x"), the cache, and helpers.
+    struct Lib {
+        dir: tempfile::TempDir,
+        cache: Mutex<crate::lyrics::LyricsCache>,
+    }
+
+    impl Lib {
+        fn new() -> Lib {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Mutex::new(crate::lyrics::LyricsCache::load(&dir.path().join("c.json")));
+            Lib { dir, cache }
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.dir.path().join(name)
+        }
+
+        /// A song with synced lyrics in the cache and its `.lrc` beside it.
+        fn song(&self, name: &str, header: &Header) -> PathBuf {
+            let song = self.path(name);
+            fs::create_dir_all(song.parent().unwrap()).unwrap();
+            fs::write(&song, b"x").unwrap();
+            self.cache.lock().unwrap().record(&song, synced(), Some(crate::lyrics::Source::Lrclib(1)), 1, false);
+            save(&song, &synced(), header).unwrap();
+            song
+        }
+
+        fn follow(&self, songs: &[(&PathBuf, &Header)]) -> Followed {
+            let songs: Vec<(PathBuf, Header)> = songs.iter().map(|(p, h)| ((*p).clone(), (*h).clone())).collect();
+            follow(self.dir.path(), &songs, &self.cache)
+        }
+
+        fn lrc_files(&self) -> Vec<PathBuf> {
+            let mut found = Vec::new();
+            let mut folders = vec![self.dir.path().to_path_buf()];
+            while let Some(folder) = folders.pop() {
+                for entry in fs::read_dir(folder).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.extension().is_some_and(|e| e == "lrc") {
+                        found.push(path);
+                    }
+                }
+            }
+            found
+        }
+    }
+
+    fn t_a(length_ms: u64) -> Header {
+        Header::of("T", Some("A"), Some(length_ms))
+    }
+
+    #[test]
+    fn a_rename_moves_the_lrc_and_the_entry() {
+        let lib = Lib::new();
+        let old = lib.song("Old.flac", &t_a(200_000));
+        let new = lib.path("New.flac");
+        fs::rename(&old, &new).unwrap();
+        let followed = lib.follow(&[(&new, &t_a(200_000))]);
+        assert_eq!(followed, Followed { moved: 1, left: 0 });
+        assert!(is_ours(&fs::read_to_string(lib.path("New.lrc")).unwrap()));
+        assert!(!lib.path("Old.lrc").exists());
+        let cache = lib.cache.lock().unwrap();
+        assert!(cache.get(&new).is_some() && cache.get(&old).is_none(), "the entry followed");
+        assert!(!cache.needs_check(&new, crate::lyrics::file_stamp(&new), 2), "no lookup needed");
+    }
+
+    #[test]
+    fn a_move_to_another_folder() {
+        let lib = Lib::new();
+        let old = lib.song("x/Old.flac", &t_a(200_000));
+        fs::create_dir_all(lib.path("y")).unwrap();
+        let new = lib.path("y/Old.flac");
+        fs::rename(&old, &new).unwrap();
+        assert_eq!(lib.follow(&[(&new, &t_a(200_000))]).moved, 1);
+        assert!(lib.path("y/Old.lrc").exists() && !lib.path("x/Old.lrc").exists());
+    }
+
+    #[test]
+    fn two_candidates_leave_it_alone() {
+        let lib = Lib::new();
+        let old = lib.song("Old.flac", &t_a(200_000));
+        fs::remove_file(&old).unwrap();
+        let (a, b) = (lib.path("A.flac"), lib.path("B.flac"));
+        fs::write(&a, b"x").unwrap();
+        fs::write(&b, b"x").unwrap();
+        assert_eq!(lib.follow(&[(&a, &t_a(200_000)), (&b, &t_a(200_000))]), Followed { moved: 0, left: 1 });
+        assert!(lib.path("Old.lrc").exists());
+    }
+
+    #[test]
+    fn a_song_two_leftovers_match_takes_neither() {
+        let lib = Lib::new();
+        let one = lib.song("One.flac", &t_a(200_000));
+        let two = lib.song("Two.flac", &t_a(200_000));
+        fs::remove_file(&one).unwrap();
+        fs::remove_file(&two).unwrap();
+        let new = lib.path("New.flac");
+        fs::write(&new, b"x").unwrap();
+        assert_eq!(lib.follow(&[(&new, &t_a(200_000))]), Followed { moved: 0, left: 2 });
+        assert!(!lib.path("New.lrc").exists());
+    }
+
+    #[test]
+    fn a_length_5_s_off_isnt_matched() {
+        let lib = Lib::new();
+        let old = lib.song("Old.flac", &t_a(200_000));
+        let new = lib.path("New.flac");
+        fs::rename(&old, &new).unwrap();
+        assert_eq!(lib.follow(&[(&new, &t_a(205_000))]).moved, 0);
+    }
+
+    #[test]
+    fn others_leftovers_arent_touched() {
+        let lib = Lib::new();
+        fs::write(lib.path("Old.lrc"), "[ti:T]\n[ar:A]\n[00:01.00]theirs").unwrap();
+        let new = lib.path("New.flac");
+        fs::write(&new, b"x").unwrap();
+        assert_eq!(lib.follow(&[(&new, &t_a(200_000))]), Followed { moved: 0, left: 0 });
+        assert!(lib.path("Old.lrc").exists() && !lib.path("New.lrc").exists());
+    }
+
+    #[test]
+    fn a_target_with_a_file_is_left_alone() {
+        let lib = Lib::new();
+        let old = lib.song("Old.flac", &t_a(200_000));
+        let new = lib.path("New.flac");
+        fs::rename(&old, &new).unwrap();
+        fs::write(lib.path("New.lrc"), "[00:01.00]theirs").unwrap();
+        assert_eq!(lib.follow(&[(&new, &t_a(200_000))]).moved, 0);
+        assert_eq!(fs::read_to_string(lib.path("New.lrc")).unwrap(), "[00:01.00]theirs");
+        assert!(lib.path("Old.lrc").exists());
+    }
+
+    #[test]
+    fn a_case_only_rename_follows() {
+        let lib = Lib::new();
+        let old = lib.song("song.flac", &t_a(200_000));
+        let new = lib.path("Song.flac");
+        fs::rename(&old, &new).unwrap();
+        lib.follow(&[(&new, &t_a(200_000))]);
+        assert_eq!(lib.lrc_files().len(), 1, "{:?}", lib.lrc_files());
+        assert!(path_for(&new).exists());
+        let cache = lib.cache.lock().unwrap();
+        assert!(cache.get(&new).is_some(), "the entry follows a change of case too");
+    }
+
+    #[test]
+    fn losing_one_of_a_pair_moves_its_lrc_to_the_plain_name() {
+        let lib = Lib::new();
+        let (flac, mp3) = (lib.path("pair-test/Song.flac"), lib.path("pair-test/Song.mp3"));
+        fs::create_dir_all(flac.parent().unwrap()).unwrap();
+        fs::write(&flac, b"x").unwrap();
+        fs::write(&mp3, b"x").unwrap();
+        // The mp3 had its own file while the pair existed.
+        fs::write(lib.path("pair-test/Song.mp3.lrc"), render(&synced(), &t_a(200_000)).unwrap()).unwrap();
+        fs::remove_file(&flac).unwrap();
+        assert_eq!(lib.follow(&[(&mp3, &t_a(200_000))]).moved, 1);
+        assert!(lib.path("pair-test/Song.lrc").exists() && !lib.path("pair-test/Song.mp3.lrc").exists());
+    }
+
+    #[test]
+    fn the_sweep_adds_the_length_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("s.flac");
+        fs::write(&song, b"x").unwrap();
+        let mut cache = crate::lyrics::LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, synced(), Some(crate::lyrics::Source::Lrclib(1)), 1, false);
+        // A file from before the length tag.
+        save(&song, &synced(), &Header::of("T", Some("A"), None)).unwrap();
+        let sidecars = Sidecars::new();
+        sidecars.set_names(&[TrackInfo { path: song.clone(), title: "T".into(), artist: Some("A".into()), album: None, duration_ms: Some(200_000) }]);
+        let (done, finished) = std::sync::mpsc::channel();
+        let sweep = SidecarSweep::start(Arc::new(Mutex::new(cache)), sidecars, Box::new(move |s, f| done.send((s, f)).unwrap()));
+        sweep.set_library(dir.path().to_path_buf(), vec![song.clone()]);
+        assert_eq!(finished.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), (1, 0));
+        let text = fs::read_to_string(path_for(&song)).unwrap();
+        assert!(text.contains("[length:03:20]"), "{text}");
+        sweep.restart();
+        assert_eq!(finished.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), (1, 0));
+        assert_eq!(fs::read_to_string(path_for(&song)).unwrap(), text, "the second walk leaves it as it is");
     }
 }

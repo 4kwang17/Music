@@ -162,6 +162,25 @@ impl LyricsCache {
         }
     }
 
+    /// Every song the cache has an entry for.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.entries.keys().cloned().collect()
+    }
+
+    /// Give `from`'s entry to `to` (a renamed song), unless `to` has one.
+    pub fn move_entry(&mut self, from: &Path, to: &Path) -> bool {
+        if from == to || self.entries.contains_key(to) {
+            return false;
+        }
+        match self.entries.remove(from) {
+            Some(entry) => {
+                self.entries.insert(to.to_path_buf(), entry);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The song's lyrics as cached for the file as it is now.
     pub fn lyrics_now(&self, path: &Path) -> Option<Lyrics> {
         self.current(path, file_stamp(path)).map(|e| e.lyrics.clone())

@@ -531,7 +531,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         let tracks = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
         let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
         state.lyrics.sidecars.set_names(&infos);
-        state.lyrics.sweep.set_library(infos.iter().map(|t| t.path.clone()).collect());
+        state.lyrics.sweep.set_library(tracks.root.clone(), infos.iter().map(|t| t.path.clone()).collect());
         state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
