@@ -5,6 +5,7 @@ pub mod align;
 pub mod audio;
 pub mod mms;
 pub mod romanize;
+pub mod spectrum;
 
 use std::path::{Path, PathBuf};
 
