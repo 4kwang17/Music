@@ -40,6 +40,8 @@ pub struct TrackInfo {
 pub enum Source {
     File,
     Lrclib(u64),
+    /// Pasted or opened by the person (Find lyrics… → Your own lyrics…).
+    Own,
 }
 
 /// One LRCLIB entry.
@@ -224,6 +226,17 @@ pub fn to_lyrics(found: &Found) -> Lyrics {
     match found.plain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(text) => Lyrics::Plain { text: text.into() },
         None => Lyrics::None,
+    }
+}
+
+/// Find lyrics…'s search: by title and artist, else (with an artist) by
+/// the free text "artist title".
+pub fn search_or_text(client: &Lrclib, title: &str, artist: Option<&str>) -> Result<Vec<Found>, LookupError> {
+    let artist = artist.map(str::trim).filter(|a| !a.is_empty());
+    let found = client.search(&Query::Fields { title: title.to_string(), artist: artist.map(str::to_string) })?;
+    match artist {
+        Some(artist) if found.is_empty() => client.search(&Query::Text(format!("{artist} {title}"))),
+        _ => Ok(found),
     }
 }
 
@@ -583,5 +596,19 @@ mod tests {
         let (url, _) = fake_server(vec![(404, "{}".into()), list(&[]), (500, "{}".into())]);
         let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
         assert_eq!(found, Err(LookupError::Server(500)));
+    }
+
+    #[test]
+    fn search_falls_back_to_free_text() {
+        let hit = named(4, "Song", "Artist", 200.0, true);
+        let (url, requests) = fake_server(vec![list(&[]), list(&[hit])]);
+        let found = search_or_text(&Lrclib::new(&url, FakeClock::new()), "Song", Some("Artist")).unwrap();
+        assert_eq!(found.iter().map(|f| f.id).collect::<Vec<_>>(), [4]);
+        let second = requests.lock().unwrap()[1].clone();
+        assert!(second.starts_with("GET /api/search?q=Artist"), "{second}");
+
+        let (url, requests) = fake_server(vec![list(&[])]);
+        assert!(search_or_text(&Lrclib::new(&url, FakeClock::new()), "Song", None).unwrap().is_empty());
+        assert_eq!(requests.lock().unwrap().len(), 1, "no free text without an artist");
     }
 }

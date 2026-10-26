@@ -15,7 +15,7 @@ use music_core::lyrics::Lyrics;
 use crate::aliases::{Alias, AliasBook};
 
 pub use cache::{LyricsCache, file_stamp};
-pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find, to_lyrics};
+pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find, search_or_text, to_lyrics};
 pub use pass::{Finder, LyricsPass, Progress};
 
 /// Where lyrics are looked up.
@@ -69,6 +69,21 @@ impl Lyricist {
             on_found,
         );
         Lyricist { cache, client, aliases, pass }
+    }
+}
+
+/// A lyrics file's text: UTF-8 (with or without a byte-order mark), or
+/// UTF-16 with one; `None` for anything else.
+pub fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        (rest.len() % 2 == 0).then(|| String::from_utf16(&units).ok()).flatten()
+    };
+    match bytes {
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
     }
 }
 
@@ -155,5 +170,20 @@ pub(crate) mod testing {
             }
         });
         (url, seen)
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::decode_text;
+
+    #[test]
+    fn text_files_decode_as_utf8_or_utf16_with_a_mark() {
+        assert_eq!(decode_text(b"[00:01.00]A").as_deref(), Some("[00:01.00]A"));
+        assert_eq!(decode_text(b"\xef\xbb\xbf[00:01.00]A").as_deref(), Some("[00:01.00]A"));
+        assert_eq!(decode_text(&[0xff, 0xfe, 0x00, 0xac]).as_deref(), Some("가"));
+        assert_eq!(decode_text(&[0xfe, 0xff, 0xac, 0x00]).as_deref(), Some("가"));
+        assert_eq!(decode_text(&[0xff, 0xfe]).as_deref(), Some(""));
+        assert_eq!(decode_text(&[0x82, 0xa0]), None, "Shift-JIS");
     }
 }

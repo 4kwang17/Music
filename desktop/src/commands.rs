@@ -29,7 +29,7 @@ use crate::videomatch::links;
 use crate::videomatch::run::{Suggestion, VideoMatchSummary};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
-use crate::lyrics::names::Query;
+use crate::lyrics::names::Names;
 use crate::lyrics::{self, Clock, Found, Source, SystemClock, file_stamp, to_lyrics};
 use crate::media;
 use crate::photos::{self, PhotoTarget, PhotosDto};
@@ -323,7 +323,7 @@ pub struct LyricsDto {
     pub state: &'static str,
     pub lines: Vec<LineDto>,
     pub text: String,
-    /// "file" or "lrclib".
+    /// "file", "lrclib" or "own".
     pub source: Option<&'static str>,
 }
 
@@ -332,6 +332,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
     dto.source = source.map(|s| match s {
         Source::File => "file",
         Source::Lrclib(_) => "lrclib",
+        Source::Own => "own",
     });
     match lyrics {
         Lyrics::Synced { lines } => {
@@ -649,7 +650,7 @@ pub async fn search_lyrics(
         return Err("Lyrics lookup is off".into());
     }
     let client = Arc::clone(&state.lyrics.client);
-    let search = move || client.search(&Query::Fields { title, artist });
+    let search = move || lyrics::search_or_text(&client, &title, artist.as_deref());
     let results = tauri::async_runtime::spawn_blocking(search)
         .await
         .map_err(|e| e.to_string())?
@@ -657,6 +658,43 @@ pub async fn search_lyrics(
     let mut results: Vec<FoundDto> = results.iter().map(found_dto).collect();
     closest_first(&mut results, duration_ms);
     Ok(results)
+}
+
+/// One of a song's other names, for Find lyrics…'s Also try.
+#[derive(Serialize)]
+pub struct QueryDto {
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// The song's other names to search Find lyrics… with (names.rs).
+#[tauri::command]
+pub fn lyrics_queries(state: State<'_, AppState>, track_id: TrackId) -> Result<Vec<QueryDto>, String> {
+    let track = backend::track_info(&state, track_id).ok_or(GONE)?;
+    let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let names = Names::of(&track.title, track.artist.as_deref(), &book);
+    Ok(names.other_names().into_iter().map(|(title, artist)| QueryDto { title, artist }).collect())
+}
+
+/// Keep the person's own lyrics (pasted, or from a .lrc file) for the song.
+#[tauri::command]
+pub fn own_lyrics(app: AppHandle, track_id: TrackId, text: String) -> Result<LyricsDto, String> {
+    let dto = backend::keep_own_lyrics(&app.state::<AppState>(), track_id, &text)?;
+    let _ = app.emit("lyrics-changed", LyricsChanged { track_id });
+    Ok(dto)
+}
+
+/// Pick a .lrc or .txt file and give its text (none when cancelled).
+#[tauri::command]
+pub async fn pick_lyrics_file(app: AppHandle) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file().add_filter("Lyrics", &["lrc", "txt"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(path) = dialog.blocking_pick_file().and_then(|file| file.into_path().ok()) else { return Ok(None) };
+    let unreadable = || "Couldn't read that file as text".to_string();
+    let bytes = std::fs::read(&path).map_err(|_| unreadable())?;
+    lyrics::decode_text(&bytes).map(Some).ok_or_else(unreadable)
 }
 
 /// Keep these lyrics for the song (or none, with `lrclib_id` null); never

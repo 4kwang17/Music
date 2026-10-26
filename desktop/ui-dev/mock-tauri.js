@@ -453,6 +453,29 @@
       return chosen;
     },
     look_again_lyrics: () => 179,
+    // Find lyrics… Also try: song 3 has other names, the rest none.
+    lyrics_queries: ({ trackId }) =>
+      trackId === 3
+        ? [
+            { title: "설국", artist: "Yorushika" },
+            { title: "雪国", artist: "ヨルシカ" },
+          ]
+        : [],
+    own_lyrics: ({ trackId, text }) => {
+      if (!text.trim()) throw "Add some lyrics first";
+      queueMicrotask(() => emit("lyrics-changed", { trackId }));
+      const stamped = [...text.matchAll(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/gm)];
+      const kept = stamped.length
+        ? { trackId, state: "synced", lines: stamped.map((m) => ({ atMs: (Number(m[1]) * 60 + Number(m[2])) * 1000, text: m[3] })), text: "", source: "own" }
+        : { trackId, state: "plain", lines: [], text, source: "own" };
+      chosenLyrics.set(trackId, kept);
+      return kept;
+    },
+    // ?lyricsFileError: the picked file isn't text.
+    pick_lyrics_file: () => {
+      if (params.has("lyricsFileError")) throw "Couldn't read that file as text";
+      return "[00:01.00]From a file\n[00:05.00]Second line";
+    },
     set_lyrics_online: ({ on }) => {
       lyricsOnline = on;
       return settingsDto();

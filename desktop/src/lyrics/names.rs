@@ -236,6 +236,23 @@ impl Names {
         out
     }
 
+    /// The other ways of naming the song (searches after the as-tagged one),
+    /// as Find lyrics… offers them: title and artist, each once.
+    pub fn other_names(&self) -> Vec<(String, Option<String>)> {
+        let tagged = (self.title.clone(), self.artist.clone());
+        let mut out = Vec::new();
+        for query in self.searches().into_iter().skip(1) {
+            let pair = match query {
+                Query::Fields { title, artist } => (title, artist),
+                Query::Text(_) => (self.cleaned.clone(), self.first.clone()),
+            };
+            if pair != tagged && !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        out
+    }
+
     /// Searches through the aliases, best language first: one where both the
     /// title and the artist have a name, then the title's, then the artist's.
     fn aliased(&self) -> Vec<Query> {
@@ -406,5 +423,14 @@ mod tests {
         assert!(uses_names("10. 설국", Some("Yorushika"), &keys));
         assert!(uses_names("Ghost Dance", Some("Aqu3ra, Hatsune Miku"), &keys));
         assert!(!uses_names("Ghost Dance", Some("Aqu3ra"), &keys));
+    }
+
+    #[test]
+    fn queries_for_the_dialog() {
+        let names = Names::of("10. 설국", Some("Yorushika"), &book());
+        let pair = |t: &str, a: &str| (t.to_string(), Some(a.to_string()));
+        // The free-text query shows as the cleaned title and first artist: the same as the cleaned one.
+        assert_eq!(names.other_names(), [pair("설국", "Yorushika"), pair("雪国", "ヨルシカ")]);
+        assert!(Names::of("Song", Some("Artist"), &AliasBook::default()).other_names().is_empty());
     }
 }

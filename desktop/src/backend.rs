@@ -442,6 +442,21 @@ pub fn apply_aliases(state: &AppState, rows: Vec<Alias>) -> Result<Vec<Alias>, S
     Ok(rows)
 }
 
+/// Keep the person's own lyrics (pasted or from a .lrc file) for the song,
+/// never replaced by lookups.
+pub fn keep_own_lyrics(state: &AppState, track_id: TrackId, text: &str) -> Result<crate::commands::LyricsDto, String> {
+    let track = track_info(state, track_id).ok_or("That song is no longer in the library")?;
+    let lyrics = music_core::lyrics::parse_lrc(text);
+    if lyrics == music_core::lyrics::Lyrics::None {
+        return Err("Add some lyrics first".into());
+    }
+    let dto = crate::commands::lyrics_dto(track_id, &lyrics, Some(&lyrics::Source::Own));
+    let mut cache = lock(&state.lyrics.cache);
+    cache.record(&track.path, lyrics, Some(lyrics::Source::Own), lyrics::Clock::now_ms(&SystemClock), true);
+    let _ = cache.save();
+    Ok(dto)
+}
+
 /// A library song as a lyrics lookup sees it.
 pub fn track_info(state: &AppState, id: TrackId) -> Option<TrackInfo> {
     let library = state.library.read().unwrap_or_else(PoisonError::into_inner);
@@ -1250,5 +1265,22 @@ mod tests {
         assert!(!needs(&c), "a person's choice is kept (alias_change_skips_pinned)");
         assert!(state.lyrics.aliases.read().unwrap().row("雪国").is_some(), "lookups use the new aliases");
         assert_eq!(crate::aliases::load(&state.paths.aliases_file).len(), 1, "saved");
+    }
+
+    #[test]
+    fn own_lyrics_are_pinned_and_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.wav");
+        write_wav(&song, 0.2, 440.0);
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 3);
+        let id = loaded_library(&state).tracks[0].id;
+
+        let dto = keep_own_lyrics(&state, id, "[00:01.00]First\n[00:02.00]Second").unwrap();
+        assert_eq!((dto.state, dto.source, dto.lines.len()), ("synced", Some("own"), 2));
+        let entry = lock(&state.lyrics.cache).current(&song, crate::lyrics::file_stamp(&song)).cloned().unwrap();
+        assert!(entry.pinned);
+        assert_eq!(entry.source, Some(crate::lyrics::Source::Own));
+
+        assert_eq!(keep_own_lyrics(&state, id, "  \n ").err().as_deref(), Some("Add some lyrics first"));
     }
 }

@@ -280,18 +280,29 @@
     <div class="dialog-backdrop" id="find-lyrics-dialog" hidden>
       <form class="dialog find-dialog" id="find-form" role="dialog" aria-modal="true" aria-labelledby="find-heading">
         <h2 class="dialog-title" id="find-heading">Find lyrics</h2>
-        <div class="find-fields">
+        <div class="find-fields" id="find-fields">
           <label class="field"><span>Title</span><input id="find-title-input" autocomplete="off" spellcheck="false" /></label>
           <label class="field"><span>Artist</span><input id="find-artist-input" autocomplete="off" spellcheck="false" /></label>
           <button class="button-secondary" id="find-search" type="submit">Search</button>
         </div>
+        <div class="find-also" id="find-also" role="group" aria-labelledby="find-also-label" hidden>
+          <span class="find-also-label" id="find-also-label">Also try</span>
+        </div>
         <p class="field-problem" id="find-status" aria-live="polite"></p>
-        <div class="find-body">
+        <div class="find-body" id="find-body">
           <ul class="find-results" id="find-results" role="listbox" aria-label="Results" tabindex="0"></ul>
           <div class="find-preview" id="find-preview" aria-label="Preview"></div>
         </div>
+        <div class="find-own" id="find-own-panel" hidden>
+          <textarea id="find-own-text" aria-label="Your own lyrics" placeholder="Paste lyrics, or open a .lrc file" spellcheck="false"></textarea>
+          <div class="find-own-tools">
+            <button class="button-secondary" id="find-open-file" type="button">Open .lrc file…</button>
+            <button class="button-secondary" id="find-back" type="button">Back to results</button>
+          </div>
+        </div>
         <div class="dialog-actions">
           <button class="button-secondary find-none" id="find-none" type="button">No lyrics for this song</button>
+          <button class="button-secondary" id="find-own" type="button">Your own lyrics…</button>
           <button class="button-secondary" id="find-cancel" type="button">Cancel</button>
           <button class="button-primary" id="find-use" type="button" disabled>Use these</button>
         </div>
