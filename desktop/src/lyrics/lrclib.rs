@@ -171,6 +171,8 @@ impl Lrclib {
         };
         match self.request("/api/search", &query)? {
             (200, body) => parse(&body),
+            // A query LRCLIB refuses finds nothing; it isn't worth asking again.
+            (status, _) if (400..500).contains(&status) && status != 429 => Ok(Vec::new()),
             (status, _) => Err(LookupError::Server(status)),
         }
     }
@@ -259,12 +261,16 @@ type Picks = (Option<Found>, Option<(f64, Found)>);
 fn pick(results: Vec<Found>, names: &Names, duration_ms: Option<u64>) -> Picks {
     let synced = |f: &Found| matches!(to_lyrics(f), Lyrics::Synced { .. });
     let (mut good, mut off) = (Vec::<(f64, Found)>::new(), Vec::<(f64, Found)>::new());
-    for found in results.into_iter().filter(|f| to_lyrics(f) != Lyrics::None) {
+    // The song's own title has vocals (find returns earlier otherwise): an
+    // "(Off Vocal)" entry never stands in for it.
+    let usable = |f: &Found| to_lyrics(f) != Lyrics::None && !is_instrumental(&f.title);
+    for found in results.into_iter().filter(usable) {
         let gap = length_gap(&found, duration_ms);
         let (title, artist) = (names.title_match(&found.title), names.artist_match(&found.artist));
         if gap <= LENGTH_TOLERANCE_S && (title >= GOOD_NAME || artist >= GOOD_NAME) {
             good.push((gap, found));
-        } else if title >= OFF_LENGTH_TITLE && artist >= OFF_LENGTH_ARTIST {
+        } else if title >= OFF_LENGTH_TITLE && artist >= OFF_LENGTH_ARTIST && !found.instrumental {
+            // Another version's "instrumental" says nothing about this one.
             off.push((gap, found));
         }
     }
@@ -613,5 +619,31 @@ mod tests {
         let (url, requests) = fake_server(vec![list(&[])]);
         assert!(search_or_text(&Lrclib::new(&url, FakeClock::new()), "Song", None).unwrap().is_empty());
         assert_eq!(requests.lock().unwrap().len(), 1, "no free text without an artist");
+    }
+
+    /// An LRCLIB entry flagged instrumental.
+    fn instrumental(id: u64, title: &str, artist: &str, duration: f64) -> String {
+        let names = format!(r#""trackName":"{title}","artistName":"{artist}","albumName":null"#);
+        format!(r#"{{"id":{id},{names},"duration":{duration},"instrumental":true,"plainLyrics":null,"syncedLyrics":null}}"#)
+    }
+
+    #[test]
+    fn an_instrumental_entry_never_stands_in_for_a_sung_song() {
+        // A TV-size song: a same-length "Off Vocal" entry and the full song flagged instrumental.
+        let t = named_track("Song (TV Size Ver.)", "Artist", 90_000);
+        let results = [instrumental(1, "Song (Off Vocal)", "Artist", 90.0), instrumental(2, "Song", "Artist", 240.0)];
+        let answers = vec![(404, "{}".into()), list(&results), list(&results), list(&results)];
+        let (url, _) = fake_server(answers);
+        let found = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false);
+        assert_eq!(found, Ok((Lyrics::None, None)));
+    }
+
+    #[test]
+    fn a_refused_search_counts_as_no_results() {
+        let t = named_track("Song (Live)", "Artist", 200_000);
+        let hit = named(3, "Song", "Artist", 200.0, true);
+        let (url, _) = fake_server(vec![(404, "{}".into()), (400, "{}".into()), list(&[hit])]);
+        let (_, source) = find(&Lrclib::new(&url, FakeClock::new()), &t, &AliasBook::default(), false).unwrap();
+        assert_eq!(source, Some(Source::Lrclib(3)), "the next step still runs");
     }
 }

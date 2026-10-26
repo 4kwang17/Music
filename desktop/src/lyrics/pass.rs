@@ -188,7 +188,8 @@ impl LyricsPass {
     }
 
     /// Look these songs up again if nothing was found for them (unless the
-    /// person chose that); returns how many.
+    /// person chose that); returns how many of them are now waiting for a
+    /// look-up, also those put back before and not looked up yet.
     pub fn recheck(&self, paths: Vec<PathBuf>) -> usize {
         let now = self.shared.clock.now_ms();
         // Every file is looked at here, so not while holding a lock.
@@ -196,9 +197,12 @@ impl LyricsPass {
             let stamp = (self.shared.stat)(&p);
             (p, stamp)
         }).collect();
-        let back: Vec<PathBuf> = {
+        let (back, waiting) = {
             let mut cache = self.shared.cache();
-            stamped.into_iter().filter(|(p, stamp)| cache.put_back(p, *stamp, now)).map(|(p, _)| p).collect()
+            let back: Vec<PathBuf> =
+                stamped.iter().filter(|(p, stamp)| cache.put_back(p, *stamp, now)).map(|(p, _)| p.clone()).collect();
+            let waiting = stamped.iter().filter(|(p, s)| cache.tried_before(p, *s) && cache.needs_check(p, *s, now)).count();
+            (back, waiting)
         };
         let count = back.len();
         let mut state = self.shared.state();
@@ -208,7 +212,7 @@ impl LyricsPass {
         state.cursor = 0;
         (self.shared.on_progress)(self.shared.progress(&state));
         self.shared.wake.notify_all();
-        count
+        waiting
     }
 
     /// Check these songs next, in this order.
@@ -607,7 +611,7 @@ mod tests {
         s.pass.set_enabled(false);
         let paths: Vec<PathBuf> = tracks.iter().map(|t| t.path.clone()).collect();
         assert_eq!(s.pass.recheck(paths.clone()), 3);
-        assert_eq!(s.pass.recheck(paths), 0);
-        assert_eq!(s.pass.progress(), Progress { checked: 0, total: 3 });
+        assert_eq!(s.pass.recheck(paths), 3, "all three are still waiting");
+        assert_eq!(s.pass.progress(), Progress { checked: 0, total: 3 }, "and counted once");
     }
 }
