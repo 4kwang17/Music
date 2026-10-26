@@ -228,13 +228,30 @@ export function createFindLyrics(root, { onChosen, player }) {
 
   // Results and own lyrics
 
+  function showPreview(hit) {
+    preview.replaceChildren(...(hit?.preview ?? []).map((line) => Object.assign(document.createElement("p"), { textContent: line })));
+  }
+
   function select(index) {
     selected = index;
     [...list.children].forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
     const hit = results[index];
-    preview.replaceChildren(...(hit?.preview ?? []).map((line) => Object.assign(document.createElement("p"), { textContent: line })));
+    showPreview(hit);
     use.disabled = !canUse();
     list.children[index]?.scrollIntoView({ block: "nearest" });
+    // NetEase results come without their lyrics: fetch the first lines when one is selected.
+    if (hit && hit.source === "netease" && !hit.preview.length && !hit.previewing) {
+      hit.previewing = true;
+      invoke("lyrics_preview", { source: hit.source, id: hit.id })
+        .then((lines) => {
+          hit.preview = lines;
+          if (results[selected] === hit) showPreview(hit);
+        })
+        .catch(() => {})
+        .finally(() => {
+          hit.previewing = false;
+        });
+    }
   }
 
   function show(found) {
@@ -249,7 +266,8 @@ export function createFindLyrics(root, { onChosen, player }) {
           className: "find-name",
           textContent: `${hit.title} — ${hit.artist}`,
         });
-        const details = [hit.album, hit.durationMs != null ? formatTime(hit.durationMs) : null].filter(Boolean);
+        const from = hit.source === "netease" ? "NetEase" : null;
+        const details = [hit.album, hit.durationMs != null ? formatTime(hit.durationMs) : null, from].filter(Boolean);
         const meta = Object.assign(document.createElement("span"), {
           className: "find-meta",
           textContent: details.join(" · "),
@@ -280,9 +298,11 @@ export function createFindLyrics(root, { onChosen, player }) {
     }
   }
 
-  async function choose(lrclibId) {
+  /** Keep a result's lyrics, or none for `hit` null ("No lyrics for this song"). */
+  async function choose(hit) {
+    const choice = hit ? { source: hit.source ?? "lrclib", id: hit.id } : null;
     try {
-      const chosen = await invoke("choose_lyrics", { trackId: track.id, lrclibId });
+      const chosen = await invoke("choose_lyrics", { trackId: track.id, choice });
       dialog.close();
       onChosen(chosen);
     } catch (error) {
@@ -322,7 +342,7 @@ export function createFindLyrics(root, { onChosen, player }) {
     if (item) select(Number(item.dataset.index));
   });
   list.addEventListener("dblclick", (e) => {
-    if (e.target.closest(".find-result") && results[selected]) choose(results[selected].id);
+    if (e.target.closest(".find-result") && results[selected]) choose(results[selected]);
   });
   list.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -331,7 +351,7 @@ export function createFindLyrics(root, { onChosen, player }) {
       select(Math.max(0, Math.min(results.length - 1, selected + step)));
     } else if (e.key === "Enter" && results[selected]) {
       e.preventDefault();
-      choose(results[selected].id);
+      choose(results[selected]);
     }
   });
   use.addEventListener("click", () => {
@@ -340,7 +360,7 @@ export function createFindLyrics(root, { onChosen, player }) {
     } else if (own) {
       if (canUse()) keepOwn();
     } else if (results[selected]) {
-      choose(results[selected].id);
+      choose(results[selected]);
     }
   });
   $("find-own").addEventListener("click", () => showOwn(true));

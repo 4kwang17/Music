@@ -385,6 +385,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         pending_moves: Mutex::new(HashMap::new()),
     });
     let state = app.state::<AppState>();
+    let netease = lock(&state.settings).lyrics_netease;
+    state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
+    lock(&state.lyrics.cache).set_netease(netease);
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
     start_ticker(app.clone());
     if let Some(root) = root {
@@ -420,7 +423,7 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, aliases, on_progress, on_found)
+    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, aliases, on_progress, on_found)
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -848,6 +851,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         // Nothing listens there; the pass stays off in tests.
         lyrics: Lyricist::start(
             &PathBuf::new(),
+            "http://127.0.0.1:9",
             "http://127.0.0.1:9",
             Vec::new(),
             Box::new(|_| {}),

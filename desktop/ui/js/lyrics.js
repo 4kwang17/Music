@@ -114,6 +114,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       if (state === "off") parts.push(button("link-button lyrics-settings", "Settings"));
     }
     if (dto?.source === "lrclib") parts.push(el("p", "lyrics-credit", "Lyrics: LRCLIB"));
+    if (dto?.source === "netease") parts.push(el("p", "lyrics-credit", "Lyrics: NetEase"));
     return parts;
   }
 

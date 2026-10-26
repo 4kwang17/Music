@@ -10,13 +10,14 @@ use music_core::lyrics::Lyrics;
 use serde::{Deserialize, Serialize};
 
 use super::Source;
+use super::find::Tried;
 
 /// A song whose lookup found nothing is tried again after this long.
 pub const RECHECK_NONE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const VERSION: u32 = 1;
 /// The lookup that wrote an entry; "none" found by an older one is looked up
 /// again once (it tries fewer names).
-pub const FINDER_VERSION: u32 = 2;
+pub const FINDER_VERSION: u32 = 3;
 
 /// What is known about one song's lyrics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,7 +45,13 @@ struct CacheFile {
 pub struct LyricsCache {
     file: PathBuf,
     entries: HashMap<PathBuf, Entry>,
+    /// Whether lookups ask NetEase (its switch); what they owe it depends on that.
+    netease: bool,
 }
+
+/// The lookup version whose LRCLIB part is the current one; a "none" or plain
+/// entry at this version still owes NetEase its check.
+const LRCLIB_DONE: u32 = 2;
 
 /// `(modification time in ms, size)` of the file at `path`.
 pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
@@ -62,7 +69,7 @@ impl LyricsCache {
             .filter(|cache| cache.version == VERSION)
             .map(|cache| cache.entries)
             .unwrap_or_default();
-        LyricsCache { file: file.to_path_buf(), entries }
+        LyricsCache { file: file.to_path_buf(), entries, netease: true }
     }
 
     /// Write the cache (to a temporary file, then renamed over the old one).
@@ -108,7 +115,9 @@ impl LyricsCache {
             return false;
         }
         let (mtime_ms, size) = file_stamp(path).unwrap_or((0, 0));
-        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder: FINDER_VERSION };
+        // Without NetEase the lookup was the LRCLIB one only: NetEase is still owed.
+        let finder = if self.netease { FINDER_VERSION } else { LRCLIB_DONE };
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder };
         self.entries.insert(path.to_path_buf(), entry);
         true
     }
@@ -129,17 +138,43 @@ impl LyricsCache {
         self.current(path, stamp).is_some_and(|e| !e.pinned && e.lyrics == Lyrics::None)
     }
 
+    /// How much of the lookup the song still needs (find.rs `Tried`).
+    pub fn tried(&self, path: &Path, stamp: Option<(u64, u64)>) -> Tried {
+        match self.current(path, stamp) {
+            // Plain lyrics LRCLIB found (by any version): only NetEase is left to ask.
+            Some(e) if is_lrclib_plain(e) => Tried::LrclibDone { kept: e.lyrics.clone(), source: e.source.clone() },
+            Some(e) if !e.pinned && e.lyrics == Lyrics::None && self.netease && e.finder == LRCLIB_DONE => {
+                Tried::LrclibDone { kept: Lyrics::None, source: None }
+            }
+            Some(e) if !e.pinned && e.lyrics == Lyrics::None => Tried::Again,
+            _ => Tried::Fresh,
+        }
+    }
+
+    /// NetEase's switch: with it off, nothing is looked up again only for NetEase.
+    pub fn set_netease(&mut self, on: bool) {
+        self.netease = on;
+    }
+
     /// Whether the song should be looked up (again).
     pub fn needs_check(&self, path: &Path, stamp: Option<(u64, u64)>, now_ms: u64) -> bool {
         match self.current(path, stamp) {
             None => true,
             Some(e) if e.pinned => false,
             Some(e) if e.lyrics == Lyrics::None => {
-                e.finder < FINDER_VERSION || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
+                let owes_netease = self.netease && e.finder < FINDER_VERSION;
+                e.finder < LRCLIB_DONE || owes_netease || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
             }
+            // Plain lyrics from LRCLIB: NetEase may have them synced (once).
+            Some(e) if is_lrclib_plain(e) => self.netease && e.finder < FINDER_VERSION,
             Some(_) => false,
         }
     }
+}
+
+/// Plain lyrics found on LRCLIB (not chosen by the person).
+fn is_lrclib_plain(e: &Entry) -> bool {
+    !e.pinned && matches!(e.lyrics, Lyrics::Plain { .. }) && matches!(e.source, Some(Source::Lrclib(_)))
 }
 
 #[cfg(test)]
@@ -147,6 +182,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::lyrics::find::Tried;
 
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -160,6 +196,10 @@ mod tests {
             checked_at_ms,
             finder: FINDER_VERSION,
         }
+    }
+
+    fn plain_lyrics() -> Lyrics {
+        plain()
     }
 
     fn plain() -> Lyrics {
@@ -288,5 +328,72 @@ mod tests {
         assert!(cache.needs_check(&none, Some((1, 2)), now), "put back for a check");
         assert!(cache.get(&none).is_some_and(|e| e.lyrics == Lyrics::None), "still shows no lyrics meanwhile");
         assert!(!cache.put_back(&none, Some((1, 2)), now), "already waiting for a check");
+    }
+
+    fn v2(lyrics: Lyrics, source: Option<Source>, pinned: bool) -> Entry {
+        Entry { source, pinned, finder: 2, ..entry(lyrics, (1, 2), DAY_MS) }
+    }
+
+    #[test]
+    fn v2_entries_are_checked_once_for_netease() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let (none, plain) = (PathBuf::from("a.flac"), PathBuf::from("b.flac"));
+        cache.put(none.clone(), v2(Lyrics::None, None, false));
+        cache.put(plain.clone(), v2(plain_lyrics(), Some(Source::Lrclib(1)), false));
+        for path in [&none, &plain] {
+            assert!(cache.needs_check(path, Some((1, 2)), 2 * DAY_MS), "{path:?}");
+            assert!(matches!(cache.tried(path, Some((1, 2))), Tried::LrclibDone { .. }), "{path:?}");
+        }
+        cache.put(plain.clone(), Entry { finder: FINDER_VERSION, ..v2(plain_lyrics(), Some(Source::Lrclib(1)), false) });
+        assert!(!cache.needs_check(&plain, Some((1, 2)), 2 * DAY_MS));
+        assert!(matches!(cache.tried(&PathBuf::from("new.flac"), Some((1, 2))), Tried::Fresh));
+    }
+
+    #[test]
+    fn v2_pinned_and_own_entries_are_left_alone() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let rows = [
+            ("pinned.flac", v2(Lyrics::None, None, true)),
+            ("own.flac", v2(plain_lyrics(), Some(Source::Own), true)),
+            ("file.flac", v2(plain_lyrics(), Some(Source::File), false)),
+            ("synced.flac", v2(Lyrics::Synced { lines: Vec::new() }, Some(Source::Lrclib(2)), false)),
+        ];
+        for (name, e) in rows {
+            cache.put(PathBuf::from(name), e);
+            assert!(!cache.needs_check(Path::new(name), Some((1, 2)), 2 * DAY_MS), "{name}");
+        }
+    }
+
+    #[test]
+    fn older_plain_lrclib_entries_only_ask_netease() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let (plain, none) = (PathBuf::from("a.flac"), PathBuf::from("b.flac"));
+        cache.put(plain.clone(), Entry { source: Some(Source::Lrclib(4)), finder: 0, ..entry(plain_lyrics(), (1, 2), DAY_MS) });
+        cache.put(none.clone(), Entry { finder: 0, ..entry(Lyrics::None, (1, 2), DAY_MS) });
+        assert!(matches!(cache.tried(&plain, Some((1, 2))), Tried::LrclibDone { .. }), "no LRCLIB requests for it");
+        assert_eq!(cache.tried(&none, Some((1, 2))), Tried::Again);
+    }
+
+    #[test]
+    fn with_netease_off_its_check_is_kept_for_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.flac");
+        fs::write(&song, b"a").unwrap();
+        let stamp = file_stamp(&song);
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.set_netease(false);
+        cache.put(song.clone(), Entry { finder: 2, ..entry(Lyrics::None, stamp.unwrap(), DAY_MS) });
+        let plain = dir.path().join("b.flac");
+        fs::write(&plain, b"b").unwrap();
+        cache.put(plain.clone(), Entry { source: Some(Source::Lrclib(1)), finder: 2, ..entry(plain_lyrics(), file_stamp(&plain).unwrap(), DAY_MS) });
+        assert!(!cache.needs_check(&song, stamp, 2 * DAY_MS), "a v2 none waits for NetEase");
+        assert!(!cache.needs_check(&plain, file_stamp(&plain), 2 * DAY_MS), "so does a v2 plain");
+        assert!(cache.needs_check(&song, stamp, 40 * DAY_MS), "its LRCLIB re-check still comes");
+        assert_eq!(cache.tried(&song, stamp), Tried::Again);
+        cache.record(&song, Lyrics::None, None, 40 * DAY_MS, false);
+        assert_eq!(cache.get(&song).map(|e| e.finder), Some(2), "NetEase wasn't asked: still owed");
+        cache.set_netease(true);
+        assert!(cache.needs_check(&song, stamp, 41 * DAY_MS));
+        assert!(cache.needs_check(&plain, file_stamp(&plain), 41 * DAY_MS));
     }
 }
