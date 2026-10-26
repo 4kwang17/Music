@@ -3,14 +3,18 @@
 //! The app writes, replaces and removes only its own files, tagged
 //! `[re:Music Player]`; any other `.lrc` is the person's or another app's.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use music_core::lyrics::{Lyrics, parse_lrc};
 
 use super::cache::file_stamp;
 use super::decode_text;
+use super::lrclib::TrackInfo;
 
 /// The line that marks a `.lrc` as the app's.
 pub const TAG: &str = "[re:Music Player]";
@@ -121,6 +125,56 @@ pub fn save(song: &Path, lyrics: &Lyrics, title: Option<&str>, artist: Option<&s
         return Err(e);
     }
     Ok(Saved::Written)
+}
+
+/// The app's `.lrc` files: the switch, the songs' names for the header, and
+/// how the last sweep went (`saved`, `failed`).
+#[derive(Default)]
+pub struct Sidecars {
+    enabled: AtomicBool,
+    names: Mutex<HashMap<PathBuf, (String, Option<String>)>>,
+    saved: AtomicUsize,
+    failed: AtomicUsize,
+}
+
+impl Sidecars {
+    pub fn new() -> Arc<Sidecars> {
+        Arc::new(Sidecars { enabled: AtomicBool::new(true), ..Default::default() })
+    }
+
+    /// The library's songs, for the title and artist written in each file.
+    pub fn set_names(&self, tracks: &[TrackInfo]) {
+        let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        for t in tracks {
+            names.insert(t.path.clone(), (t.title.clone(), t.artist.clone()));
+        }
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// `song`'s lyrics were just recorded: keep its `.lrc` in step (while the switch is on).
+    pub fn on_record(&self, song: &Path, lyrics: &Lyrics) {
+        if !self.enabled() {
+            return;
+        }
+        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner).get(song).cloned();
+        let (title, artist) = names.map_or((None, None), |(t, a)| (Some(t), a));
+        if let Err(e) = save(song, lyrics, title.as_deref(), artist.as_deref()) {
+            self.failed.fetch_add(1, Ordering::Relaxed);
+            eprintln!("lyrics file for {}: {e}", song.display());
+        }
+    }
+
+    /// Saved and failed songs, as the last sweep counted them.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.saved.load(Ordering::Relaxed), self.failed.load(Ordering::Relaxed))
+    }
 }
 
 #[cfg(test)]

@@ -245,7 +245,8 @@ fn edit_library(
         let edited = Arc::new(edited);
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = edited.clone();
         // Lyrics are looked up by title, artist and album: use the new ones.
-        let changed = ids.iter().filter_map(|&id| edited.get(id)).map(lyrics::track_info).collect();
+        let changed: Vec<TrackInfo> = ids.iter().filter_map(|&id| edited.get(id)).map(lyrics::track_info).collect();
+        state.lyrics.sidecars.set_names(&changed);
         state.lyrics.pass.update_tracks(changed);
         if let Some(engine) = lock(&state.engine).as_mut() {
             engine.swap_library(edited);
@@ -523,7 +524,9 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         // A scan numbers the songs anew; match the playlists to them again.
         crate::playlists::reload(&state);
         let tracks = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
-        state.lyrics.pass.set_library(tracks.tracks.iter().map(lyrics::track_info).collect());
+        let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
+        state.lyrics.sidecars.set_names(&infos);
+        state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
         let _ = app.emit("library-changed", ());
