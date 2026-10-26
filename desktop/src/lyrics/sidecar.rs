@@ -359,6 +359,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::permissions_set_readonly_false)]
     fn a_failed_write_leaves_no_tmp() {
         let (dir, song, lrc) = song();
         save(&song, &synced(), None, None).unwrap();
@@ -410,6 +411,7 @@ mod tests {
         (Arc::new(Mutex::new(cache)), Sidecars::new(), songs)
     }
 
+    #[allow(clippy::permissions_set_readonly_false)]
     fn unlock(path: &Path) {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_readonly(false);
