@@ -400,59 +400,7 @@
   let genreRun = 0;
   const genreAsks = (window.__genreAsks = []);
 
-  // Match videos: song 3's video is song 10's same recording, "Busy video"
-  // another version of song 20 (and can't be recycled), an old one matches
-  // nothing; song 30 already plays "Guitar video".
-  let matchRun = 0;
-  const matchVideos = [
-    { video: "C:\\Music\\YouTube\\Chan\\three.video.mp4", title: tracks[3].title, trackId: 3, thumb: null, durationMs: tracks[3].durationMs },
-    { video: "C:\\Music\\YouTube\\Chan\\busy.video.mp4", title: "Busy video (MV)", trackId: null, thumb: null, durationMs: 200_000 },
-    { video: "C:\\Music\\YouTube\\Chan\\old.video.webm", title: "Old video", trackId: null, thumb: null, durationMs: 180_000 },
-  ];
-  const matchLinks = [{ songId: 30, video: "C:\\Music\\YouTube\\Chan\\guitar.video.mp4", title: "Guitar video", thumb: null }];
-  const suggestions = {
-    three: { songId: 10, verdict: "same", offsetMs: 3100 },
-    busy: { songId: 20, verdict: "other", offsetMs: null },
-    old: { songId: null, verdict: "none", offsetMs: null },
-  };
-  const suggestionFor = (video) => suggestions[video.split("\\").pop().split(".")[0]] ?? suggestions.old;
-
   const handlers = {
-    video_match_summary: () => structuredClone({ videos: matchVideos, links: matchLinks, generation }),
-    new_video_match_run: () => ++matchRun,
-    suggest_video_match: async ({ video, run }) => {
-      await new Promise((resolve) => setTimeout(resolve, Number(params.get("matchDelay") ?? 300)));
-      if (run !== matchRun) throw "stopped";
-      return { ...suggestionFor(video), generation };
-    },
-    compare_video: async ({ songId }) => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      return { songId, verdict: songId % 2 ? "other" : "same", offsetMs: songId % 2 ? null : -1200, generation };
-    },
-    apply_video_matches: ({ rows }) => {
-      const report = { matched: 0, failed: [] };
-      for (const row of rows) {
-        const at = matchVideos.findIndex((v) => v.video === row.video);
-        if (at < 0) continue;
-        if (matchVideos[at].title.includes("Busy")) {
-          report.failed.push({ title: matchVideos[at].title, reason: "Couldn't move it to the Recycle Bin: in use" });
-          continue;
-        }
-        const [video] = matchVideos.splice(at, 1);
-        matchLinks.push({ songId: row.songId, video: video.video, title: video.title, thumb: null });
-        report.matched++;
-      }
-      if (report.matched) queueMicrotask(() => emit("library-changed", null));
-      return report;
-    },
-    unmatch_video: ({ songId }) => {
-      const at = matchLinks.findIndex((l) => l.songId === songId);
-      if (at < 0) throw "That song has no matched video";
-      const [link] = matchLinks.splice(at, 1);
-      matchVideos.push({ video: link.video, title: link.title, trackId: null, thumb: null, durationMs: 200_000 });
-      queueMicrotask(() => emit("library-changed", null));
-      return null;
-    },
     get_library: () => ({
       root: "C:\\Users\\friend\\Music",
       rootName: "Music",

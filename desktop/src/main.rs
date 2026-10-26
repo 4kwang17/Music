@@ -21,7 +21,7 @@ mod textmatch;
 mod timing;
 mod youtube;
 mod video;
-mod videomatch;
+mod videolinks;
 
 use tauri::{Manager, RunEvent};
 
@@ -69,12 +69,6 @@ fn main() {
             commands::set_show_videos,
             commands::set_language,
             commands::set_shown_names,
-            commands::video_match_summary,
-            commands::new_video_match_run,
-            commands::suggest_video_match,
-            commands::compare_video,
-            commands::apply_video_matches,
-            commands::unmatch_video,
             commands::get_aliases,
             commands::save_aliases,
             commands::youtube_status,

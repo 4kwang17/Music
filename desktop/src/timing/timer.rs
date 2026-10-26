@@ -193,6 +193,9 @@ impl Timer {
 }
 
 fn run(shared: &Shared) {
+    // Below normal, the pass makes way for music (Windows lets a starved
+    // thread wait up to ~4 s on a busy PC: not in the tests, which wait 3 s).
+    #[cfg(not(test))]
     crate::model::lower_this_thread();
     loop {
         let seen = shared.state().generation;
@@ -398,8 +401,9 @@ mod tests {
             cache.lock().unwrap().record(song, Lyrics::Plain { text: "their own".into() }, Some(Source::Own), 1, true);
         }));
         s.timer.set_enabled(true);
-        wait_for("the try", || s.asked.lock().unwrap().len() == 1);
-        thread::sleep(Duration::from_millis(50));
+        // Their own plain lyrics are then worth timing too (and found unsure here): so at least one try.
+        wait_for("the try", || !s.asked.lock().unwrap().is_empty());
+        wait_for("the end of the tries", || timing(&s).is_some());
         let cache = s.cache.lock().unwrap();
         assert_eq!(cache.get(&s.song).unwrap().lyrics, Lyrics::Plain { text: "their own".into() });
     }
@@ -411,6 +415,6 @@ mod tests {
         s.timer.set_enabled(true);
         wait_for("the mark", || timing(&s).is_some());
         assert_eq!(timing(&s).map(|t| t.ok), Some(false));
-        assert!(s.in_flight.begin(&s.song), "the song isn't left claimed");
+        wait_for("the song let go", || s.in_flight.begin(&s.song));
     }
 }

@@ -24,9 +24,6 @@ use crate::cutter::GalleryDto;
 use crate::youtube::jobs::JobDto;
 use crate::youtube::ytdlp::{self, Found as YouTubeFound};
 use crate::youtube::ToolsDto;
-use crate::videomatch::apply::{self as video_apply, MatchReport, MatchRow};
-use crate::videomatch::links;
-use crate::videomatch::run::{Suggestion, VideoMatchSummary};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
 use crate::lyrics::names::Names;
@@ -1004,72 +1001,6 @@ pub async fn set_lyrics_netease(app: AppHandle, on: bool) -> Result<SettingsDto,
     Ok(settings_dto(&state))
 }
 
-/// Match videos: the YouTube videos to match and the matched ones.
-#[tauri::command]
-pub async fn video_match_summary(state: State<'_, AppState>) -> Result<VideoMatchSummary, String> {
-    let (generation, library) = video_apply::current_library(&state, None)?;
-    let matcher = Arc::clone(&state.video_match);
-    let links = links::load(&state.paths.video_links_file);
-    let summary = tauri::async_runtime::spawn_blocking(move || matcher.summary(&library, &links));
-    Ok(VideoMatchSummary { generation, ..summary.await.map_err(|e| e.to_string())? })
-}
-
-/// Start a run of Match videos suggestions; those of earlier runs stop.
-#[tauri::command]
-pub fn new_video_match_run(state: State<'_, AppState>) -> u64 {
-    state.video_match.new_run()
-}
-
-/// The song the YouTube video at `video` most likely belongs to, for run
-/// `run`, with the library generation its id belongs to.
-#[tauri::command]
-pub async fn suggest_video_match(state: State<'_, AppState>, video: String, run: u64) -> Result<Suggestion, String> {
-    let (generation, library) = video_apply::current_library(&state, None)?;
-    let matcher = Arc::clone(&state.video_match);
-    let links = links::load(&state.paths.video_links_file);
-    let found = tauri::async_runtime::spawn_blocking(move || matcher.suggest(&library, &links, Path::new(&video), run))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok(Suggestion { generation, ..found })
-}
-
-/// How the video at `video` compares with a song the person chose (an id of
-/// library `generation`).
-#[tauri::command]
-pub async fn compare_video(state: State<'_, AppState>, video: String, song_id: TrackId, generation: u64) -> Result<Suggestion, String> {
-    let (generation, library) = video_apply::current_library(&state, Some(generation))?;
-    let matcher = Arc::clone(&state.video_match);
-    let found = tauri::async_runtime::spawn_blocking(move || matcher.compare_one(&library, Path::new(&video), song_id))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok(Suggestion { generation, ..found })
-}
-
-/// Match the ticked rows (songs of library `generation`): their YouTube audio
-/// goes to the Recycle Bin. The library then refreshes without stopping the music.
-#[tauri::command]
-pub async fn apply_video_matches(app: AppHandle, rows: Vec<MatchRow>, generation: u64) -> Result<MatchReport, String> {
-    let worker = app.clone();
-    let report = tauri::async_runtime::spawn_blocking(move || {
-        let state = worker.state::<AppState>();
-        video_apply::apply(&state, &rows, generation, &video_apply::recycle)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    if report.files_changed() {
-        refresh_library(&app);
-    }
-    Ok(report)
-}
-
-/// Take the matched video away from `song_id` (of library `generation`).
-#[tauri::command]
-pub fn unmatch_video(app: AppHandle, state: State<'_, AppState>, song_id: TrackId, generation: u64) -> Result<(), String> {
-    video_apply::unmatch(&state, song_id, generation)?;
-    refresh_library(&app);
-    Ok(())
-}
-
 /// The names the interface shows for song `track_id`, for the OS media controls.
 #[tauri::command]
 pub fn set_shown_names(app: AppHandle, track_id: TrackId, title: String, artist: Option<String>, album: Option<String>) {
@@ -1087,14 +1018,6 @@ pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
 #[tauri::command]
 pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
     backend::apply_aliases(&state, rows)
-}
-
-/// Scan the music folder again without stopping the music.
-fn refresh_library(app: &AppHandle) {
-    let root = lock(&app.state::<AppState>().root).clone();
-    if let Some(root) = root {
-        backend::start_scan(app, root, ScanOrigin::Refresh);
-    }
 }
 
 /// Play songs' videos in place of their covers, or not. Saved at once.

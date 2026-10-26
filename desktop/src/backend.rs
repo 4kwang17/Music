@@ -1,6 +1,5 @@
 //! App state shared by the commands, the scan thread and the ticker thread.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -19,7 +18,6 @@ use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
 use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
 use crate::pictures::Pictures;
-use crate::videomatch::run::VideoMatcher;
 use crate::youtube::jobs::{JobDto, JobsNotify};
 use crate::youtube::tools::Sources;
 use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
@@ -44,12 +42,10 @@ pub struct Paths {
     pub cache_dir: PathBuf,
     /// The app's config folder: settings.json and the looks' pictures (lobby.rs).
     pub config_dir: PathBuf,
-    /// Which songs play which YouTube videos (videomatch::links).
+    /// Which songs play which YouTube videos (videolinks).
     pub video_links_file: PathBuf,
     /// Other-language names for search and display (aliases.rs).
     pub aliases_file: PathBuf,
-    /// Match videos' fingerprints of songs (videomatch::run).
-    pub fingerprints_dir: PathBuf,
 }
 
 pub struct AppState {
@@ -82,11 +78,6 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The YouTube tab: its tools and download queue (youtube/).
     pub youtube: Arc<YouTube>,
-    /// Match videos (videomatch::run).
-    pub video_match: Arc<VideoMatcher>,
-    /// Songs Match videos replaced (YouTube copy → the person's song, offset
-    /// ms), for the next refresh to carry playback over.
-    pub pending_moves: Mutex<HashMap<PathBuf, (PathBuf, i64)>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -328,12 +319,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cache_file: cache_dir.join("library-cache.json"),
         video_links_file: config_dir.join("video-links.json"),
         aliases_file: config_dir.join("aliases.json"),
-        fingerprints_dir: cache_dir.join("fingerprints"),
         cache_dir,
         config_dir,
     };
     let settings = settings::load(&paths.settings_file);
-    let fingerprints_dir = paths.fingerprints_dir.clone();
     let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
     let paths_models = paths.cache_dir.join("models");
     // Earlier versions kept one picture per look; they become each gallery's first.
@@ -382,8 +371,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
         youtube,
-        video_match: Arc::new(VideoMatcher::new(fingerprints_dir)),
-        pending_moves: Mutex::new(HashMap::new()),
     });
     let state = app.state::<AppState>();
     let netease = lock(&state.settings).lyrics_netease;
@@ -569,9 +556,8 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
             state.library_generation.store(generation, Ordering::SeqCst);
         }
         if let Some(engine) = lock(&state.engine).as_mut() {
-            let moved = take_moves(&mut lock(&state.pending_moves), &library);
             if origin == ScanOrigin::Refresh {
-                engine.refresh_library_moving(library, &moved);
+                engine.refresh_library(library);
             } else {
                 engine.set_library(library);
             }
@@ -599,18 +585,6 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
     });
 }
 
-/// The moves (Match videos) a refreshed `library` carries playback over:
-/// those whose old file it no longer has. A scan that read the folder before
-/// a file went leaves that move for the refresh after it.
-fn take_moves(
-    pending: &mut HashMap<PathBuf, (PathBuf, i64)>,
-    library: &Library,
-) -> HashMap<PathBuf, (PathBuf, i64)> {
-    let present: std::collections::HashSet<&Path> = library.tracks.iter().map(|t| t.path.as_path()).collect();
-    let gone: Vec<PathBuf> = pending.keys().filter(|from| !present.contains(from.as_path())).cloned().collect();
-    gone.into_iter().filter_map(|from| pending.remove_entry(&from)).collect()
-}
-
 /// Scan `root` once no music file is being written, since the scan reads
 /// them. `scanning` is already set, and writes check it once they hold the
 /// lock, so none starts meanwhile.
@@ -622,7 +596,7 @@ fn scan_after_writes(
 ) -> Library {
     drop(lock(&state.file_writes));
     let mut library = music_core::scan(root, cache, progress);
-    crate::videomatch::links::apply(&mut library, &crate::videomatch::links::load(&state.paths.video_links_file));
+    crate::videolinks::apply(&mut library, &crate::videolinks::load(&state.paths.video_links_file));
     library
 }
 
@@ -943,10 +917,6 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             };
             Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent)))
         },
-        video_match: Arc::new(VideoMatcher::new(
-            std::env::temp_dir().join(format!("music-test-fingerprints-{}", generation_stamp())),
-        )),
-        pending_moves: Mutex::new(HashMap::new()),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
@@ -954,7 +924,6 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             config_dir: PathBuf::new(),
             video_links_file: PathBuf::new(),
             aliases_file: PathBuf::new(),
-            fingerprints_dir: PathBuf::new(),
         },
     }
 }
@@ -1015,22 +984,6 @@ mod tests {
         assert_eq!(serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap()["hasVideo"], true);
     }
 
-    #[test]
-    fn a_refresh_takes_only_the_moves_whose_old_file_it_no_longer_has() {
-        let dir = tempfile::tempdir().unwrap();
-        write_wav(&dir.path().join("still.wav"), 0.2, 440.0);
-        let library = scan(dir.path(), None, |_, _| {});
-        let (still, gone) = (dir.path().join("still.wav"), dir.path().join("gone.wav"));
-        let mut pending = HashMap::from([
-            (still.clone(), (dir.path().join("x.wav"), 0)),
-            (gone.clone(), (dir.path().join("y.wav"), 1500)),
-        ]);
-        // A refresh that scanned before still.wav was recycled leaves its move for the next one.
-        let taken = take_moves(&mut pending, &library);
-        assert_eq!(taken.keys().collect::<Vec<_>>(), vec![&gone]);
-        assert_eq!(pending.keys().collect::<Vec<_>>(), vec![&still]);
-    }
-
     /// `Album/a.wav`, a YouTube video, and a link file between them (offset 3.1 s).
     fn linked_library(dir: &Path) -> PathBuf {
         write_wav(&dir.join("Album/a.wav"), 0.2, 440.0);
@@ -1038,8 +991,8 @@ mod tests {
         fs::create_dir_all(video.parent().unwrap()).unwrap();
         fs::write(&video, b"mp4").unwrap();
         let links_file = dir.join("config/video-links.json");
-        let link = crate::videomatch::links::Link { song: dir.join("Album/a.wav"), video, offset_ms: 3100 };
-        crate::videomatch::links::save(&links_file, &[link]).unwrap();
+        let link = crate::videolinks::Link { song: dir.join("Album/a.wav"), video, offset_ms: 3100 };
+        crate::videolinks::save(&links_file, &[link]).unwrap();
         links_file
     }
 

@@ -64,7 +64,6 @@ export function createSettings(
     onLookAgain,
     onShowVideos,
     onFindGenres,
-    onMatchVideos,
     onGallery,
     onLanguage,
     onEditAliases,
@@ -160,10 +159,6 @@ export function createSettings(
   $("find-genres").addEventListener("click", () => {
     close();
     onFindGenres();
-  });
-  $("match-videos").addEventListener("click", () => {
-    close();
-    onMatchVideos();
   });
   $("edit-aliases").addEventListener("click", () => {
     close();
@@ -351,11 +346,6 @@ export function createSettings(
     showLyricsTiming,
     showGenres,
     showGallery,
-    /** The Match videos row's line (summaryText); null hides the row. */
-    showMatchVideos(text) {
-      $("match-videos-row").hidden = text == null;
-      $("match-videos-text").textContent = text ?? "";
-    },
     /** Show the Language setting ("system", "en", "kr" or "jp"). */
     showLanguage(setting) {
       $("language").value = setting;
