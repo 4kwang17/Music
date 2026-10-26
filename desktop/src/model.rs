@@ -5,6 +5,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -144,6 +145,21 @@ fn download(
     Ok(file)
 }
 
+/// The ONNX Runtime environment every model runs in: a process may have only
+/// one, and it can't be made again once a model has let go of it, so it's kept
+/// for the whole run. Nothing about the person's pictures or music leaves
+/// the PC: no telemetry.
+pub fn onnx() -> Result<ort::environment::Environment, String> {
+    static ENVIRONMENT: OnceLock<ort::environment::Environment> = OnceLock::new();
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init().with_name("music-player").with_telemetry(false).build().map_err(|e| e.to_string())?;
+    Ok(ENVIRONMENT.get_or_init(|| environment).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -271,5 +287,16 @@ mod tests {
         let (url, _) = serve(BODY);
         let error = ensure_file(dir.path(), "x.onnx", "the timing models", &url, BODY.len() as u64, &sha(b"other"), &mut |_, _| {});
         assert_eq!(error, Err("The timing models didn't download correctly".into()));
+    }
+
+    #[test]
+    fn every_model_shares_one_runtime_environment() {
+        // ONNX Runtime allows one environment per process: the cutout and the
+        // timing models must all be able to start, in any order.
+        let first = onnx().unwrap();
+        let second = onnx().unwrap();
+        drop(first);
+        assert!(onnx().is_ok(), "still there after a model let go of it");
+        drop(second);
     }
 }

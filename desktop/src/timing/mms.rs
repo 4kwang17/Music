@@ -36,7 +36,7 @@ impl Mms {
             return Err(failed(&"its labels have no blank or star"));
         }
         // Nothing about the person's music leaves the PC: no telemetry.
-        let environment = ort::init().with_name("timing").with_telemetry(false).build().map_err(|e| failed(&e))?;
+        let environment = crate::model::onnx().map_err(|e| failed(&e))?;
         let session = Session::builder(&environment)
             .map_err(|e| failed(&e))?
             .with_intra_threads(threads)

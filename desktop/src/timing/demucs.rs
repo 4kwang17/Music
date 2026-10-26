@@ -43,8 +43,7 @@ pub struct Demucs {
 impl Demucs {
     pub fn load(model: &Path, threads: usize) -> Result<Demucs, String> {
         let failed = |e: &dyn std::fmt::Display| format!("Couldn't start the separation model: {e}");
-        // Nothing about the person's music leaves the PC: no telemetry.
-        let environment = ort::init().with_name("separation").with_telemetry(false).build().map_err(|e| failed(&e))?;
+        let environment = crate::model::onnx().map_err(|e| failed(&e))?;
         let session = Session::builder(&environment)
             .map_err(|e| failed(&e))?
             .with_intra_threads(threads)

@@ -83,7 +83,7 @@ impl OrtSegmenter {
     pub fn load(model: &std::path::Path) -> Result<Self, String> {
         let failed = |e: ort::Error| format!("Couldn't start the cutout model: {e}");
         // Nothing about the person's pictures leaves the PC: no telemetry.
-        let environment = ort::init().with_name("cutout").with_telemetry(false).build().map_err(failed)?;
+        let environment = crate::model::onnx().map_err(|e| format!("Couldn't start the cutout model: {e}"))?;
         let session = ort::session::Session::builder(&environment)
             .map_err(failed)?
             .commit_from_file(model)
