@@ -3,6 +3,7 @@
 
 pub mod align;
 pub mod audio;
+pub mod demucs;
 pub mod mms;
 pub mod romanize;
 pub mod spectrum;
