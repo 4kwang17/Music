@@ -391,6 +391,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     lock(&state.lyrics.cache).set_netease(netease);
     state.lyrics.sidecars.set_enabled(lock(&state.settings).lyrics_files);
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
+    let recognize = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_recognize };
+    state.lyrics.recognizer.set_enabled(recognize);
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
@@ -417,7 +419,7 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
             let _ = progress_app.emit("lyrics-progress", progress);
         }
     });
-    let on_found = Box::new(move |path: &Path| {
+    let on_found = Arc::new(move |path: &Path| {
         let state = found_app.state::<AppState>();
         let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(track) = library.tracks.iter().find(|t| t.path == path) {
@@ -429,7 +431,11 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
     let on_files = Box::new(move |saved: usize, failed: usize| {
         let _ = files_app.emit("lyrics-files", crate::commands::LyricsFiles { saved, failed });
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, aliases, on_progress, on_found, on_files)
+    let recognized_app = app.clone();
+    let on_recognized = Box::new(move |named: usize, asked: usize| {
+        let _ = recognized_app.emit("lyrics-recognized", crate::commands::LyricsRecognized { named, asked });
+    });
+    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, lyrics::SHAZAM, aliases, on_progress, on_found, on_files, on_recognized)
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -532,6 +538,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
         state.lyrics.sidecars.set_names(&infos);
         state.lyrics.sweep.set_library(tracks.root.clone(), infos.iter().map(|t| t.path.clone()).collect());
+        state.lyrics.recognizer.set_library(infos.clone());
         state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
@@ -862,9 +869,11 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             &PathBuf::new(),
             "http://127.0.0.1:9",
             "http://127.0.0.1:9",
+            "http://127.0.0.1:9",
             Vec::new(),
             Box::new(|_| {}),
-            Box::new(|_| {}),
+            Arc::new(|_| {}),
+            Box::new(|_, _| {}),
             Box::new(|_, _| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),

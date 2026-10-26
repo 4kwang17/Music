@@ -29,6 +29,9 @@ pub struct Settings {
     /// Save lyrics as `.lrc` files beside the songs.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_files: bool,
+    /// Ask Shazam what songs still without lyrics are, then look them up by that name.
+    #[serde(deserialize_with = "or_true")]
+    pub lyrics_recognize: bool,
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
@@ -50,6 +53,7 @@ impl Default for Settings {
             lyrics_online: true,
             lyrics_netease: true,
             lyrics_files: true,
+            lyrics_recognize: true,
             show_videos: true,
             language: Language::System,
         }
@@ -456,6 +460,7 @@ mod tests {
             lyrics_online: false,
             lyrics_netease: false,
             lyrics_files: false,
+            lyrics_recognize: false,
             show_videos: true,
             language: Language::Jp,
         };
@@ -509,5 +514,14 @@ mod tests {
         assert!(missing.lyrics_files);
         let off = Settings { lyrics_files: false, ..Settings::default() };
         assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsFiles":false"#));
+    }
+
+    #[test]
+    fn lyrics_recognize_defaults_on() {
+        assert!(Settings::default().lyrics_recognize);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.lyrics_recognize);
+        let off = Settings { lyrics_recognize: false, ..Settings::default() };
+        assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsRecognize":false"#));
     }
 }

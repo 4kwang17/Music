@@ -61,7 +61,7 @@ fn pick(results: Vec<Found>, names: &Names, duration_ms: Option<u64>) -> Picks {
 }
 
 /// Lyrics from a version of another length: their words, without times.
-fn without_times(lyrics: Lyrics) -> Lyrics {
+pub fn without_times(lyrics: Lyrics) -> Lyrics {
     match lyrics {
         Lyrics::Synced { lines } => {
             let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");

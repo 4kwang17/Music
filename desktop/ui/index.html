@@ -481,6 +481,12 @@
             <p class="setting-help" id="lyrics-netease-help">Titles and artists of songs LRCLIB has no synced lyrics for are sent to music.163.com (NetEase Cloud Music).</p>
           </div>
           <div class="setting-row switch-row">
+            <label for="lyrics-recognize">Recognize songs without lyrics (Shazam)</label>
+            <input class="switch" id="lyrics-recognize" type="checkbox" role="switch" aria-describedby="lyrics-recognize-help lyrics-recognize-count" />
+            <p class="setting-help" id="lyrics-recognize-help">A fingerprint of a few seconds of each song without lyrics is sent to Shazam to learn its name; the audio stays on this PC.</p>
+            <p class="setting-help" id="lyrics-recognize-count" aria-live="polite"></p>
+          </div>
+          <div class="setting-row switch-row">
             <label for="lyrics-files">Save lyrics as .lrc files beside songs</label>
             <input class="switch" id="lyrics-files" type="checkbox" role="switch" aria-describedby="lyrics-files-help lyrics-files-count" />
             <p class="setting-help" id="lyrics-files-help">Other players and this app on other PCs read them.</p>
