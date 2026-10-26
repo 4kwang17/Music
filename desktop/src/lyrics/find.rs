@@ -593,7 +593,7 @@ mod tests {
         // The app's own file (another PC): read on a first lookup...
         std::fs::remove_file(crate::lyrics::sidecar::path_for(&song)).unwrap();
         let ours = Lyrics::Synced { lines: vec![music_core::lyrics::LyricLine { at_ms: 5_000, text: "ours".into() }] };
-        crate::lyrics::sidecar::save(&song, &ours, Some("Song"), Some("Artist")).unwrap();
+        crate::lyrics::sidecar::save(&song, &ours, &crate::lyrics::sidecar::Header::of("Song", Some("Artist"), None)).unwrap();
         let (_, source) = find(&lrclib, None, &t, &AliasBook::default(), Tried::Fresh).unwrap();
         assert_eq!(source, Some(Source::File));
         assert!(requests.lock().unwrap().is_empty());
@@ -608,7 +608,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let song = dir.path().join("song.flac");
         std::fs::write(&song, b"x").unwrap();
-        let old = crate::lyrics::sidecar::render(&Lyrics::Plain { text: "old words".into() }, Some("Old Title"), Some("Artist")).unwrap();
+        let old = crate::lyrics::sidecar::render(&Lyrics::Plain { text: "old words".into() }, &crate::lyrics::sidecar::Header::of("Old Title", Some("Artist"), None)).unwrap();
         std::fs::write(crate::lyrics::sidecar::path_for(&song), old).unwrap();
         let t = TrackInfo { path: song.clone(), ..named_track("New Title", "Artist", 200_000) };
         let (url, requests) = fake_server(vec![(200, named(4, "New Title", "Artist", 200.0, true))]);
@@ -624,7 +624,7 @@ mod tests {
         let song = dir.path().join("song.flac");
         std::fs::write(&song, b"x").unwrap();
         let plain = Lyrics::Plain { text: "line one\nline two".into() };
-        let text = crate::lyrics::sidecar::render(&plain, Some("Song"), Some("Artist")).unwrap();
+        let text = crate::lyrics::sidecar::render(&plain, &crate::lyrics::sidecar::Header::of("Song", Some("Artist"), None)).unwrap();
         std::fs::write(crate::lyrics::sidecar::path_for(&song), text).unwrap();
         let t = TrackInfo { path: song.clone(), ..named_track("Song", "Artist", 200_000) };
         let (url, _) = fake_server(vec![]);
