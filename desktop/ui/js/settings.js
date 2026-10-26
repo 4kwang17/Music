@@ -60,6 +60,7 @@ export function createSettings(
     onLyricsNetease,
     onLyricsFiles,
     onLyricsRecognize,
+    onLyricsTiming,
     onLookAgain,
     onShowVideos,
     onFindGenres,
@@ -100,6 +101,7 @@ export function createSettings(
       $("lyrics-look-again").disabled = !e.target.checked;
       $("lyrics-netease").disabled = !e.target.checked;
       $("lyrics-recognize").disabled = !e.target.checked;
+      $("lyrics-timing").disabled = !e.target.checked;
       return;
     }
     if (e.target.id === "lyrics-netease") {
@@ -112,6 +114,10 @@ export function createSettings(
     }
     if (e.target.id === "lyrics-recognize") {
       onLyricsRecognize(e.target.checked);
+      return;
+    }
+    if (e.target.id === "lyrics-timing") {
+      onLyricsTiming(e.target.checked);
       return;
     }
     const input = e.target.closest("input[type=radio]");
@@ -192,6 +198,18 @@ export function createSettings(
   function showLyricsRecognized(named, asked) {
     const count = (n) => n.toLocaleString("en-US");
     $("lyrics-recognize-count").textContent = asked ? `Recognized ${count(named)} of ${count(asked)} songs` : "";
+  }
+
+  /**
+   * The timing row's line: the models' download while it runs (`model`:
+   * { state, progress }), else "Timed 12 of 41 songs".
+   */
+  function showLyricsTiming({ timed, total, model }) {
+    const count = (n) => n.toLocaleString("en-US");
+    let text = total ? `Timed ${count(timed)} of ${count(total)} songs` : "";
+    if (model?.state === "downloading") text = `Downloading the timing models… ${Math.floor(model.progress * 100)}%`;
+    if (model?.state === "failed") text = "Couldn't download the timing models";
+    $("lyrics-timing-count").textContent = text;
   }
 
   /** What Look again started: `count` songs (null: it failed; the toast says so). */
@@ -328,6 +346,7 @@ export function createSettings(
     showLookAgain,
     showLyricsFiles,
     showLyricsRecognized,
+    showLyricsTiming,
     showGenres,
     showGallery,
     /** The Match videos row's line (summaryText); null hides the row. */
@@ -350,7 +369,7 @@ export function createSettings(
     showGalleryBusy,
     showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
-     *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, netease, files, filesSaved, filesFailed, recognize, recognizedNamed, recognizedAsked, checked, total }) and
+     *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, netease, files, filesSaved, filesFailed, recognize, recognizedNamed, recognizedAsked, timing, timed, timingTotal, timingModel, checked, total }) and
      *  `genres` ({ missing: songs without a genre, busy: scanning or saving }) and
      *  `gallery` (as `showGallery` takes it). */
     open(views, appearance, sound, lyrics, genres, gallery) {
@@ -371,6 +390,9 @@ export function createSettings(
       $("lyrics-recognize").checked = lyrics.recognize;
       $("lyrics-recognize").disabled = !lyrics.online;
       showLyricsRecognized(lyrics.recognizedNamed ?? 0, lyrics.recognizedAsked ?? 0);
+      $("lyrics-timing").checked = Boolean(lyrics.timing);
+      $("lyrics-timing").disabled = !lyrics.online;
+      showLyricsTiming({ timed: lyrics.timed ?? 0, total: lyrics.timingTotal ?? 0, model: lyrics.timingModel });
       $("lyrics-look-again-status").textContent = "";
       showLyricsProgress(lyrics.checked, lyrics.total);
       showGenres(genres);

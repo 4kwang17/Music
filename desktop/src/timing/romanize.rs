@@ -3,7 +3,6 @@
 //! Hepburn romaji, Latin script without accents, digits spelled out.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use lindera::dictionary::load_dictionary;
@@ -182,14 +181,6 @@ fn kana(text: &str) -> String {
     out
 }
 
-/// `romanize` with a dictionary loaded once for the whole app.
-pub fn romanize(line: &str) -> String {
-    static ROMANIZER: OnceLock<Option<Romanizer>> = OnceLock::new();
-    match ROMANIZER.get_or_init(|| Romanizer::new().ok()) {
-        Some(r) => r.romanize(line),
-        None => latin(line),
-    }
-}
 
 #[cfg(test)]
 mod tests {

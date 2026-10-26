@@ -32,6 +32,9 @@ pub struct Settings {
     /// Ask Shazam what songs still without lyrics are, then look them up by that name.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_recognize: bool,
+    /// Time plain lyrics on this PC (off until the person turns it on: a large download).
+    #[serde(default)]
+    pub lyrics_timing: bool,
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
@@ -54,6 +57,7 @@ impl Default for Settings {
             lyrics_netease: true,
             lyrics_files: true,
             lyrics_recognize: true,
+            lyrics_timing: false,
             show_videos: true,
             language: Language::System,
         }
@@ -461,6 +465,7 @@ mod tests {
             lyrics_netease: false,
             lyrics_files: false,
             lyrics_recognize: false,
+            lyrics_timing: true,
             show_videos: true,
             language: Language::Jp,
         };
@@ -523,5 +528,15 @@ mod tests {
         assert!(missing.lyrics_recognize);
         let off = Settings { lyrics_recognize: false, ..Settings::default() };
         assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsRecognize":false"#));
+    }
+
+    #[test]
+    fn lyrics_timing_defaults_off() {
+        assert!(!Settings::default().lyrics_timing);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(!missing.lyrics_timing);
+        let on = Settings { lyrics_timing: true, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(back.lyrics_timing);
     }
 }

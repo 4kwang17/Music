@@ -42,7 +42,7 @@ pub fn align(e: &Emissions, blank: usize, star: usize, lines: &[Vec<usize>]) -> 
     }
     // States: blank, token 0, blank, token 1, …, blank.
     let states = 2 * tokens.len() + 1;
-    let label_of = |s: usize| if s % 2 == 0 { blank } else { tokens[s / 2].0 };
+    let label_of = |s: usize| if s.is_multiple_of(2) { blank } else { tokens[s / 2].0 };
     let frames = e.frames;
     if frames == 0 || tokens.len() > frames {
         return none;

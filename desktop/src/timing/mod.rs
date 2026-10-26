@@ -65,6 +65,9 @@ pub fn tokens(romanized: &str, label: impl Fn(char) -> Option<usize>) -> Vec<usi
 /// without letters taking the next line's), with the alignment's line
 /// confidences and the letters it placed.
 /// With `demucs`, the aligner hears the separated vocals; without it, the mix.
+/// (The app times through `Engine`; this is for measuring.)
+#[cfg(test)]
+#[allow(dead_code)]
 pub fn time_lines(
     mms: &mut Mms,
     demucs: Option<&mut Demucs>,

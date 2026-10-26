@@ -38,6 +38,8 @@ export function createFindLyrics(root, { onChosen, player }) {
   let songLines = [];
   /** The sync step: open or not, the taps (kept while the dialog is open), and what they were made from. */
   let syncing = false;
+  // Time automatically is running: taps wait.
+  let timing = false;
   let sync = null;
   let syncSource = "";
   let ticking = 0;
@@ -205,13 +207,36 @@ export function createFindLyrics(root, { onChosen, player }) {
     playFrom(sync.startMs());
   }
 
+  /** Time automatically: every line's time from the app's own timing (taps stay off meanwhile). */
+  async function timeAutomatically() {
+    const auto = $("find-sync-auto");
+    const tools = ["find-sync-auto", "find-sync-tap", "find-sync-undo"].map($);
+    timing = true;
+    auto.textContent = "Timing…";
+    tools.forEach((b) => (b.disabled = true));
+    status.textContent = "";
+    try {
+      const times = await invoke("time_lyrics", { trackId: track.id, lines: sync.lines().map((l) => l.text) });
+      sync.fill(times);
+      renderSyncLines();
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      timing = false;
+      auto.textContent = "Time automatically";
+      tools.forEach((b) => (b.disabled = false));
+      syncLines.focus();
+    }
+  }
+
   function tap() {
-    if (!onTheSong()) return;
+    if (timing || !onTheSong()) return;
     sync.tap(player.positionMs());
     renderSyncLines();
   }
 
   function undo() {
+    if (timing) return;
     sync.undo();
     renderSyncLines();
   }
@@ -389,6 +414,7 @@ export function createFindLyrics(root, { onChosen, player }) {
     undo();
     syncLines.focus();
   });
+  $("find-sync-auto").addEventListener("click", timeAutomatically);
   $("find-sync-play").addEventListener("click", async () => {
     if (!onTheSong()) {
       await playFrom(sync.startMs());
