@@ -355,6 +355,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
         Source::Lrclib(_) => "lrclib",
         Source::Own => "own",
         Source::Netease(_) => "netease",
+        Source::Timed => "timed",
     });
     match lyrics {
         Lyrics::Synced { lines } => {
@@ -1284,6 +1285,7 @@ mod tests {
             finder: 3,
             lrc: None,
             recognized: Some(crate::lyrics::cache::Recognition { title: Some("LOCO".into()), artist: Some("ITZY".into()), at_ms: 0, fitted: true, credited: true }),
+            timing: None,
         }
     }
 

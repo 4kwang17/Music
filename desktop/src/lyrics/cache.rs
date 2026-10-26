@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use music_core::lyrics::Lyrics;
+use music_core::lyrics::{LyricLine, Lyrics};
 use serde::{Deserialize, Serialize};
 
 use super::Source;
@@ -42,6 +42,17 @@ pub struct Entry {
     /// What Shazam heard the song as (or that it heard nothing), when asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recognized: Option<Recognition>,
+    /// Whether timing its plain lyrics on this PC was tried, and worked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TimingTry>,
+}
+
+/// A try at timing a song's plain lyrics on this PC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimingTry {
+    pub ok: bool,
+    pub at_ms: u64,
 }
 
 /// A song recognized from its audio: the name its lyrics were looked up
@@ -148,6 +159,8 @@ impl LyricsCache {
         // names that finds nothing leaves the recognized song's lyrics alone.
         let same_file = self.entries.get(path).filter(|e| (e.mtime_ms, e.size) == (mtime_ms, size));
         let recognized = same_file.and_then(|e| e.recognized.clone()).map(|r| Recognition { credited: false, ..r });
+        // A try at timing stays while the words do (a recheck finding them again).
+        let timing = same_file.filter(|e| e.lyrics == lyrics).and_then(|e| e.timing.clone());
         let keeps = !pinned && lyrics == Lyrics::None && same_file.is_some_and(|e| e.lyrics != Lyrics::None && recognized_name(e));
         if keeps {
             // Checked all the same: not looked up again until a recheck is due.
@@ -164,9 +177,48 @@ impl LyricsCache {
         if let Some(sidecars) = &self.sidecars {
             sidecars.on_record(path, &lyrics);
         }
-        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder, lrc, recognized };
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder, lrc, recognized, timing };
         self.entries.insert(path.to_path_buf(), entry);
         true
+    }
+
+    /// Whether the song's plain lyrics are waiting to be timed on this PC:
+    /// found anywhere (or the person's own), and not tried with these words.
+    pub fn needs_timing(&self, path: &Path, stamp: Option<(u64, u64)>) -> bool {
+        self.current(path, stamp).is_some_and(|e| {
+            matches!(e.lyrics, Lyrics::Plain { .. }) && (!e.pinned || e.source == Some(Source::Own)) && e.timing.is_none()
+        })
+    }
+
+    /// The song's plain lyrics, timed on this PC: synced from now on (the
+    /// person's own stay theirs, pinned).
+    pub fn record_timed(&mut self, path: &Path, lines: Vec<LyricLine>, now_ms: u64) -> bool {
+        let Some(entry) = self.entries.get_mut(path) else { return false };
+        entry.lyrics = Lyrics::Synced { lines };
+        entry.source = Some(Source::Timed);
+        entry.checked_at_ms = now_ms;
+        entry.timing = Some(TimingTry { ok: true, at_ms: now_ms });
+        if let Some(r) = entry.recognized.as_mut() {
+            r.credited = false;
+        }
+        if let Some(sidecars) = &self.sidecars {
+            sidecars.on_record(path, &entry.lyrics);
+        }
+        true
+    }
+
+    /// Timing the song's plain lyrics wasn't sure enough: they stay plain.
+    pub fn mark_timing_failed(&mut self, path: &Path, now_ms: u64) -> bool {
+        self.entries.get_mut(path).map(|e| e.timing = Some(TimingTry { ok: false, at_ms: now_ms })).is_some()
+    }
+
+    /// Songs timed on this PC, of those that are or were plain.
+    pub fn timing_counts(&self, paths: &[PathBuf]) -> (usize, usize) {
+        let entries = paths.iter().filter_map(|p| self.entries.get(p));
+        entries.fold((0, 0), |(timed, all), e| {
+            let was_plain = matches!(e.lyrics, Lyrics::Plain { .. }) || e.source == Some(Source::Timed);
+            (timed + usize::from(e.source == Some(Source::Timed)), all + usize::from(was_plain))
+        })
     }
 
     /// Store the lyrics found under the name Shazam heard the song as.
@@ -316,6 +368,7 @@ mod tests {
             finder: FINDER_VERSION,
             lrc: None,
             recognized: None,
+            timing: None,
         }
     }
 
@@ -664,5 +717,73 @@ mod tests {
         cache.record_recognized(&song, plain(), None, heard("LOCO", 1), 1);
         assert!(!cache.record(&song, Lyrics::None, None, 50, false));
         assert_eq!(cache.get(&song).unwrap().checked_at_ms, 50);
+    }
+
+    fn line(at_ms: u64, text: &str) -> music_core::lyrics::LyricLine {
+        music_core::lyrics::LyricLine { at_ms, text: text.into() }
+    }
+
+    /// A song file in `dir` with these lyrics recorded.
+    fn song_with(dir: &Path, name: &str, lyrics: Lyrics, source: Option<Source>, pinned: bool) -> (PathBuf, LyricsCache) {
+        let song = dir.join(name);
+        fs::write(&song, b"x").unwrap();
+        let mut cache = LyricsCache::load(&dir.join("c.json"));
+        cache.record(&song, lyrics, source, 0, pinned);
+        (song, cache)
+    }
+
+    #[test]
+    fn plain_lyrics_from_anywhere_need_timing_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for source in [Source::Lrclib(1), Source::Netease(2), Source::File] {
+            let (song, cache) = song_with(dir.path(), "a.flac", plain(), Some(source.clone()), false);
+            assert!(cache.needs_timing(&song, file_stamp(&song)), "{source:?}");
+        }
+        let (song, cache) = song_with(dir.path(), "own.flac", plain(), Some(Source::Own), true);
+        assert!(cache.needs_timing(&song, file_stamp(&song)), "the person's own plain lyrics too");
+        let (song, cache) = song_with(dir.path(), "chosen.flac", plain(), Some(Source::Lrclib(3)), true);
+        assert!(!cache.needs_timing(&song, file_stamp(&song)), "a pinned choice that isn't their own");
+        let synced = Lyrics::Synced { lines: vec![line(1, "a")] };
+        let (song, cache) = song_with(dir.path(), "s.flac", synced, Some(Source::Lrclib(4)), false);
+        assert!(!cache.needs_timing(&song, file_stamp(&song)));
+        let (song, cache) = song_with(dir.path(), "n.flac", Lyrics::None, None, false);
+        assert!(!cache.needs_timing(&song, file_stamp(&song)));
+    }
+
+    #[test]
+    fn timed_lyrics_are_synced_and_keep_the_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let (song, mut cache) = song_with(dir.path(), "own.flac", plain(), Some(Source::Own), true);
+        assert!(cache.record_timed(&song, vec![line(1000, "a"), line(4000, "b")], 9));
+        let entry = cache.get(&song).unwrap();
+        assert_eq!(entry.lyrics, Lyrics::Synced { lines: vec![line(1000, "a"), line(4000, "b")] });
+        assert_eq!((entry.source.clone(), entry.pinned), (Some(Source::Timed), true));
+        assert!(!cache.needs_timing(&song, file_stamp(&song)));
+        assert!(!cache.needs_check(&song, file_stamp(&song), 400 * DAY_MS));
+    }
+
+    #[test]
+    fn a_failed_timing_is_not_tried_again_while_the_lyrics_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (song, mut cache) = song_with(dir.path(), "a.flac", plain(), Some(Source::Lrclib(1)), false);
+        assert!(cache.mark_timing_failed(&song, 5));
+        assert!(!cache.needs_timing(&song, file_stamp(&song)));
+        // A recheck finds the same words: still not again.
+        cache.record(&song, plain(), Some(Source::Lrclib(1)), 6, false);
+        assert!(!cache.needs_timing(&song, file_stamp(&song)));
+        // Other words: worth a try.
+        cache.record(&song, Lyrics::Plain { text: "other words".into() }, Some(Source::Lrclib(2)), 7, false);
+        assert!(cache.needs_timing(&song, file_stamp(&song)));
+    }
+
+    #[test]
+    fn timing_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, mut cache) = song_with(dir.path(), "a.flac", plain(), Some(Source::Lrclib(1)), false);
+        let b = dir.path().join("b.flac");
+        fs::write(&b, b"x").unwrap();
+        cache.record(&b, plain(), Some(Source::Lrclib(2)), 0, false);
+        cache.record_timed(&a, vec![line(0, "w")], 1);
+        assert_eq!(cache.timing_counts(&[a, b]), (1, 2));
     }
 }

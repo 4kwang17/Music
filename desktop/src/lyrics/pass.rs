@@ -555,6 +555,7 @@ mod tests {
             finder: crate::lyrics::cache::FINDER_VERSION,
             lrc: None,
             recognized: None,
+            timing: None,
         };
         s.cache.lock().unwrap().put(tracks[0].path.clone(), pinned.clone());
         s.pass.set_library(tracks.clone());
