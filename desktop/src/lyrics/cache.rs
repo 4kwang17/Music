@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use music_core::lyrics::{LyricLine, Lyrics};
 use serde::{Deserialize, Serialize};
@@ -74,15 +74,19 @@ pub struct Recognition {
 /// A song recognized as nothing, or as a song without lyrics, is tried again after this long.
 const RECOGNIZE_AGAIN_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
+/// The file: each entry read on its own, so one this version doesn't know
+/// (written by a newer app) is kept as it is instead of failing the rest.
 #[derive(Default, Serialize, Deserialize)]
 struct CacheFile {
     version: u32,
-    entries: HashMap<PathBuf, Entry>,
+    entries: HashMap<PathBuf, serde_json::Value>,
 }
 
 pub struct LyricsCache {
     file: PathBuf,
     entries: HashMap<PathBuf, Entry>,
+    /// Entries this version can't read (a newer app's), written back as they were.
+    foreign: HashMap<PathBuf, serde_json::Value>,
     /// Whether lookups ask NetEase (its switch); what they owe it depends on that.
     netease: bool,
     /// The app's `.lrc` files, kept in step with every record.
@@ -102,14 +106,29 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
 
 impl LyricsCache {
     /// The cache stored at `file`; empty when it is missing or unreadable.
+    /// A file that can't be read (damaged, or from a newer version) is set
+    /// aside as `<name>.unreadable-<time>.json` first, never written over.
     pub fn load(file: &Path) -> LyricsCache {
-        let entries = fs::read_to_string(file)
-            .ok()
-            .and_then(|text| serde_json::from_str::<CacheFile>(&text).ok())
-            .filter(|cache| cache.version == VERSION)
-            .map(|cache| cache.entries)
-            .unwrap_or_default();
-        LyricsCache { file: file.to_path_buf(), entries, netease: true, sidecars: None }
+        let read = fs::read_to_string(file).ok();
+        let parsed = read.as_deref().and_then(|text| serde_json::from_str::<CacheFile>(text).ok()).filter(|c| c.version == VERSION);
+        if read.is_some() && parsed.is_none() {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+            let aside = file.with_extension(format!("unreadable-{stamp}.json"));
+            eprintln!("lyrics cache {} can't be read; kept as {}", file.display(), aside.display());
+            let _ = fs::rename(file, &aside);
+        }
+        let (mut entries, mut foreign) = (HashMap::new(), HashMap::new());
+        for (path, value) in parsed.map(|c| c.entries).unwrap_or_default() {
+            match serde_json::from_value::<Entry>(value.clone()) {
+                Ok(entry) => {
+                    entries.insert(path, entry);
+                }
+                Err(_) => {
+                    foreign.insert(path, value);
+                }
+            }
+        }
+        LyricsCache { file: file.to_path_buf(), entries, foreign, netease: true, sidecars: None }
     }
 
     /// Write the cache (to a temporary file, then renamed over the old one).
@@ -117,7 +136,12 @@ impl LyricsCache {
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
         }
-        let cache = CacheFile { version: VERSION, entries: self.entries.clone() };
+        let mut entries: HashMap<PathBuf, serde_json::Value> =
+            self.foreign.iter().filter(|(p, _)| !self.entries.contains_key(*p)).map(|(p, v)| (p.clone(), v.clone())).collect();
+        for (path, entry) in &self.entries {
+            entries.insert(path.clone(), serde_json::to_value(entry)?);
+        }
+        let cache = CacheFile { version: VERSION, entries };
         let tmp = self.file.with_extension("json.tmp");
         fs::write(&tmp, serde_json::to_string(&cache)?)?;
         fs::rename(&tmp, &self.file)
@@ -808,5 +832,62 @@ mod tests {
         cache.record(&song, tapped.clone(), Some(Source::Own), 3, true);
         assert!(!cache.record_timed(&song, stamp, &plain(), vec![line(1000, "a")], 4));
         assert_eq!(cache.get(&song).unwrap().lyrics, tapped);
+    }
+
+    /// The files beside `file` that a cache set aside.
+    fn set_aside(file: &Path) -> Vec<PathBuf> {
+        fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().contains(".unreadable-"))
+            .collect()
+    }
+
+    #[test]
+    fn an_entry_from_a_newer_app_is_kept_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.json");
+        let song = dir.path().join("known.flac");
+        fs::write(&song, b"x").unwrap();
+        let future = r#"{"mtimeMs":1,"size":2,"lyrics":{"kind":"hummed","notes":[1]},"source":{"Future":7},"pinned":false,"checkedAtMs":3}"#;
+        let text = format!(r#"{{"version":1,"entries":{{"C:/later.flac":{future}}}}}"#);
+        fs::write(&file, text).unwrap();
+        let mut cache = LyricsCache::load(&file);
+        assert!(set_aside(&file).is_empty(), "nothing wrong with the file");
+        cache.record(&song, plain(), Some(Source::Lrclib(1)), 5, false);
+        cache.save().unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved["entries"]["C:/later.flac"], serde_json::from_str::<serde_json::Value>(future).unwrap());
+        assert!(LyricsCache::load(&file).get(&song).is_some());
+    }
+
+    #[test]
+    fn an_unreadable_cache_is_set_aside_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.json");
+        fs::write(&file, "{ not json").unwrap();
+        let cache = LyricsCache::load(&file);
+        cache.save().unwrap();
+        let aside = set_aside(&file);
+        assert_eq!(aside.len(), 1);
+        assert_eq!(fs::read_to_string(&aside[0]).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn a_cache_from_a_newer_version_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.json");
+        fs::write(&file, r#"{"version":99,"entries":{}}"#).unwrap();
+        LyricsCache::load(&file).save().unwrap();
+        assert_eq!(set_aside(&file).len(), 1);
+    }
+
+    #[test]
+    fn no_file_is_just_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.json");
+        LyricsCache::load(&file).save().unwrap();
+        assert!(set_aside(&file).is_empty());
     }
 }
