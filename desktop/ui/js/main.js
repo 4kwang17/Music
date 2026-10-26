@@ -87,6 +87,7 @@ const state = {
     timing: false,
     timed: 0,
     timingTotal: 0,
+    timingLeft: 0,
     timingModel: null,
     checked: 0,
     total: 0,
@@ -737,6 +738,7 @@ async function loadSettings() {
     timing: loaded.lyricsTiming,
     timed: loaded.lyricsTimed,
     timingTotal: loaded.lyricsTimingTotal,
+    timingLeft: loaded.lyricsTimingLeft,
     timingModel: state.lyricsSettings.timingModel,
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
@@ -1623,16 +1625,16 @@ async function start() {
       state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
       settings.showLyricsFiles(saved, failed);
     }),
-    listen("timing-progress", ({ timed, total }) => {
-      state.lyricsSettings = { ...state.lyricsSettings, timed, timingTotal: total };
-      settings.showLyricsTiming({ timed, total, model: state.lyricsSettings.timingModel });
+    listen("timing-progress", ({ timed, total, left }) => {
+      state.lyricsSettings = { ...state.lyricsSettings, timed, timingTotal: total, timingLeft: left };
+      settings.showLyricsTiming({ timed, total, left, model: state.lyricsSettings.timingModel });
     }),
     listen("timing-model", (model) => {
       // A finished download leaves the line to the songs' count.
       const timingModel = model.state === "ready" ? null : model;
       state.lyricsSettings = { ...state.lyricsSettings, timingModel };
-      const { timed, timingTotal } = state.lyricsSettings;
-      settings.showLyricsTiming({ timed, total: timingTotal, model: timingModel });
+      const { timed, timingTotal, timingLeft } = state.lyricsSettings;
+      settings.showLyricsTiming({ timed, total: timingTotal, left: timingLeft, model: timingModel });
     }),
     listen("lyrics-recognized", ({ named, asked }) => {
       state.lyricsSettings = { ...state.lyricsSettings, recognizedNamed: named, recognizedAsked: asked };

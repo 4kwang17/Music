@@ -22,9 +22,19 @@ const FIRST_PAUSE_MS: u64 = 10 * 60 * 1000;
 const LONGEST_PAUSE_MS: u64 = 6 * 60 * 60 * 1000;
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
-/// The lines of plain lyrics that get a time (blank lines don't).
+/// The lines of plain lyrics that get a time: not blank lines, nor lines
+/// that are all brackets (`[Chorus]`), as Sync… has them.
 pub fn lines_of(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    let bracketed = |l: &str| l.starts_with('[') && l.ends_with(']') && !l[1..l.len() - 1].contains(']');
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !bracketed(l)).map(str::to_string).collect()
+}
+
+/// A song being timed: its lines, and the lyrics and file they came from.
+struct Job {
+    track: TrackInfo,
+    lines: Vec<String>,
+    lyrics: Lyrics,
+    stamp: Option<(u64, u64)>,
 }
 
 struct State {
@@ -43,7 +53,10 @@ pub struct Parts {
     pub clock: Arc<dyn Clock>,
     pub stat: Stat,
     pub on_timed: Box<dyn Fn(&Path) + Send + Sync>,
-    pub on_progress: Box<dyn Fn(usize, usize) + Send + Sync>,
+    /// Songs timed, of those that are or were plain, and still waiting.
+    pub on_progress: Box<dyn Fn(usize, usize, usize) + Send + Sync>,
+    /// Nothing to time for now (the models can be let go).
+    pub on_idle: Box<dyn Fn() + Send + Sync>,
 }
 
 struct Shared {
@@ -61,13 +74,13 @@ impl Shared {
         self.parts.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn counts(&self) -> (usize, usize) {
+    fn counts(&self) -> (usize, usize, usize) {
         let paths: Vec<_> = self.state().tracks.iter().map(|t| t.path.clone()).collect();
         self.cache().timing_counts(&paths)
     }
 
-    /// The next song to time and its lines, claimed; none while the pass should wait.
-    fn next(&self) -> Option<(TrackInfo, Vec<String>)> {
+    /// The next song to time, claimed; none while the pass should wait.
+    fn next(&self) -> Option<Job> {
         let tracks = {
             let state = self.state();
             if !state.enabled || self.parts.clock.now_ms() < state.paused_until_ms {
@@ -78,24 +91,37 @@ impl Shared {
         if !(self.parts.pass_idle)() {
             return None;
         }
-        tracks.into_iter().find_map(|t| {
-            let stamp = (self.parts.stat)(&t.path);
-            let text = {
+        tracks.into_iter().find_map(|track| {
+            // The cache first; the file is looked at only for songs waiting.
+            if !self.cache().may_need_timing(&track.path) {
+                return None;
+            }
+            let stamp = (self.parts.stat)(&track.path);
+            let lyrics = {
                 let cache = self.cache();
-                if !cache.needs_timing(&t.path, stamp) {
+                if !cache.needs_timing(&track.path, stamp) {
                     return None;
                 }
-                match cache.lyrics_now(&t.path) {
-                    Some(Lyrics::Plain { text }) => text,
-                    _ => return None,
-                }
+                cache.lyrics_now(&track.path)?
             };
-            self.parts.in_flight.begin(&t.path).then(|| (t, lines_of(&text)))
+            let Lyrics::Plain { text } = &lyrics else { return None };
+            let lines = lines_of(text);
+            self.parts.in_flight.begin(&track.path).then_some(Job { track, lines, lyrics, stamp })
         })
     }
 
+    /// Note that the job's song couldn't be timed (unless its lyrics changed meanwhile).
+    fn mark_failed(&self, job: &Job) {
+        let mut cache = self.cache();
+        if cache.lyrics_now(&job.track.path).as_ref() == Some(&job.lyrics) {
+            cache.mark_timing_failed(&job.track.path, self.parts.clock.now_ms());
+            let _ = cache.save();
+        }
+    }
+
     /// Time the song; false when the timer itself failed (nothing stored then).
-    fn handle(&self, t: &TrackInfo, lines: &[String]) -> bool {
+    fn handle(&self, job: &Job) -> bool {
+        let (t, lines) = (&job.track, &job.lines[..]);
         let answer = (self.parts.time)(&t.path, lines);
         let now = self.parts.clock.now_ms();
         let times = match answer {
@@ -109,19 +135,20 @@ impl Shared {
         if !self.state().enabled {
             return true;
         }
-        let mut cache = self.cache();
-        match times.filter(|times| times.len() == lines.len()) {
+        match times.filter(|times| times.len() == lines.len() && !lines.is_empty()) {
             Some(times) => {
                 let timed = lines.iter().zip(times).map(|(text, at_ms)| LyricLine { at_ms, text: text.clone() }).collect();
-                cache.record_timed(&t.path, timed, now);
-                let _ = cache.save();
-                drop(cache);
-                (self.parts.on_timed)(&t.path);
+                let stored = {
+                    let mut cache = self.cache();
+                    let stored = cache.record_timed(&t.path, job.stamp, &job.lyrics, timed, now);
+                    let _ = cache.save();
+                    stored
+                };
+                if stored {
+                    (self.parts.on_timed)(&t.path);
+                }
             }
-            None => {
-                cache.mark_timing_failed(&t.path, now);
-                let _ = cache.save();
-            }
+            None => self.mark_failed(job),
         }
         true
     }
@@ -159,24 +186,34 @@ impl Timer {
         self.shared.wake.notify_all();
     }
 
-    /// Songs timed on this PC, of those that are or were plain.
-    pub fn progress(&self) -> (usize, usize) {
+    /// Songs timed on this PC, of those that are or were plain, and still waiting.
+    pub fn progress(&self) -> (usize, usize, usize) {
         self.shared.counts()
     }
 }
 
 fn run(shared: &Shared) {
+    crate::model::lower_this_thread();
     loop {
         let seen = shared.state().generation;
-        let Some((t, lines)) = shared.next() else {
+        let Some(job) = shared.next() else {
+            (shared.parts.on_idle)();
             let state = shared.state();
             if state.generation == seen {
                 let _ = shared.wake.wait_timeout(state, LOOK_AGAIN).unwrap_or_else(PoisonError::into_inner);
             }
             continue;
         };
-        let ok = shared.handle(&t, &lines);
-        shared.parts.in_flight.end(&t.path);
+        // A bug while timing one song marks that song and lets it go, instead
+        // of stopping the pass with the song still claimed.
+        let ok = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.handle(&job))) {
+            Ok(ok) => ok,
+            Err(_) => {
+                shared.mark_failed(&job);
+                true
+            }
+        };
+        shared.parts.in_flight.end(&job.track.path);
         {
             let mut state = shared.state();
             if ok {
@@ -186,8 +223,8 @@ fn run(shared: &Shared) {
                 state.pause_ms = (state.pause_ms * 2).min(LONGEST_PAUSE_MS);
             }
         }
-        let (timed, all) = shared.counts();
-        (shared.parts.on_progress)(timed, all);
+        let (timed, all, left) = shared.counts();
+        (shared.parts.on_progress)(timed, all, left);
     }
 }
 
@@ -204,6 +241,7 @@ mod tests {
     use crate::lyrics::{Source, file_stamp};
 
     type Script = Mutex<VecDeque<Result<Option<Vec<u64>>, String>>>;
+    type During = Mutex<Option<Box<dyn Fn(&Mutex<LyricsCache>, &Path) + Send>>>;
 
     struct Setup {
         _dir: tempfile::TempDir,
@@ -213,6 +251,9 @@ mod tests {
         asked: Arc<Mutex<Vec<Vec<String>>>>,
         idle: Arc<AtomicBool>,
         clock: Arc<FakeClock>,
+        during: Arc<During>,
+        idle_calls: Arc<Mutex<usize>>,
+        in_flight: Arc<InFlight>,
         timer: Timer,
     }
 
@@ -228,22 +269,30 @@ mod tests {
         let idle = Arc::new(AtomicBool::new(true));
         let clock = FakeClock::new();
         let (s, a, i) = (Arc::clone(&script), Arc::clone(&asked), Arc::clone(&idle));
+        let during: Arc<During> = Arc::default();
+        let idle_calls: Arc<Mutex<usize>> = Arc::default();
+        let in_flight: Arc<InFlight> = Arc::default();
+        let (d, c, ic) = (Arc::clone(&during), Arc::clone(&cache), Arc::clone(&idle_calls));
         let timer = Timer::start(Parts {
             cache: Arc::clone(&cache),
-            time: Arc::new(move |_, lines| {
+            time: Arc::new(move |path, lines| {
                 a.lock().unwrap().push(lines.to_vec());
+                if let Some(hook) = d.lock().unwrap().as_ref() {
+                    hook(&c, path);
+                }
                 s.lock().unwrap().pop_front().unwrap_or(Ok(None))
             }),
             pass_idle: Arc::new(move || i.load(Ordering::SeqCst)),
-            in_flight: Arc::default(),
+            in_flight: Arc::clone(&in_flight),
             clock: clock.clone(),
             stat: Box::new(file_stamp),
             on_timed: Box::new(|_| {}),
-            on_progress: Box::new(|_, _| {}),
+            on_progress: Box::new(|_, _, _| {}),
+            on_idle: Box::new(move || *ic.lock().unwrap() += 1),
         });
         let track = TrackInfo { path: song.clone(), title: "T".into(), artist: None, album: None, duration_ms: Some(100_000) };
         timer.set_library(vec![track]);
-        Setup { _dir: dir, song, cache, script, asked, idle, clock, timer }
+        Setup { _dir: dir, song, cache, script, asked, idle, clock, during, idle_calls, in_flight, timer }
     }
 
     fn plain() -> Lyrics {
@@ -275,7 +324,7 @@ mod tests {
         assert_eq!(lines.iter().map(|l| (l.at_ms, l.text.as_str())).collect::<Vec<_>>(), vec![(1200, "first line"), (5000, "second line")]);
         assert_eq!(entry.source, Some(Source::Timed));
         drop(cache);
-        assert_eq!(s.timer.progress(), (1, 1));
+        assert_eq!(s.timer.progress(), (1, 1, 0));
     }
 
     #[test]
@@ -326,5 +375,42 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
             assert!(s.asked.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn section_headers_and_blank_lines_get_no_time() {
+        assert_eq!(lines_of("[Chorus]\nfirst\n\n  second  \n[00:12.00]\n(ooh)"), vec!["first", "second", "(ooh)"]);
+    }
+
+    #[test]
+    fn the_engine_lets_go_when_there_is_nothing_to_time() {
+        let s = setup(Lyrics::Synced { lines: vec![LyricLine { at_ms: 0, text: "a".into() }] }, false);
+        s.timer.set_enabled(true);
+        wait_for("an idle look", || *s.idle_calls.lock().unwrap() > 0);
+    }
+
+    #[test]
+    fn a_timing_doesnt_land_on_lyrics_chosen_meanwhile() {
+        let s = setup(plain(), false);
+        s.script.lock().unwrap().push_back(Ok(Some(vec![1200, 5000])));
+        // The person keeps their own lyrics while the song is being timed.
+        *s.during.lock().unwrap() = Some(Box::new(|cache: &Mutex<LyricsCache>, song: &Path| {
+            cache.lock().unwrap().record(song, Lyrics::Plain { text: "their own".into() }, Some(Source::Own), 1, true);
+        }));
+        s.timer.set_enabled(true);
+        wait_for("the try", || s.asked.lock().unwrap().len() == 1);
+        thread::sleep(Duration::from_millis(50));
+        let cache = s.cache.lock().unwrap();
+        assert_eq!(cache.get(&s.song).unwrap().lyrics, Lyrics::Plain { text: "their own".into() });
+    }
+
+    #[test]
+    fn a_panic_releases_the_song_and_marks_it() {
+        let s = setup(plain(), false);
+        *s.during.lock().unwrap() = Some(Box::new(|_: &Mutex<LyricsCache>, _: &Path| panic!("a bug")));
+        s.timer.set_enabled(true);
+        wait_for("the mark", || timing(&s).is_some());
+        assert_eq!(timing(&s).map(|t| t.ok), Some(false));
+        assert!(s.in_flight.begin(&s.song), "the song isn't left claimed");
     }
 }

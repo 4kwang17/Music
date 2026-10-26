@@ -440,8 +440,8 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<
         let _ = recognized_app.emit("lyrics-recognized", crate::commands::LyricsRecognized { named, asked });
     });
     let timing_app = app.clone();
-    let on_timing = Box::new(move |timed: usize, total: usize| {
-        let _ = timing_app.emit("timing-progress", crate::commands::TimingProgress { timed, total });
+    let on_timing = Box::new(move |timed: usize, total: usize, left: usize| {
+        let _ = timing_app.emit("timing-progress", crate::commands::TimingProgress { timed, total, left });
     });
     Lyricist::start(
         cache_file,
@@ -925,7 +925,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             Arc::new(|_| {}),
             Box::new(|_, _| {}),
             Box::new(|_, _| {}),
-            Box::new(|_, _| {}),
+            Box::new(|_, _, _| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
         pictures: Arc::clone(&pictures),

@@ -96,7 +96,7 @@ impl Lyricist {
         on_found: Arc<dyn Fn(&Path) + Send + Sync>,
         on_files: Box<dyn Fn(usize, usize) + Send>,
         on_recognized: Box<dyn Fn(usize, usize) + Send + Sync>,
-        on_timing: Box<dyn Fn(usize, usize) + Send + Sync>,
+        on_timing: Box<dyn Fn(usize, usize, usize) + Send + Sync>,
     ) -> Lyricist {
         let sidecars = Sidecars::new();
         let mut loaded = LyricsCache::load(cache_file);
@@ -147,12 +147,20 @@ impl Lyricist {
         let timer = Timer::start(timer::Parts {
             cache: Arc::clone(&cache),
             time: Arc::new(move |path, lines| timing.time(path, lines)),
-            pass_idle: pass.idle(),
+            // After the lookups, and never while the person's Time automatically waits.
+            pass_idle: {
+                let (lookups_done, engine) = (pass.idle(), Arc::clone(&engine));
+                Arc::new(move || lookups_done() && !engine.wanted())
+            },
             in_flight: Arc::clone(pass.in_flight()),
             clock: Arc::new(SystemClock),
             stat: Box::new(file_stamp),
             on_timed: Box::new(move |path| on_found(path)),
             on_progress: on_timing,
+            on_idle: {
+                let engine = Arc::clone(&engine);
+                Box::new(move || engine.unload())
+            },
         });
         Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass, recognizer, engine, timer }
     }

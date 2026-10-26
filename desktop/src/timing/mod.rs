@@ -11,6 +11,7 @@ pub mod timer;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use align::{LineTime, align, fill_untimed};
 use demucs::Demucs;
@@ -29,6 +30,7 @@ const MODEL_FILES: [(&str, u64, &str); 3] = [
 pub const FRAME_MS: u64 = 20;
 
 /// Where the timing models are.
+#[derive(Clone, Debug)]
 pub struct Models {
     pub vocab: PathBuf,
     pub mms: PathBuf,
@@ -78,7 +80,7 @@ pub fn time_lines(
     match demucs {
         Some(net) => {
             let (left, right) = demucs::stereo_44k(path)?;
-            time_audio(mms, Some(net), romanizer, &left, &right, lines)
+            time_audio(mms, Some(net), romanizer, left, right, lines)
         }
         None => {
             let samples = audio::samples_16k(path)?;
@@ -93,16 +95,18 @@ pub fn time_audio(
     mms: &mut Mms,
     demucs: Option<&mut Demucs>,
     romanizer: &Romanizer,
-    left: &[f32],
-    right: &[f32],
+    left: Vec<f32>,
+    right: Vec<f32>,
     lines: &[String],
 ) -> Result<(Vec<LineTime>, Vec<Vec<usize>>), String> {
     let samples = match demucs {
         Some(net) => {
-            let (left, right) = demucs::vocals(net, left, right)?;
-            vocals_16k(&left, &right)?
+            let (vocals_left, vocals_right) = demucs::vocals(net, &left, &right)?;
+            // The mix isn't needed any more: let it go before the aligner runs.
+            drop((left, right));
+            vocals_16k(&vocals_left, &vocals_right)?
         }
-        None => vocals_16k(left, right)?,
+        None => vocals_16k(&left, &right)?,
     };
     time_samples(mms, romanizer, &samples, lines)
 }
@@ -144,22 +148,66 @@ pub fn starts_ms(times: &[LineTime]) -> Vec<u64> {
         .collect()
 }
 
-/// The timing models, loaded once and kept; one song is timed at a time.
+/// Checks (or downloads) the models: `ensure_models` in the app.
+type Ensure = Box<dyn Fn(&mut dyn FnMut(u64, u64)) -> Result<Models, String> + Send + Sync>;
+
+/// The timing models: checked once, loaded while there's timing to do, one
+/// song timed at a time.
 pub struct Engine {
-    models: PathBuf,
+    ensure: Ensure,
+    verified: Mutex<Option<Models>>,
     threads: usize,
     loaded: Mutex<Option<(Mms, Demucs, Romanizer)>>,
+    /// Time automatically is waiting for (or using) the engine: the pass makes way.
+    wanted: AtomicUsize,
+}
+
+/// Held while the person's Time automatically wants the engine.
+pub struct Wanted<'a>(&'a AtomicUsize);
+
+impl Drop for Wanted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Engine {
     pub fn new(models: PathBuf) -> Engine {
-        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1));
-        Engine { models, threads, loaded: Mutex::new(None) }
+        Engine::with_ensure(Box::new(move |progress| ensure_models(&models, progress)))
     }
 
-    /// The models, downloaded first if needed.
+    pub fn with_ensure(ensure: Ensure) -> Engine {
+        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1));
+        Engine { ensure, verified: Mutex::new(None), threads, loaded: Mutex::new(None), wanted: AtomicUsize::new(0) }
+    }
+
+    /// The models, downloaded first if needed; checked once per run, one
+    /// caller at a time (a second waits, then finds them checked).
     pub fn ensure(&self, progress: &mut dyn FnMut(u64, u64)) -> Result<Models, String> {
-        ensure_models(&self.models, progress)
+        let mut verified = self.verified.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(models) = verified.as_ref() {
+            return Ok(models.clone());
+        }
+        let models = (self.ensure)(progress)?;
+        *verified = Some(models.clone());
+        Ok(models)
+    }
+
+    /// Let the loaded models go (nothing to time for now); not while in use.
+    pub fn unload(&self) {
+        if let Ok(mut loaded) = self.loaded.try_lock() {
+            *loaded = None;
+        }
+    }
+
+    /// The person wants the engine now: the background pass waits its turn.
+    pub fn want(&self) -> Wanted<'_> {
+        self.wanted.fetch_add(1, Ordering::SeqCst);
+        Wanted(&self.wanted)
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.wanted.load(Ordering::SeqCst) > 0
     }
 
     /// The lines' starts in the song at `path` (ms), or `None` when the timing
@@ -175,13 +223,21 @@ impl Engine {
         }
         let Some((mms, net, romanizer)) = loaded.as_mut() else { return Err("the timing models".into()) };
         let Ok((left, right)) = demucs::stereo_44k(path) else { return Ok(None) };
-        let (times, letters) = time_audio(mms, Some(net), romanizer, &left, &right, lines)?;
-        Ok(kept(&times, &letters).then(|| starts_ms(&times)))
+        // A song that fails once the models run is that song's problem: not timed.
+        match time_audio(mms, Some(net), romanizer, left, right, lines) {
+            Ok((times, letters)) => Ok(kept(&times, &letters).then(|| starts_ms(&times))),
+            Err(e) => {
+                eprintln!("timing {}: {e}", path.display());
+                Ok(None)
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::timing::align::LineTime;
 
@@ -227,5 +283,34 @@ mod tests {
         assert!((15_980..=16_020).contains(&mono.len()), "{}", mono.len());
         let peak = mono.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!((0.4..0.6).contains(&peak), "half of each channel: {peak}");
+    }
+
+    #[test]
+    fn the_models_are_checked_once_and_one_at_a_time() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let engine = Arc::new(Engine::with_ensure(Box::new(move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            Ok(Models { vocab: "v".into(), mms: "m".into(), demucs: "d".into() })
+        })));
+        let other = Arc::clone(&engine);
+        let racer = std::thread::spawn(move || other.ensure(&mut |_, _| {}).map(|m| m.mms));
+        assert_eq!(engine.ensure(&mut |_, _| {}).unwrap().mms, PathBuf::from("m"));
+        assert_eq!(racer.join().unwrap().unwrap(), PathBuf::from("m"));
+        engine.ensure(&mut |_, _| {}).unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_next_time() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let engine = Engine::with_ensure(Box::new(move |_| {
+            let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 { Err("offline".into()) } else { Ok(Models { vocab: "v".into(), mms: "m".into(), demucs: "d".into() }) }
+        }));
+        assert!(engine.ensure(&mut |_, _| {}).is_err());
+        assert!(engine.ensure(&mut |_, _| {}).is_ok());
     }
 }

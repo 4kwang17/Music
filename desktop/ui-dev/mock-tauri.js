@@ -176,6 +176,7 @@
     lyricsTiming,
     lyricsTimed: 9,
     lyricsTimingTotal: 23,
+    lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
     showVideos,
     language,
     lyricsChecked: 812,
@@ -493,7 +494,7 @@
       return settingsDto();
     },
     time_lyrics: async ({ lines }) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get("timingDelay") ?? 300)));
       if (params.has("timingFails")) throw "Couldn't time these lyrics confidently";
       return lines.map((_, i) => 2000 + i * 4000);
     },

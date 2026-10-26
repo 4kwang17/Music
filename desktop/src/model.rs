@@ -160,6 +160,39 @@ pub fn onnx() -> Result<ort::environment::Environment, String> {
     Ok(ENVIRONMENT.get_or_init(|| environment).clone())
 }
 
+/// Runs the calling thread below normal priority, so that long work in the
+/// background (timing lyrics) doesn't get in the way of playing music.
+pub fn lower_this_thread() {
+    #[cfg(windows)]
+    // SAFETY: the pseudo-handle of the current thread, valid for the call.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+/// ONNX Runtime's worker threads for a session, below normal priority.
+pub struct LowPriority;
+
+impl ort::environment::ThreadManager for LowPriority {
+    type Thread = std::thread::JoinHandle<()>;
+
+    fn create(&self, work: impl FnOnce() + Send + 'static) -> ort::Result<Self::Thread> {
+        std::thread::Builder::new()
+            .name("model-worker".into())
+            .spawn(move || {
+                lower_this_thread();
+                work();
+            })
+            .map_err(|e| ort::Error::new(e.to_string()))
+    }
+
+    fn join(thread: Self::Thread) -> ort::Result<()> {
+        let _ = thread.join();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

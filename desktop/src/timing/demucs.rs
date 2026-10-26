@@ -48,6 +48,11 @@ impl Demucs {
             .map_err(|e| failed(&e))?
             .with_intra_threads(threads)
             .map_err(|e| failed(&e))?
+            // Background work: its threads below normal priority, and idle threads don't spin.
+            .with_thread_manager(crate::model::LowPriority)
+            .map_err(|e| failed(&e))?
+            .with_intra_op_spinning(false)
+            .map_err(|e| failed(&e))?
             .commit_from_file(model)
             .map_err(|e| failed(&e))?;
         Ok(Demucs { session })
@@ -82,10 +87,10 @@ pub fn vocals(net: &mut dyn Net, left: &[f32], right: &[f32]) -> Result<(Vec<f32
         return Ok((Vec::new(), Vec::new()));
     }
     // Standardized by the mono mix, as `demucs.separate` does (silence stays as it is).
-    let mono = |i: usize| (left[i] + right[i]) / 2.0;
-    let mean = (0..n).map(mono).sum::<f32>() / n as f32;
-    let var = (0..n).map(|i| (mono(i) - mean).powi(2)).sum::<f32>() / (n.max(2) - 1) as f32;
-    let std = if var > 1e-12 { var.sqrt() } else { 1.0 };
+    let mono = |i: usize| (f64::from(left[i]) + f64::from(right[i])) / 2.0;
+    let mean = (0..n).map(mono).sum::<f64>() / n as f64;
+    let var = (0..n).map(|i| (mono(i) - mean).powi(2)).sum::<f64>() / (n.max(2) - 1) as f64;
+    let (mean, std) = (mean as f32, if var > 1e-12 { var.sqrt() as f32 } else { 1.0 });
     let channels = [left, right];
     let weight = weights();
     let mut sums = [vec![0f32; n], vec![0f32; n]];
@@ -126,7 +131,12 @@ pub fn vocals(net: &mut dyn Net, left: &[f32], right: &[f32]) -> Result<(Vec<f32
             total[offset + j] += weight[j];
         }
     }
-    let [l, r] = sums.map(|sum| sum.iter().zip(&total).map(|(s, w)| s / w * std + mean).collect::<Vec<f32>>());
+    // In place: a long song's vocals take no more memory than the sums.
+    for sum in &mut sums {
+        sum.iter_mut().zip(&total).for_each(|(s, w)| *s = *s / w * std + mean);
+    }
+    drop(total);
+    let [l, r] = sums;
     Ok((l, r))
 }
 

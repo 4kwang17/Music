@@ -254,6 +254,7 @@ pub struct SettingsDto {
     /// Songs timed on this PC, of those that are or were plain.
     pub lyrics_timed: usize,
     pub lyrics_timing_total: usize,
+    pub lyrics_timing_left: usize,
     pub show_videos: bool,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
@@ -266,7 +267,7 @@ pub struct SettingsDto {
 fn settings_dto(state: &AppState) -> SettingsDto {
     let progress = state.lyrics.pass.progress();
     let (named, asked) = state.lyrics.recognizer.progress();
-    let (timed, timing_total) = state.lyrics.timer.progress();
+    let (timed, timing_total, timing_left) = state.lyrics.timer.progress();
     let settings = lock(&state.settings);
     SettingsDto {
         views: settings.views.clone(),
@@ -284,6 +285,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_timing: settings.lyrics_timing,
         lyrics_timed: timed,
         lyrics_timing_total: timing_total,
+        lyrics_timing_left: timing_left,
         show_videos: settings.show_videos,
         language: settings.language,
         lyrics_checked: progress.checked,
@@ -891,6 +893,8 @@ pub struct LyricsFiles {
 pub struct TimingProgress {
     pub timed: usize,
     pub total: usize,
+    /// Still waiting to be timed.
+    pub left: usize,
 }
 
 /// The timing models' download: "downloading" (with `progress` 0–1), "ready" or "failed".
@@ -948,12 +952,20 @@ pub async fn time_lyrics(app: AppHandle, track_id: TrackId, lines: Vec<String>) 
     let engine = Arc::clone(&state.lyrics.engine);
     let events = app.clone();
     let timed = tauri::async_runtime::spawn_blocking(move || {
-        engine.ensure(&mut |done, total| {
+        // The background pass makes way until this is done.
+        let _wanted = engine.want();
+        let models = engine.ensure(&mut |done, total| {
             let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
             if done == total || done % (8 << 20) < 65_536 {
                 let _ = events.emit("timing-model", event);
             }
-        })?;
+        });
+        let (state, error) = match &models {
+            Ok(_) => ("ready", None),
+            Err(e) => ("failed", Some(e.clone())),
+        };
+        let _ = events.emit("timing-model", TimingModel { state, progress: 1.0, error });
+        models?;
         engine.time(&track.path, &lines)
     });
     match timed.await.map_err(|e| e.to_string())?? {

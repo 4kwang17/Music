@@ -41,6 +41,11 @@ impl Mms {
             .map_err(|e| failed(&e))?
             .with_intra_threads(threads)
             .map_err(|e| failed(&e))?
+            // Background work: its threads below normal priority, and idle threads don't spin.
+            .with_thread_manager(crate::model::LowPriority)
+            .map_err(|e| failed(&e))?
+            .with_intra_op_spinning(false)
+            .map_err(|e| failed(&e))?
             .commit_from_file(model)
             .map_err(|e| failed(&e))?;
         Ok(Mms { session, labels })
