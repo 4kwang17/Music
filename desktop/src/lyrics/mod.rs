@@ -21,6 +21,9 @@ use crate::aliases::{Alias, AliasBook};
 use netease::Netease;
 use sidecar::{SidecarSweep, Sidecars};
 
+use crate::recognize::shazam::{self, Shazam};
+use crate::recognize::{Parts, Recognize, Recognizer};
+
 pub use cache::{LyricsCache, file_stamp};
 pub use find::{Tried, find, without_times};
 pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, search_or_text, to_lyrics};
@@ -30,6 +33,8 @@ pub use pass::{Finder, LyricsPass, Progress};
 pub const LRCLIB: &str = "https://lrclib.net";
 /// Where synced lyrics LRCLIB lacks are looked up.
 pub const NETEASE: &str = "https://music.163.com";
+/// Shazam, for songs still without lyrics.
+pub const SHAZAM: &str = "https://amp.shazam.com";
 
 /// The app's lyrics: the cache, the services' clients, the aliases lookups
 /// try, the NetEase switch and the background pass.
@@ -43,6 +48,8 @@ pub struct Lyricist {
     pub sidecars: Arc<Sidecars>,
     pub sweep: SidecarSweep,
     pub pass: LyricsPass,
+    /// Songs still without lyrics, recognized from their audio.
+    pub recognizer: Recognizer,
 }
 
 /// Lookups on LRCLIB (and NetEase while its switch is on) with the aliases of the moment.
@@ -72,14 +79,17 @@ impl Finder for Lookup {
 }
 
 impl Lyricist {
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         cache_file: &Path,
         base_url: &str,
         netease_url: &str,
+        shazam_url: &str,
         aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
-        on_found: Box<dyn Fn(&Path) + Send>,
+        on_found: Arc<dyn Fn(&Path) + Send + Sync>,
         on_files: Box<dyn Fn(usize, usize) + Send>,
+        on_recognized: Box<dyn Fn(usize, usize) + Send + Sync>,
     ) -> Lyricist {
         let sidecars = Sidecars::new();
         let mut loaded = LyricsCache::load(cache_file);
@@ -95,15 +105,34 @@ impl Lyricist {
             aliases: Arc::clone(&aliases),
             netease_on: Arc::clone(&netease_on),
         };
+        let finder = Arc::new(finder);
+        let found = Arc::clone(&on_found);
         let pass = LyricsPass::start(
             Arc::clone(&cache),
-            Arc::new(finder),
+            finder.clone(),
             Arc::new(SystemClock),
             on_progress,
-            on_found,
+            Box::new(move |path| found(path)),
         );
         let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
-        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass }
+        let shazam = Shazam::new(shazam_url, Arc::new(SystemClock));
+        // A file that can't be decoded is a song that can't be recognized.
+        let recognize: Recognize = Arc::new(move |path| match crate::audio16k::samples_16k(path) {
+            Ok(samples) => shazam::recognize(&shazam, &samples),
+            Err(_) => Ok(None),
+        });
+        let recognizer = Recognizer::start(Parts {
+            cache: Arc::clone(&cache),
+            finder,
+            recognize,
+            pass_idle: pass.idle(),
+            in_flight: Arc::clone(pass.in_flight()),
+            clock: Arc::new(SystemClock),
+            stat: Box::new(file_stamp),
+            on_found: Box::new(move |path| on_found(path)),
+            on_progress: on_recognized,
+        });
+        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass, recognizer }
     }
 }
 

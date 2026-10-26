@@ -24,6 +24,7 @@ pub struct Peak {
 }
 
 /// A peak's corrected bin in Hz.
+#[cfg(test)]
 pub fn hz(bin: u16) -> f32 {
     f32::from(bin) * (16_000.0 / 2.0 / 1024.0 / 64.0)
 }
@@ -42,7 +43,7 @@ pub fn peaks(samples: &[f32]) -> [Vec<Peak>; 4] {
     let at = |pos: usize, k: i64| (pos as i64 + k).rem_euclid(RING as i64) as usize;
     let mag = |x: f32| x.max(1.0 / 64.0).ln() * 1477.3 + 6144.0;
     let mut buf = vec![Complex::new(0f32, 0f32); WINDOW];
-    for chunk in samples.chunks_exact(HOP) {
+    for chunk in samples.as_chunks::<HOP>().0 {
         for &s in chunk {
             ring[ring_pos] = (s * 32767.0).round().clamp(-32768.0, 32767.0);
             ring_pos = (ring_pos + 1) % WINDOW;

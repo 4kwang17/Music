@@ -841,6 +841,13 @@ pub struct LyricsFiles {
     pub failed: usize,
 }
 
+/// The recognizer's progress: songs Shazam named, of those it was asked about.
+#[derive(Clone, Serialize)]
+pub struct LyricsRecognized {
+    pub named: usize,
+    pub asked: usize,
+}
+
 /// Save lyrics as `.lrc` files beside the songs, or not. Saved at once;
 /// turning it on writes the missing files in the background.
 #[tauri::command]

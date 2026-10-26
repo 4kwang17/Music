@@ -39,7 +39,25 @@ pub struct Entry {
     /// The time and size of a `.lrc` beside the song that isn't the app's, when recorded.
     #[serde(default)]
     pub lrc: Option<(u64, u64)>,
+    /// What Shazam heard the song as (or that it heard nothing), when asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recognized: Option<Recognition>,
 }
+
+/// A song recognized from its audio: the name its lyrics were looked up
+/// under, or none when it wasn't recognized; and whether its synced lyrics
+/// were fitted to the file's timing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recognition {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub at_ms: u64,
+    pub fitted: bool,
+}
+
+/// A song recognized as nothing, or as a song without lyrics, is tried again after this long.
+const RECOGNIZE_AGAIN_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Default, Serialize, Deserialize)]
 struct CacheFile {
@@ -122,15 +140,56 @@ impl LyricsCache {
             return false;
         }
         let (mtime_ms, size) = file_stamp(path).unwrap_or((0, 0));
+        // What Shazam heard stays while the file does; a lookup under the tag
+        // names that finds nothing leaves the recognized song's lyrics alone.
+        let same_file = self.entries.get(path).filter(|e| (e.mtime_ms, e.size) == (mtime_ms, size));
+        let recognized = same_file.and_then(|e| e.recognized.clone());
+        if !pinned && lyrics == Lyrics::None && same_file.is_some_and(|e| e.lyrics != Lyrics::None && recognized_name(e)) {
+            return false;
+        }
         // Without NetEase the lookup was the LRCLIB one only: NetEase is still owed.
         let finder = if self.netease { FINDER_VERSION } else { LRCLIB_DONE };
         let lrc = sidecar::foreign_stamp(path);
         if let Some(sidecars) = &self.sidecars {
             sidecars.on_record(path, &lyrics);
         }
-        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder, lrc };
+        let entry = Entry { mtime_ms, size, lyrics, source, pinned, checked_at_ms: now_ms, finder, lrc, recognized };
         self.entries.insert(path.to_path_buf(), entry);
         true
+    }
+
+    /// Store the lyrics found under the name Shazam heard the song as.
+    pub fn record_recognized(&mut self, path: &Path, lyrics: Lyrics, source: Option<Source>, heard: Recognition, now_ms: u64) -> bool {
+        if !self.record(path, lyrics, source, now_ms, false) {
+            return false;
+        }
+        self.mark_recognized(path, heard)
+    }
+
+    /// Note what Shazam heard the song as (nothing, or a song without lyrics).
+    pub fn mark_recognized(&mut self, path: &Path, heard: Recognition) -> bool {
+        self.entries.get_mut(path).map(|e| e.recognized = Some(heard)).is_some()
+    }
+
+    /// Whether to ask Shazam what the song is: a lookup found no lyrics, the
+    /// person didn't choose that, and it wasn't asked within 30 days.
+    pub fn to_recognize(&self, path: &Path, stamp: Option<(u64, u64)>, now_ms: u64) -> bool {
+        self.current(path, stamp).is_some_and(|e| {
+            !e.pinned
+                && e.lyrics == Lyrics::None
+                && e.recognized.as_ref().is_none_or(|r| now_ms.saturating_sub(r.at_ms) >= RECOGNIZE_AGAIN_MS)
+        })
+    }
+
+    /// What Shazam heard the song as, for the file as it is now.
+    pub fn recognized(&self, path: &Path, stamp: Option<(u64, u64)>) -> Option<&Recognition> {
+        self.current(path, stamp).and_then(|e| e.recognized.as_ref())
+    }
+
+    /// Songs Shazam named, and songs it was asked about, of these.
+    pub fn recognized_counts(&self, paths: &[PathBuf]) -> (usize, usize) {
+        let marks = paths.iter().filter_map(|p| self.entries.get(p).and_then(|e| e.recognized.as_ref()));
+        marks.fold((0, 0), |(named, asked), r| (named + usize::from(r.title.is_some()), asked + 1))
     }
 
     /// Look a "none" song up again (not one the person chose, and not one
@@ -203,6 +262,8 @@ impl LyricsCache {
             Some(e) if e.pinned => false,
             // A `.lrc` from elsewhere appeared, changed or went away: it wins over the cache.
             Some(e) if e.lrc != sidecar::foreign_stamp(path) => true,
+            // Lyrics found under the name Shazam heard: the tag names would find less.
+            Some(e) if e.lyrics != Lyrics::None && recognized_name(e) => false,
             Some(e) if e.lyrics == Lyrics::None => {
                 let owes_netease = self.netease && e.finder < FINDER_VERSION;
                 e.finder < LRCLIB_DONE || owes_netease || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
@@ -212,6 +273,11 @@ impl LyricsCache {
             Some(_) => false,
         }
     }
+}
+
+/// Whether Shazam named the song.
+fn recognized_name(e: &Entry) -> bool {
+    e.recognized.as_ref().is_some_and(|r| r.title.is_some())
 }
 
 /// Plain lyrics found on LRCLIB (not chosen by the person).
@@ -238,6 +304,7 @@ mod tests {
             checked_at_ms,
             finder: FINDER_VERSION,
             lrc: None,
+            recognized: None,
         }
     }
 
@@ -497,5 +564,67 @@ mod tests {
         fs::remove_file(crate::lyrics::sidecar::path_for(&song)).unwrap();
         cache.record(&song, synced, Some(Source::Lrclib(1)), DAY_MS, false);
         assert!(!crate::lyrics::sidecar::path_for(&song).exists(), "the switch off writes nothing");
+    }
+
+    fn heard(title: &str, at_ms: u64) -> Recognition {
+        Recognition { title: Some(title.into()), artist: Some("ITZY".into()), at_ms, fitted: true }
+    }
+
+    #[test]
+    fn songs_without_lyrics_are_recognized_once_a_month() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("rip.opus");
+        fs::write(&song, b"x").unwrap();
+        let stamp = file_stamp(&song);
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        assert!(!cache.to_recognize(&song, stamp, 0), "not before the lookup");
+        cache.record(&song, Lyrics::None, None, 0, false);
+        assert!(cache.to_recognize(&song, stamp, 0));
+        assert!(cache.mark_recognized(&song, Recognition { title: None, artist: None, at_ms: 0, fitted: false }));
+        assert!(!cache.to_recognize(&song, stamp, 29 * DAY_MS));
+        assert!(cache.to_recognize(&song, stamp, 31 * DAY_MS));
+        cache.record(&song, Lyrics::None, None, 0, true);
+        assert!(!cache.to_recognize(&song, stamp, 31 * DAY_MS), "the person's choice");
+    }
+
+    #[test]
+    fn a_recheck_keeps_recognized_lyrics() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("rip.opus");
+        fs::write(&song, b"x").unwrap();
+        let stamp = file_stamp(&song);
+        let mut cache = LyricsCache::load(&dir.path().join("c.json"));
+        cache.record(&song, Lyrics::None, None, 0, false);
+        assert!(cache.record_recognized(&song, plain(), Some(Source::Lrclib(9)), heard("LOCO", 1), 1));
+        assert!(!cache.needs_check(&song, stamp, 400 * DAY_MS), "no recheck under the tag names");
+        assert!(!cache.to_recognize(&song, stamp, 400 * DAY_MS), "lyrics found: not again");
+        // Look again under the tag names finds nothing: the recognized lyrics stay.
+        assert!(!cache.record(&song, Lyrics::None, None, 2, false));
+        assert_eq!(cache.get(&song).unwrap().lyrics, plain());
+        // Better lyrics under the tag names do replace them, and the marker stays.
+        let synced = Lyrics::Synced { lines: vec![music_core::lyrics::LyricLine { at_ms: 1, text: "a".into() }] };
+        assert!(cache.record(&song, synced.clone(), Some(Source::Lrclib(10)), 3, false));
+        assert_eq!(cache.recognized(&song, stamp).and_then(|r| r.title.clone()).as_deref(), Some("LOCO"));
+    }
+
+    #[test]
+    fn the_marker_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let (song, file) = (dir.path().join("rip.opus"), dir.path().join("c.json"));
+        fs::write(&song, b"x").unwrap();
+        let mut cache = LyricsCache::load(&file);
+        cache.record(&song, Lyrics::None, None, 0, false);
+        cache.record_recognized(&song, plain(), None, heard("LOCO", 5), 5);
+        cache.save().unwrap();
+        let back = LyricsCache::load(&file);
+        assert_eq!(back.get(&song).unwrap().recognized, Some(heard("LOCO", 5)));
+    }
+
+    #[test]
+    fn an_old_cache_loads_without_it() {
+        let old = r#"{"mtimeMs":1,"size":2,"lyrics":{"kind":"none"},"source":null,"pinned":false,"checkedAtMs":3}"#;
+        let entry: Entry = serde_json::from_str(old).unwrap();
+        assert_eq!(entry.recognized, None);
+        assert!(!serde_json::to_string(&entry).unwrap().contains("recognized"), "left out while unset");
     }
 }

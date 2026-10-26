@@ -238,6 +238,15 @@ impl LyricsPass {
         self.shared.progress(&self.shared.state())
     }
 
+    /// Whether the pass has looked every song up (or is off), asked from elsewhere.
+    pub fn idle(&self) -> crate::recognize::PassIdle {
+        let shared = Arc::clone(&self.shared);
+        Arc::new(move || {
+            let state = shared.state();
+            !state.enabled || state.pending == 0
+        })
+    }
+
     /// Songs being fetched now; the app claims a song here before fetching it itself.
     pub fn in_flight(&self) -> &Arc<InFlight> {
         &self.shared.in_flight
@@ -544,6 +553,7 @@ mod tests {
             checked_at_ms: 0,
             finder: crate::lyrics::cache::FINDER_VERSION,
             lrc: None,
+            recognized: None,
         };
         s.cache.lock().unwrap().put(tracks[0].path.clone(), pinned.clone());
         s.pass.set_library(tracks.clone());

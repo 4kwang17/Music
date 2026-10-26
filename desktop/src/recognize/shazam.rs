@@ -116,10 +116,13 @@ fn same_song(a: &Hit, b: &Hit) -> bool {
     key(a) == key(b)
 }
 
+/// A recognized song, with a `(file s, original s)` pair per snippet that named it.
+pub type Recognized = Option<(Hit, Vec<(f64, f64)>)>;
+
 /// The song the snippets of `samples` are, with a `(file s, original s)` pair
 /// per snippet that named it: the song two snippets agree on, or the only one
 /// recognized. Snippets that disagree recognize nothing.
-pub fn recognize(shazam: &Shazam, samples: &[f32]) -> Result<Option<(Hit, Vec<(f64, f64)>)>, LookupError> {
+pub fn recognize(shazam: &Shazam, samples: &[f32]) -> Result<Recognized, LookupError> {
     let mut hits: Vec<(f64, Hit)> = Vec::new();
     for (start, end) in snippets(samples.len()) {
         if let Heard::Hit(hit) = shazam.identify(&samples[start..end])? {
