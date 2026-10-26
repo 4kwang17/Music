@@ -162,6 +162,11 @@ impl LyricsCache {
         }
     }
 
+    /// The song's lyrics as cached for the file as it is now.
+    pub fn lyrics_now(&self, path: &Path) -> Option<Lyrics> {
+        self.current(path, file_stamp(path)).map(|e| e.lyrics.clone())
+    }
+
     /// The app's `.lrc` files to keep in step with every record.
     pub fn set_sidecars(&mut self, sidecars: Arc<Sidecars>) {
         self.sidecars = Some(sidecars);

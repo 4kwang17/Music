@@ -8,11 +8,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
 
 use music_core::lyrics::{Lyrics, parse_lrc};
 
-use super::cache::file_stamp;
+use super::cache::{LyricsCache, file_stamp};
 use super::decode_text;
 use super::lrclib::TrackInfo;
 
@@ -158,14 +159,19 @@ impl Sidecars {
         self.enabled.load(Ordering::Relaxed)
     }
 
+    /// `save` with the song's title and artist.
+    fn save_song(&self, song: &Path, lyrics: &Lyrics) -> io::Result<Saved> {
+        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner).get(song).cloned();
+        let (title, artist) = names.map_or((None, None), |(t, a)| (Some(t), a));
+        save(song, lyrics, title.as_deref(), artist.as_deref())
+    }
+
     /// `song`'s lyrics were just recorded: keep its `.lrc` in step (while the switch is on).
     pub fn on_record(&self, song: &Path, lyrics: &Lyrics) {
         if !self.enabled() {
             return;
         }
-        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner).get(song).cloned();
-        let (title, artist) = names.map_or((None, None), |(t, a)| (Some(t), a));
-        if let Err(e) = save(song, lyrics, title.as_deref(), artist.as_deref()) {
+        if let Err(e) = self.save_song(song, lyrics) {
             self.failed.fetch_add(1, Ordering::Relaxed);
             eprintln!("lyrics file for {}: {e}", song.display());
         }
@@ -174,6 +180,96 @@ impl Sidecars {
     /// Saved and failed songs, as the last sweep counted them.
     pub fn counts(&self) -> (usize, usize) {
         (self.saved.load(Ordering::Relaxed), self.failed.load(Ordering::Relaxed))
+    }
+}
+
+/// Writes the missing or outdated `.lrc` files for the whole library, one
+/// song at a time in the background, while the switch is on.
+pub struct SidecarSweep {
+    shared: Arc<SweepShared>,
+}
+
+struct SweepShared {
+    work: Mutex<SweepWork>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct SweepWork {
+    songs: Vec<PathBuf>,
+    /// Bumped by every request; a walk that sees it change starts again.
+    asked: u64,
+}
+
+impl SidecarSweep {
+    pub fn start(
+        cache: Arc<Mutex<LyricsCache>>,
+        sidecars: Arc<Sidecars>,
+        on_done: Box<dyn Fn(usize, usize) + Send>,
+    ) -> SidecarSweep {
+        let shared = Arc::new(SweepShared { work: Mutex::new(SweepWork::default()), wake: Condvar::new() });
+        let worker = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("lyrics-files".into())
+            .spawn(move || sweep(&worker, &cache, &sidecars, on_done.as_ref()))
+            .expect("failed to start the lyrics files thread");
+        SidecarSweep { shared }
+    }
+
+    /// The library's songs (after a scan): their files are checked again.
+    pub fn set_library(&self, songs: Vec<PathBuf>) {
+        let mut work = self.shared.work.lock().unwrap_or_else(PoisonError::into_inner);
+        work.songs = songs;
+        work.asked += 1;
+        self.shared.wake.notify_all();
+    }
+
+    /// Check every song's file again (the switch was turned on).
+    pub fn restart(&self) {
+        self.shared.work.lock().unwrap_or_else(PoisonError::into_inner).asked += 1;
+        self.shared.wake.notify_all();
+    }
+}
+
+fn sweep(shared: &SweepShared, cache: &Mutex<LyricsCache>, sidecars: &Sidecars, on_done: &dyn Fn(usize, usize)) {
+    let mut done = 0u64;
+    loop {
+        let (songs, asked) = {
+            let mut work = shared.work.lock().unwrap_or_else(PoisonError::into_inner);
+            while work.asked == done || !sidecars.enabled() {
+                if work.asked != done && !sidecars.enabled() {
+                    done = work.asked;
+                }
+                work = shared.wake.wait(work).unwrap_or_else(PoisonError::into_inner);
+            }
+            (work.songs.clone(), work.asked)
+        };
+        let (mut saved, mut failed) = (0, 0);
+        let mut interrupted = false;
+        for song in &songs {
+            let asked_now = shared.work.lock().unwrap_or_else(PoisonError::into_inner).asked;
+            if asked_now != asked || !sidecars.enabled() {
+                interrupted = true;
+                break;
+            }
+            // The cache is held only to read the song's lyrics, never while writing.
+            let lyrics = cache.lock().unwrap_or_else(PoisonError::into_inner).lyrics_now(song);
+            let Some(lyrics) = lyrics.filter(|l| matches!(l, Lyrics::Synced { .. } | Lyrics::Plain { .. })) else { continue };
+            match sidecars.save_song(song, &lyrics) {
+                Ok(Saved::Written | Saved::Unchanged) => saved += 1,
+                Ok(Saved::Removed | Saved::Skipped) => {}
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("lyrics file for {}: {e}", song.display());
+                }
+            }
+        }
+        done = asked;
+        if !interrupted {
+            sidecars.saved.store(saved, Ordering::Relaxed);
+            sidecars.failed.store(failed, Ordering::Relaxed);
+            on_done(saved, failed);
+        }
     }
 }
 
@@ -291,5 +387,63 @@ mod tests {
         save(&song, &synced(), None, None).unwrap();
         assert!(matches!(read(&song), Lrc::Ours(_)));
         assert_eq!(foreign_stamp(&song), None, "the app's own file isn't foreign");
+    }
+
+    fn sweep_setup(dir: &Path) -> (Arc<Mutex<crate::lyrics::LyricsCache>>, Arc<Sidecars>, Vec<PathBuf>) {
+        let songs: Vec<PathBuf> = (1..=5).map(|i| dir.join(format!("s{i}.flac"))).collect();
+        let mut cache = crate::lyrics::LyricsCache::load(&dir.join("c.json"));
+        for (i, song) in songs.iter().enumerate() {
+            fs::write(song, b"x").unwrap();
+            let lyrics = match i {
+                1 => Lyrics::Plain { text: "plain".into() },
+                2 => Lyrics::None,
+                _ => synced(),
+            };
+            cache.record(song, lyrics, Some(crate::lyrics::Source::Lrclib(i as u64)), 1, false);
+        }
+        fs::write(path_for(&songs[3]), "[00:01.00]theirs").unwrap();
+        // The app's file for s5, different and read-only: the write fails.
+        fs::write(path_for(&songs[4]), "[re:Music Player]\nold").unwrap();
+        let mut permissions = fs::metadata(path_for(&songs[4])).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(path_for(&songs[4]), permissions).unwrap();
+        (Arc::new(Mutex::new(cache)), Sidecars::new(), songs)
+    }
+
+    fn unlock(path: &Path) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn the_sweep_writes_missing_and_changed_files_and_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, sidecars, songs) = sweep_setup(dir.path());
+        let (done, finished) = std::sync::mpsc::channel();
+        let sweep = SidecarSweep::start(cache, sidecars.clone(), Box::new(move |saved, failed| done.send((saved, failed)).unwrap()));
+        sweep.set_library(songs.clone());
+        let counts = finished.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        unlock(&path_for(&songs[4]));
+        assert_eq!(counts, (2, 1));
+        assert_eq!(sidecars.counts(), (2, 1));
+        assert!(is_ours(&fs::read_to_string(path_for(&songs[0])).unwrap()));
+        assert!(fs::read_to_string(path_for(&songs[1])).unwrap().ends_with("plain\n"));
+        assert!(!path_for(&songs[2]).exists(), "no lyrics, no file");
+        assert_eq!(fs::read_to_string(path_for(&songs[3])).unwrap(), "[00:01.00]theirs");
+    }
+
+    #[test]
+    fn a_disabled_sweep_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, sidecars, songs) = sweep_setup(dir.path());
+        sidecars.set_enabled(false);
+        let (done, finished) = std::sync::mpsc::channel();
+        let sweep = SidecarSweep::start(cache, sidecars, Box::new(move |saved, failed| done.send((saved, failed)).unwrap()));
+        sweep.set_library(songs.clone());
+        let counts = finished.recv_timeout(std::time::Duration::from_millis(300));
+        unlock(&path_for(&songs[4]));
+        assert!(counts.is_err(), "the sweep didn't run: {counts:?}");
+        assert!(!path_for(&songs[0]).exists());
     }
 }

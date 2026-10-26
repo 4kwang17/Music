@@ -19,7 +19,7 @@ use music_core::lyrics::Lyrics;
 
 use crate::aliases::{Alias, AliasBook};
 use netease::Netease;
-use sidecar::Sidecars;
+use sidecar::{SidecarSweep, Sidecars};
 
 pub use cache::{LyricsCache, file_stamp};
 pub use find::{Tried, find};
@@ -39,8 +39,9 @@ pub struct Lyricist {
     pub netease: Arc<Netease>,
     pub aliases: Arc<RwLock<AliasBook>>,
     pub netease_on: Arc<AtomicBool>,
-    /// The `.lrc` files beside the songs.
+    /// The `.lrc` files beside the songs, and the sweep that writes them.
     pub sidecars: Arc<Sidecars>,
+    pub sweep: SidecarSweep,
     pub pass: LyricsPass,
 }
 
@@ -78,6 +79,7 @@ impl Lyricist {
         aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Box<dyn Fn(&Path) + Send>,
+        on_files: Box<dyn Fn(usize, usize) + Send>,
     ) -> Lyricist {
         let sidecars = Sidecars::new();
         let mut loaded = LyricsCache::load(cache_file);
@@ -100,7 +102,8 @@ impl Lyricist {
             on_progress,
             on_found,
         );
-        Lyricist { cache, client, netease, aliases, netease_on, sidecars, pass }
+        let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
+        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass }
     }
 }
 
