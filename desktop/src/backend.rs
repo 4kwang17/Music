@@ -420,7 +420,7 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, aliases, on_progress, on_found)
+    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, aliases, on_progress, on_found)
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -848,6 +848,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         // Nothing listens there; the pass stays off in tests.
         lyrics: Lyricist::start(
             &PathBuf::new(),
+            "http://127.0.0.1:9",
             "http://127.0.0.1:9",
             Vec::new(),
             Box::new(|_| {}),

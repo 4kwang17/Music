@@ -2,6 +2,7 @@
 //! kept in the app's cache, looked up in the background.
 
 pub mod cache;
+pub mod find;
 pub mod lrclib;
 pub mod names;
 pub mod netease;
@@ -9,45 +10,59 @@ pub mod http;
 pub mod pass;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use music_core::Track;
 use music_core::lyrics::Lyrics;
 
 use crate::aliases::{Alias, AliasBook};
+use netease::Netease;
 
 pub use cache::{LyricsCache, file_stamp};
-pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, find, search_or_text, to_lyrics};
+pub use find::{Tried, find};
+pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, search_or_text, to_lyrics};
 pub use pass::{Finder, LyricsPass, Progress};
 
 /// Where lyrics are looked up.
 pub const LRCLIB: &str = "https://lrclib.net";
+/// Where synced lyrics LRCLIB lacks are looked up.
+pub const NETEASE: &str = "https://music.163.com";
 
-/// The app's lyrics: the cache, the LRCLIB client, the aliases lookups try
-/// and the background pass.
+/// The app's lyrics: the cache, the services' clients, the aliases lookups
+/// try, the NetEase switch and the background pass.
 pub struct Lyricist {
     pub cache: Arc<Mutex<LyricsCache>>,
     pub client: Arc<Lrclib>,
+    pub netease: Arc<Netease>,
     pub aliases: Arc<RwLock<AliasBook>>,
+    pub netease_on: Arc<AtomicBool>,
     pub pass: LyricsPass,
 }
 
-/// Lookups on LRCLIB with the aliases of the moment.
-pub struct LrclibFinder {
+/// Lookups on LRCLIB (and NetEase while its switch is on) with the aliases of the moment.
+pub struct Lookup {
     pub client: Arc<Lrclib>,
+    pub netease: Arc<Netease>,
     pub aliases: Arc<RwLock<AliasBook>>,
+    pub netease_on: Arc<AtomicBool>,
 }
 
-impl LrclibFinder {
+impl Lookup {
     /// The aliases now, so that no lock is held across requests.
     pub fn book(&self) -> AliasBook {
         self.aliases.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
+
+    /// NetEase, when its switch is on.
+    pub fn netease(&self) -> Option<&Netease> {
+        self.netease_on.load(Ordering::Relaxed).then_some(self.netease.as_ref())
+    }
 }
 
-impl Finder for LrclibFinder {
-    fn find(&self, t: &TrackInfo, again: bool) -> Result<(Lyrics, Option<Source>), LookupError> {
-        find(&self.client, t, &self.book(), again)
+impl Finder for Lookup {
+    fn find(&self, t: &TrackInfo, tried: Tried) -> Result<(Lyrics, Option<Source>), LookupError> {
+        find(&self.client, self.netease(), t, &self.book(), tried)
     }
 }
 
@@ -55,14 +70,22 @@ impl Lyricist {
     pub fn start(
         cache_file: &Path,
         base_url: &str,
+        netease_url: &str,
         aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Box<dyn Fn(&Path) + Send>,
     ) -> Lyricist {
         let cache = Arc::new(Mutex::new(LyricsCache::load(cache_file)));
         let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
+        let netease = Arc::new(Netease::new(netease_url, Arc::new(SystemClock)));
         let aliases = Arc::new(RwLock::new(AliasBook::new(&aliases)));
-        let finder = LrclibFinder { client: Arc::clone(&client), aliases: Arc::clone(&aliases) };
+        let netease_on = Arc::new(AtomicBool::new(true));
+        let finder = Lookup {
+            client: Arc::clone(&client),
+            netease: Arc::clone(&netease),
+            aliases: Arc::clone(&aliases),
+            netease_on: Arc::clone(&netease_on),
+        };
         let pass = LyricsPass::start(
             Arc::clone(&cache),
             Arc::new(finder),
@@ -70,7 +93,7 @@ impl Lyricist {
             on_progress,
             on_found,
         );
-        Lyricist { cache, client, aliases, pass }
+        Lyricist { cache, client, netease, aliases, netease_on, pass }
     }
 }
 
@@ -111,7 +134,10 @@ pub(crate) mod testing {
     use std::thread;
     use std::time::Duration;
 
+    use std::path::PathBuf;
+
     use super::Clock;
+    use crate::aliases::{Alias, AliasBook};
 
     /// A clock whose `sleep` returns at once and moves the time on.
     #[derive(Default)]
@@ -143,6 +169,54 @@ pub(crate) mod testing {
             self.sleeps.lock().unwrap().push(d);
             self.advance(d);
         }
+    }
+
+    pub fn track(title: &str, duration_ms: Option<u64>) -> super::TrackInfo {
+        super::TrackInfo {
+            path: PathBuf::from("Z:/does/not/exist.flac"),
+            title: title.into(),
+            artist: Some("Artist".into()),
+            album: Some("Album".into()),
+            duration_ms,
+        }
+    }
+
+    pub fn hit(id: u64, duration: f64, synced: bool) -> String {
+        let lyrics = if synced {
+            r#""plainLyrics":"A","syncedLyrics":"[00:01.00]A""#
+        } else {
+            r#""plainLyrics":"A","syncedLyrics":null"#
+        };
+        let names = r#""trackName":"Song","artistName":"Artist","albumName":"Album""#;
+        let head = format!(r#""id":{id},{names}"#);
+        format!(r#"{{{head},"duration":{duration},"instrumental":false,{lyrics}}}"#)
+    }
+
+    /// An LRCLIB entry with these names and two lines ("A", "B"), synced or not.
+    pub fn named(id: u64, title: &str, artist: &str, duration: f64, synced: bool) -> String {
+        let synced = if synced { r#""[00:01.00]A\n[00:02.00]B""# } else { "null" };
+        let names = format!(r#""trackName":"{title}","artistName":"{artist}","albumName":null"#);
+        let lyrics = format!(r#""plainLyrics":"A\nB","syncedLyrics":{synced}"#);
+        format!(r#"{{"id":{id},{names},"duration":{duration},"instrumental":false,{lyrics}}}"#)
+    }
+
+    pub fn named_track(title: &str, artist: &str, duration_ms: u64) -> super::TrackInfo {
+        super::TrackInfo { artist: Some(artist.into()), album: None, ..track(title, Some(duration_ms)) }
+    }
+
+    pub fn yorushika_book() -> AliasBook {
+        let row = |en: &str, kr: &str, jp: &str| Alias { en: Some(en.into()), kr: Some(kr.into()), jp: Some(jp.into()) };
+        AliasBook::new(&[row("Yorushika", "요루시카", "ヨルシカ"), row("Snow Country", "설국", "雪国")])
+    }
+
+    pub fn list(entries: &[String]) -> (u16, String) {
+        (200, format!("[{}]", entries.join(",")))
+    }
+
+    /// An LRCLIB entry flagged instrumental.
+    pub fn instrumental(id: u64, title: &str, artist: &str, duration: f64) -> String {
+        let names = format!(r#""trackName":"{title}","artistName":"{artist}","albumName":null"#);
+        format!(r#"{{"id":{id},{names},"duration":{duration},"instrumental":true,"plainLyrics":null,"syncedLyrics":null}}"#)
     }
 
     /// An HTTP server answering requests in order with `responses` (status,

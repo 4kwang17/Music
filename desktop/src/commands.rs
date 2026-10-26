@@ -333,6 +333,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
         Source::File => "file",
         Source::Lrclib(_) => "lrclib",
         Source::Own => "own",
+        Source::Netease(_) => "netease",
     });
     match lyrics {
         Lyrics::Synced { lines } => {
@@ -419,6 +420,7 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
     let cache = Arc::clone(&state.lyrics.cache);
     let flight = Arc::clone(state.lyrics.pass.in_flight());
     let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let netease = state.lyrics.netease_on.load(std::sync::atomic::Ordering::Relaxed).then(|| Arc::clone(&state.lyrics.netease));
     let lookup = track.clone();
     let fetched = tauri::async_runtime::spawn_blocking(move || {
         // The background pass is fetching this song already: use its answer.
@@ -426,8 +428,8 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
             flight.wait(&lookup.path, IN_FLIGHT_WAIT);
             return Ok(());
         }
-        let again = lock(&cache).tried_before(&lookup.path, file_stamp(&lookup.path));
-        let found = lyrics::find(&client, &lookup, &book, again);
+        let tried = lock(&cache).tried(&lookup.path, file_stamp(&lookup.path));
+        let found = lyrics::find(&client, netease.as_deref(), &lookup, &book, tried);
         if let Ok((found, source)) = &found {
             let mut cache = lock(&cache);
             cache.record(&lookup.path, found.clone(), source.clone(), SystemClock.now_ms(), false);

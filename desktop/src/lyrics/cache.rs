@@ -10,13 +10,14 @@ use music_core::lyrics::Lyrics;
 use serde::{Deserialize, Serialize};
 
 use super::Source;
+use super::find::Tried;
 
 /// A song whose lookup found nothing is tried again after this long.
 pub const RECHECK_NONE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const VERSION: u32 = 1;
 /// The lookup that wrote an entry; "none" found by an older one is looked up
 /// again once (it tries fewer names).
-pub const FINDER_VERSION: u32 = 2;
+pub const FINDER_VERSION: u32 = 3;
 
 /// What is known about one song's lyrics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +130,17 @@ impl LyricsCache {
         self.current(path, stamp).is_some_and(|e| !e.pinned && e.lyrics == Lyrics::None)
     }
 
+    /// How much of the lookup the song still needs (find.rs `Tried`).
+    pub fn tried(&self, path: &Path, stamp: Option<(u64, u64)>) -> Tried {
+        match self.current(path, stamp) {
+            Some(e) if !e.pinned && e.finder == 2 && (e.lyrics == Lyrics::None || is_lrclib_plain(e)) => {
+                Tried::LrclibDone { kept: e.lyrics.clone(), source: e.source.clone() }
+            }
+            Some(e) if !e.pinned && e.lyrics == Lyrics::None => Tried::Again,
+            _ => Tried::Fresh,
+        }
+    }
+
     /// Whether the song should be looked up (again).
     pub fn needs_check(&self, path: &Path, stamp: Option<(u64, u64)>, now_ms: u64) -> bool {
         match self.current(path, stamp) {
@@ -137,9 +149,16 @@ impl LyricsCache {
             Some(e) if e.lyrics == Lyrics::None => {
                 e.finder < FINDER_VERSION || now_ms.saturating_sub(e.checked_at_ms) >= RECHECK_NONE_MS
             }
+            // Plain lyrics from LRCLIB: NetEase may have them synced (once).
+            Some(e) if is_lrclib_plain(e) => e.finder < FINDER_VERSION,
             Some(_) => false,
         }
     }
+}
+
+/// Plain lyrics found on LRCLIB (not chosen by the person).
+fn is_lrclib_plain(e: &Entry) -> bool {
+    !e.pinned && matches!(e.lyrics, Lyrics::Plain { .. }) && matches!(e.source, Some(Source::Lrclib(_)))
 }
 
 #[cfg(test)]
@@ -147,6 +166,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::lyrics::find::Tried;
 
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -160,6 +180,10 @@ mod tests {
             checked_at_ms,
             finder: FINDER_VERSION,
         }
+    }
+
+    fn plain_lyrics() -> Lyrics {
+        plain()
     }
 
     fn plain() -> Lyrics {
@@ -288,5 +312,39 @@ mod tests {
         assert!(cache.needs_check(&none, Some((1, 2)), now), "put back for a check");
         assert!(cache.get(&none).is_some_and(|e| e.lyrics == Lyrics::None), "still shows no lyrics meanwhile");
         assert!(!cache.put_back(&none, Some((1, 2)), now), "already waiting for a check");
+    }
+
+    fn v2(lyrics: Lyrics, source: Option<Source>, pinned: bool) -> Entry {
+        Entry { source, pinned, finder: 2, ..entry(lyrics, (1, 2), DAY_MS) }
+    }
+
+    #[test]
+    fn v2_entries_are_checked_once_for_netease() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let (none, plain) = (PathBuf::from("a.flac"), PathBuf::from("b.flac"));
+        cache.put(none.clone(), v2(Lyrics::None, None, false));
+        cache.put(plain.clone(), v2(plain_lyrics(), Some(Source::Lrclib(1)), false));
+        for path in [&none, &plain] {
+            assert!(cache.needs_check(path, Some((1, 2)), 2 * DAY_MS), "{path:?}");
+            assert!(matches!(cache.tried(path, Some((1, 2))), Tried::LrclibDone { .. }), "{path:?}");
+        }
+        cache.put(plain.clone(), Entry { finder: FINDER_VERSION, ..v2(plain_lyrics(), Some(Source::Lrclib(1)), false) });
+        assert!(!cache.needs_check(&plain, Some((1, 2)), 2 * DAY_MS));
+        assert!(matches!(cache.tried(&PathBuf::from("new.flac"), Some((1, 2))), Tried::Fresh));
+    }
+
+    #[test]
+    fn v2_pinned_and_own_entries_are_left_alone() {
+        let mut cache = LyricsCache::load(Path::new("Z:/none.json"));
+        let rows = [
+            ("pinned.flac", v2(Lyrics::None, None, true)),
+            ("own.flac", v2(plain_lyrics(), Some(Source::Own), true)),
+            ("file.flac", v2(plain_lyrics(), Some(Source::File), false)),
+            ("synced.flac", v2(Lyrics::Synced { lines: Vec::new() }, Some(Source::Lrclib(2)), false)),
+        ];
+        for (name, e) in rows {
+            cache.put(PathBuf::from(name), e);
+            assert!(!cache.needs_check(Path::new(name), Some((1, 2)), 2 * DAY_MS), "{name}");
+        }
     }
 }

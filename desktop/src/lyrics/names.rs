@@ -229,10 +229,7 @@ impl Names {
         if let Some(aliased) = self.aliased().into_iter().find(|q| !out.contains(q)) {
             out.push(aliased);
         }
-        out.push(Query::Text(match &self.first {
-            Some(first) => format!("{first} {}", self.cleaned),
-            None => self.cleaned.clone(),
-        }));
+        out.push(Query::Text(self.text_query()));
         out
     }
 
@@ -251,6 +248,23 @@ impl Names {
             }
         }
         out
+    }
+
+    /// The free-text search: first artist and cleaned title (as the last of `searches`).
+    pub fn text_query(&self) -> String {
+        match &self.first {
+            Some(first) => format!("{first} {}", self.cleaned),
+            None => self.cleaned.clone(),
+        }
+    }
+
+    /// The best aliased search as free text ("artist title"), if the song has aliases.
+    pub fn aliased_text(&self) -> Option<String> {
+        self.aliased().into_iter().next().map(|query| match query {
+            Query::Fields { title, artist: Some(artist) } => format!("{artist} {title}"),
+            Query::Fields { title, artist: None } => title,
+            Query::Text(text) => text,
+        })
     }
 
     /// Searches through the aliases, best language first: one where both the
