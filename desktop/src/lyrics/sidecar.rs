@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError, RwLock};
 use std::thread;
 
 use music_core::lyrics::{Lyrics, parse_lrc};
@@ -43,9 +43,49 @@ pub enum Saved {
     Skipped,
 }
 
-/// The song's `.lrc`: its file name with the extension replaced.
+/// Extensions in the order that decides which of same-name songs keeps `Song.lrc`.
+const RANK: [&str; 10] = ["flac", "wav", "aiff", "m4a", "alac", "mp3", "aac", "ogg", "opus", "webm"];
+
+/// `.lrc` paths of songs that share a name with another song in their folder
+/// (set by the sweep for each library); every other song has `Stem.lrc`.
+static SHARED: LazyLock<RwLock<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Default::default);
+
+/// The song's `.lrc`: its file name with the extension replaced, or
+/// `Stem.<ext>.lrc` when another song in its folder has the same name.
 pub fn path_for(song: &Path) -> PathBuf {
+    if let Some(path) = SHARED.read().unwrap_or_else(PoisonError::into_inner).get(song) {
+        return path.clone();
+    }
     song.with_extension("lrc")
+}
+
+/// For songs sharing a folder and a name (ignoring case, as Windows does):
+/// the first by extension rank keeps `Stem.lrc`, the others get `Stem.<ext>.lrc`.
+pub fn shared_names(songs: &[PathBuf]) -> HashMap<PathBuf, PathBuf> {
+    let key = |p: &PathBuf| {
+        let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        (p.parent().map(Path::to_path_buf), stem)
+    };
+    let ext = |p: &PathBuf| p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let rank = |p: &PathBuf| (RANK.iter().position(|r| *r == ext(p)).unwrap_or(RANK.len()), ext(p), p.clone());
+    let mut groups: HashMap<_, Vec<&PathBuf>> = HashMap::new();
+    for song in songs {
+        groups.entry(key(song)).or_default().push(song);
+    }
+    let mut map = HashMap::new();
+    for mut group in groups.into_values().filter(|g| g.len() > 1) {
+        group.sort_by_key(|p| rank(p));
+        for song in group.into_iter().skip(1) {
+            let name = format!("{}.lrc", song.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            map.insert(song.clone(), song.with_file_name(name));
+        }
+    }
+    map
+}
+
+/// What `path_for` uses for songs that share a name.
+pub fn set_shared_names(map: HashMap<PathBuf, PathBuf>) {
+    *SHARED.write().unwrap_or_else(PoisonError::into_inner) = map;
 }
 
 /// Whether a `.lrc`'s text is the app's (its tag in the first lines).
@@ -565,5 +605,40 @@ mod tests {
         assert!(!text.contains("[length:"), "{text}");
         assert!(!text.contains("[ar:"), "{text}");
         assert_eq!(read_header(&text), Header { title: Some("T".into()), artist: None, length_s: None });
+    }
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn same_stem_songs_get_their_own_lrc() {
+        let map = shared_names(&paths(&["d/Song.flac", "d/Song.mp3"]));
+        assert_eq!(map, HashMap::from([(PathBuf::from("d/Song.mp3"), PathBuf::from("d/Song.mp3.lrc"))]));
+    }
+
+    #[test]
+    fn stems_compare_ignoring_case() {
+        let map = shared_names(&paths(&["d/song.FLAC", "d/Song.mp3"]));
+        assert_eq!(map.get(Path::new("d/Song.mp3")), Some(&PathBuf::from("d/Song.mp3.lrc")));
+        assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn three_share_and_one_is_unique() {
+        let map = shared_names(&paths(&["d/a.opus", "d/a.mp3", "d/a.wav", "d/b.flac", "e/a.mp3"]));
+        assert_eq!(map.get(Path::new("d/a.mp3")), Some(&PathBuf::from("d/a.mp3.lrc")));
+        assert_eq!(map.get(Path::new("d/a.opus")), Some(&PathBuf::from("d/a.opus.lrc")));
+        assert_eq!(map.len(), 2, "a.wav keeps a.lrc; b and e/a are alone: {map:?}");
+    }
+
+    #[test]
+    fn path_for_follows_the_map() {
+        let song = PathBuf::from("zz-shared-test/Song.mp3");
+        set_shared_names(HashMap::from([(song.clone(), PathBuf::from("zz-shared-test/Song.mp3.lrc"))]));
+        assert_eq!(path_for(&song), PathBuf::from("zz-shared-test/Song.mp3.lrc"));
+        assert_eq!(path_for(Path::new("zz-shared-test/Other.mp3")), PathBuf::from("zz-shared-test/Other.lrc"));
+        set_shared_names(HashMap::new());
+        assert_eq!(path_for(&song), PathBuf::from("zz-shared-test/Song.lrc"));
     }
 }
