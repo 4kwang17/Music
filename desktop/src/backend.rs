@@ -245,7 +245,8 @@ fn edit_library(
         let edited = Arc::new(edited);
         *state.library.write().unwrap_or_else(PoisonError::into_inner) = edited.clone();
         // Lyrics are looked up by title, artist and album: use the new ones.
-        let changed = ids.iter().filter_map(|&id| edited.get(id)).map(lyrics::track_info).collect();
+        let changed: Vec<TrackInfo> = ids.iter().filter_map(|&id| edited.get(id)).map(lyrics::track_info).collect();
+        state.lyrics.sidecars.set_names(&changed);
         state.lyrics.pass.update_tracks(changed);
         if let Some(engine) = lock(&state.engine).as_mut() {
             engine.swap_library(edited);
@@ -388,7 +389,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let netease = lock(&state.settings).lyrics_netease;
     state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
     lock(&state.lyrics.cache).set_netease(netease);
+    state.lyrics.sidecars.set_enabled(lock(&state.settings).lyrics_files);
     state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
+    let recognize = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_recognize };
+    state.lyrics.recognizer.set_enabled(recognize);
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
@@ -415,7 +419,7 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
             let _ = progress_app.emit("lyrics-progress", progress);
         }
     });
-    let on_found = Box::new(move |path: &Path| {
+    let on_found = Arc::new(move |path: &Path| {
         let state = found_app.state::<AppState>();
         let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(track) = library.tracks.iter().find(|t| t.path == path) {
@@ -423,7 +427,15 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, aliases: Vec<Alias>) -> Lyri
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
-    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, aliases, on_progress, on_found)
+    let files_app = app.clone();
+    let on_files = Box::new(move |saved: usize, failed: usize| {
+        let _ = files_app.emit("lyrics-files", crate::commands::LyricsFiles { saved, failed });
+    });
+    let recognized_app = app.clone();
+    let on_recognized = Box::new(move |named: usize, asked: usize| {
+        let _ = recognized_app.emit("lyrics-recognized", crate::commands::LyricsRecognized { named, asked });
+    });
+    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, lyrics::SHAZAM, aliases, on_progress, on_found, on_files, on_recognized)
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -523,7 +535,11 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         // A scan numbers the songs anew; match the playlists to them again.
         crate::playlists::reload(&state);
         let tracks = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
-        state.lyrics.pass.set_library(tracks.tracks.iter().map(lyrics::track_info).collect());
+        let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
+        state.lyrics.sidecars.set_names(&infos);
+        state.lyrics.sweep.set_library(tracks.root.clone(), infos.iter().map(|t| t.path.clone()).collect());
+        state.lyrics.recognizer.set_library(infos.clone());
+        state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
         let _ = app.emit("library-changed", ());
@@ -853,9 +869,12 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             &PathBuf::new(),
             "http://127.0.0.1:9",
             "http://127.0.0.1:9",
+            "http://127.0.0.1:9",
             Vec::new(),
             Box::new(|_| {}),
-            Box::new(|_| {}),
+            Arc::new(|_| {}),
+            Box::new(|_, _| {}),
+            Box::new(|_, _| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
         pictures: Arc::clone(&pictures),

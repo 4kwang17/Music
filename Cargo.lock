@@ -3061,6 +3061,8 @@ dependencies = [
 name = "music-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
  "icu_normalizer",
  "image",
  "lindera",
@@ -3069,6 +3071,7 @@ dependencies = [
  "percent-encoding",
  "rodio",
  "rubato",
+ "rustfft",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -3081,6 +3084,7 @@ dependencies = [
  "tempfile",
  "trash",
  "ureq",
+ "uuid",
  "windows-sys 0.61.2",
  "zip",
 ]

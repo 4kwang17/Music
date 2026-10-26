@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod aliases;
+mod audio16k;
 mod backend;
 mod commands;
 mod cutout;
@@ -14,6 +15,7 @@ mod media;
 mod model;
 mod photos;
 mod playlists;
+mod recognize;
 mod settings;
 mod textmatch;
 mod timing;
@@ -92,6 +94,8 @@ fn main() {
             commands::set_lyrics_online,
             commands::look_again_lyrics,
             commands::set_lyrics_netease,
+            commands::set_lyrics_files,
+            commands::set_lyrics_recognize,
             commands::lyrics_preview,
             commands::lyrics_queries,
             commands::own_lyrics,

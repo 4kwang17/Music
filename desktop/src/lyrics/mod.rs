@@ -8,6 +8,7 @@ pub mod names;
 pub mod netease;
 pub mod http;
 pub mod pass;
+pub mod sidecar;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,9 +19,13 @@ use music_core::lyrics::Lyrics;
 
 use crate::aliases::{Alias, AliasBook};
 use netease::Netease;
+use sidecar::{SidecarSweep, Sidecars};
+
+use crate::recognize::shazam::{self, Shazam};
+use crate::recognize::{Parts, Recognize, Recognizer};
 
 pub use cache::{LyricsCache, file_stamp};
-pub use find::{Tried, find};
+pub use find::{Tried, find, without_times};
 pub use lrclib::{Clock, Found, LookupError, Lrclib, Source, SystemClock, TrackInfo, search_or_text, to_lyrics};
 pub use pass::{Finder, LyricsPass, Progress};
 
@@ -28,6 +33,8 @@ pub use pass::{Finder, LyricsPass, Progress};
 pub const LRCLIB: &str = "https://lrclib.net";
 /// Where synced lyrics LRCLIB lacks are looked up.
 pub const NETEASE: &str = "https://music.163.com";
+/// Shazam, for songs still without lyrics.
+pub const SHAZAM: &str = "https://amp.shazam.com";
 
 /// The app's lyrics: the cache, the services' clients, the aliases lookups
 /// try, the NetEase switch and the background pass.
@@ -37,7 +44,12 @@ pub struct Lyricist {
     pub netease: Arc<Netease>,
     pub aliases: Arc<RwLock<AliasBook>>,
     pub netease_on: Arc<AtomicBool>,
+    /// The `.lrc` files beside the songs, and the sweep that writes them.
+    pub sidecars: Arc<Sidecars>,
+    pub sweep: SidecarSweep,
     pub pass: LyricsPass,
+    /// Songs still without lyrics, recognized from their audio.
+    pub recognizer: Recognizer,
 }
 
 /// Lookups on LRCLIB (and NetEase while its switch is on) with the aliases of the moment.
@@ -67,15 +79,22 @@ impl Finder for Lookup {
 }
 
 impl Lyricist {
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         cache_file: &Path,
         base_url: &str,
         netease_url: &str,
+        shazam_url: &str,
         aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
-        on_found: Box<dyn Fn(&Path) + Send>,
+        on_found: Arc<dyn Fn(&Path) + Send + Sync>,
+        on_files: Box<dyn Fn(usize, usize) + Send>,
+        on_recognized: Box<dyn Fn(usize, usize) + Send + Sync>,
     ) -> Lyricist {
-        let cache = Arc::new(Mutex::new(LyricsCache::load(cache_file)));
+        let sidecars = Sidecars::new();
+        let mut loaded = LyricsCache::load(cache_file);
+        loaded.set_sidecars(Arc::clone(&sidecars));
+        let cache = Arc::new(Mutex::new(loaded));
         let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
         let netease = Arc::new(Netease::new(netease_url, Arc::new(SystemClock)));
         let aliases = Arc::new(RwLock::new(AliasBook::new(&aliases)));
@@ -86,14 +105,34 @@ impl Lyricist {
             aliases: Arc::clone(&aliases),
             netease_on: Arc::clone(&netease_on),
         };
+        let finder = Arc::new(finder);
+        let found = Arc::clone(&on_found);
         let pass = LyricsPass::start(
             Arc::clone(&cache),
-            Arc::new(finder),
+            finder.clone(),
             Arc::new(SystemClock),
             on_progress,
-            on_found,
+            Box::new(move |path| found(path)),
         );
-        Lyricist { cache, client, netease, aliases, netease_on, pass }
+        let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
+        let shazam = Shazam::new(shazam_url, Arc::new(SystemClock));
+        // A file that can't be decoded is a song that can't be recognized.
+        let recognize: Recognize = Arc::new(move |t: &TrackInfo| match crate::audio16k::snippets_16k(&t.path, t.duration_ms) {
+            Ok(snippets) => shazam::recognize(&shazam, &snippets),
+            Err(_) => Ok(None),
+        });
+        let recognizer = Recognizer::start(Parts {
+            cache: Arc::clone(&cache),
+            finder,
+            recognize,
+            pass_idle: pass.idle(),
+            in_flight: Arc::clone(pass.in_flight()),
+            clock: Arc::new(SystemClock),
+            stat: Box::new(file_stamp),
+            on_found: Box::new(move |path| on_found(path)),
+            on_progress: on_recognized,
+        });
+        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass, recognizer }
     }
 }
 
@@ -233,6 +272,16 @@ pub(crate) mod testing {
                 let mut request = Vec::new();
                 let mut buf = [0u8; 4096];
                 while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                // A POST's body, as long as its Content-Length says.
+                let text = String::from_utf8_lossy(&request).to_lowercase();
+                let length = text.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
+                let head_len = request.windows(4).position(|w| w == b"\r\n\r\n").map_or(request.len(), |i| i + 4);
+                while length.is_some_and(|want| request.len() < head_len + want) {
                     match stream.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => request.extend_from_slice(&buf[..n]),

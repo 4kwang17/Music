@@ -171,6 +171,10 @@ pub fn apply(
                 continue;
             }
             recycled += 1;
+            // Its lyrics file goes with it, when it's the app's; the audio is gone either way.
+            if matches!(crate::lyrics::sidecar::read(&download.path), crate::lyrics::sidecar::Lrc::Ours(_)) {
+                let _ = recycle(&crate::lyrics::sidecar::path_for(&download.path));
+            }
             // The audio is gone either way; a playlist that couldn't be
             // rewritten just shows the YouTube copy as missing.
             if let Err(e) = crate::playlists::replace_song(state, download.id, song.id) {
@@ -443,5 +447,34 @@ mod tests {
         let mut library = scan(&root, None, |_, _| {});
         links::apply(&mut library, &links::load(&state.paths.video_links_file));
         library
+    }
+
+    #[test]
+    fn recycling_a_download_recycles_its_lrc() {
+        let s = setup();
+        crate::lyrics::sidecar::save(&s.audio, &music_core::lyrics::Lyrics::Plain { text: "words".into() }, &Default::default()).unwrap();
+        let lrc = crate::lyrics::sidecar::path_for(&s.audio);
+        let (bin, recycled) = bin(s.dir.path());
+        let recycle = |path: &Path| {
+            recycled.borrow_mut().push(path.to_path_buf());
+            fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        };
+        apply(&s.state, &[row(&s, s.song)], 1, &recycle);
+        assert_eq!(*recycled.borrow(), vec![s.audio.clone(), lrc.clone()]);
+    }
+
+    #[test]
+    fn someone_elses_lrc_stays_when_the_download_goes() {
+        let s = setup();
+        let lrc = crate::lyrics::sidecar::path_for(&s.audio);
+        fs::write(&lrc, "[00:01.00]theirs").unwrap();
+        let (bin, recycled) = bin(s.dir.path());
+        let recycle = |path: &Path| {
+            recycled.borrow_mut().push(path.to_path_buf());
+            fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        };
+        apply(&s.state, &[row(&s, s.song)], 1, &recycle);
+        assert_eq!(*recycled.borrow(), vec![s.audio.clone()]);
+        assert!(lrc.exists());
     }
 }

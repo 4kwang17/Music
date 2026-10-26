@@ -26,6 +26,12 @@ pub struct Settings {
     /// Also look synced lyrics up on NetEase when LRCLIB has none.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_netease: bool,
+    /// Save lyrics as `.lrc` files beside the songs.
+    #[serde(deserialize_with = "or_true")]
+    pub lyrics_files: bool,
+    /// Ask Shazam what songs still without lyrics are, then look them up by that name.
+    #[serde(deserialize_with = "or_true")]
+    pub lyrics_recognize: bool,
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
@@ -46,6 +52,8 @@ impl Default for Settings {
             lossless: false,
             lyrics_online: true,
             lyrics_netease: true,
+            lyrics_files: true,
+            lyrics_recognize: true,
             show_videos: true,
             language: Language::System,
         }
@@ -451,6 +459,8 @@ mod tests {
             lossless: true,
             lyrics_online: false,
             lyrics_netease: false,
+            lyrics_files: false,
+            lyrics_recognize: false,
             show_videos: true,
             language: Language::Jp,
         };
@@ -495,5 +505,23 @@ mod tests {
         let again: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
         assert!(!again.lyrics_netease);
         assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsNetease":false"#));
+    }
+
+    #[test]
+    fn lyrics_files_defaults_on() {
+        assert!(Settings::default().lyrics_files);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.lyrics_files);
+        let off = Settings { lyrics_files: false, ..Settings::default() };
+        assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsFiles":false"#));
+    }
+
+    #[test]
+    fn lyrics_recognize_defaults_on() {
+        assert!(Settings::default().lyrics_recognize);
+        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert!(missing.lyrics_recognize);
+        let off = Settings { lyrics_recognize: false, ..Settings::default() };
+        assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsRecognize":false"#));
     }
 }

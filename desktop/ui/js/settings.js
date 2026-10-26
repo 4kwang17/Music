@@ -58,6 +58,8 @@ export function createSettings(
     onLossless,
     onLyricsOnline,
     onLyricsNetease,
+    onLyricsFiles,
+    onLyricsRecognize,
     onLookAgain,
     onShowVideos,
     onFindGenres,
@@ -97,10 +99,19 @@ export function createSettings(
       onLyricsOnline(e.target.checked);
       $("lyrics-look-again").disabled = !e.target.checked;
       $("lyrics-netease").disabled = !e.target.checked;
+      $("lyrics-recognize").disabled = !e.target.checked;
       return;
     }
     if (e.target.id === "lyrics-netease") {
       onLyricsNetease(e.target.checked);
+      return;
+    }
+    if (e.target.id === "lyrics-files") {
+      onLyricsFiles(e.target.checked);
+      return;
+    }
+    if (e.target.id === "lyrics-recognize") {
+      onLyricsRecognize(e.target.checked);
       return;
     }
     const input = e.target.closest("input[type=radio]");
@@ -168,6 +179,20 @@ export function createSettings(
   });
 
   $("lyrics-look-again").addEventListener("click", () => onLookAgain());
+
+  /** "Saved lyrics for 386 songs", with " · Couldn't save 3" when some failed. */
+  function showLyricsFiles(saved, failed) {
+    const count = (n) => n.toLocaleString("en-US");
+    let text = saved || failed ? `Saved lyrics for ${count(saved)} ${saved === 1 ? "song" : "songs"}` : "";
+    if (failed) text += ` · Couldn't save ${count(failed)}`;
+    $("lyrics-files-count").textContent = text;
+  }
+
+  /** "Recognized 31 of 54 songs": songs Shazam named, of those it was asked about. */
+  function showLyricsRecognized(named, asked) {
+    const count = (n) => n.toLocaleString("en-US");
+    $("lyrics-recognize-count").textContent = asked ? `Recognized ${count(named)} of ${count(asked)} songs` : "";
+  }
 
   /** What Look again started: `count` songs (null: it failed; the toast says so). */
   function showLookAgain(count) {
@@ -301,6 +326,8 @@ export function createSettings(
     showCharacter,
     showLyricsProgress,
     showLookAgain,
+    showLyricsFiles,
+    showLyricsRecognized,
     showGenres,
     showGallery,
     /** The Match videos row's line (summaryText); null hides the row. */
@@ -323,7 +350,7 @@ export function createSettings(
     showGalleryBusy,
     showGalleryStatus,
     /** Open showing `views` ("cards" or "list" for each tab), `appearance`,
-     *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, netease, checked, total }) and
+     *  `sound` ({ lossless, losslessAvailable }), `lyrics` ({ online, netease, files, filesSaved, filesFailed, recognize, recognizedNamed, recognizedAsked, checked, total }) and
      *  `genres` ({ missing: songs without a genre, busy: scanning or saving }) and
      *  `gallery` (as `showGallery` takes it). */
     open(views, appearance, sound, lyrics, genres, gallery) {
@@ -338,7 +365,12 @@ export function createSettings(
       $("lyrics-online").checked = lyrics.online;
       $("lyrics-look-again").disabled = !lyrics.online;
       $("lyrics-netease").checked = lyrics.netease;
+      $("lyrics-files").checked = lyrics.files;
+      showLyricsFiles(lyrics.filesSaved ?? 0, lyrics.filesFailed ?? 0);
       $("lyrics-netease").disabled = !lyrics.online;
+      $("lyrics-recognize").checked = lyrics.recognize;
+      $("lyrics-recognize").disabled = !lyrics.online;
+      showLyricsRecognized(lyrics.recognizedNamed ?? 0, lyrics.recognizedAsked ?? 0);
       $("lyrics-look-again-status").textContent = "";
       showLyricsProgress(lyrics.checked, lyrics.total);
       showGenres(genres);

@@ -75,7 +75,18 @@ const state = {
   // How each grouped tab shows its groups: "cards" or "list" (from the settings).
   views: { albums: "cards", artists: "cards", genres: "list", playlists: "cards" },
   sound: { lossless: false, losslessAvailable: false },
-  lyricsSettings: { online: true, netease: true, checked: 0, total: 0 },
+  lyricsSettings: {
+    online: true,
+    netease: true,
+    files: true,
+    filesSaved: 0,
+    filesFailed: 0,
+    recognize: true,
+    recognizedNamed: 0,
+    recognizedAsked: 0,
+    checked: 0,
+    total: 0,
+  },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
   // The looks' picture galleries by slot (Blue Archive's lobby, Konosuba's characters), as gallery.js reads them.
@@ -240,6 +251,8 @@ const settings = createSettings(document, {
   onLossless: chooseLossless,
   onLyricsOnline: chooseLyricsOnline,
   onLyricsNetease: chooseLyricsNetease,
+  onLyricsFiles: chooseLyricsFiles,
+  onLyricsRecognize: chooseLyricsRecognize,
   onLookAgain: lookAgainForLyrics,
   onShowVideos: chooseShowVideos,
   onFindGenres: openFindGenres,
@@ -448,6 +461,26 @@ async function chooseLyricsNetease(on) {
   state.lyricsSettings = { ...state.lyricsSettings, netease: on };
   try {
     await invoke("set_lyrics_netease", { on });
+  } catch {
+    toast("Couldn't save the Lyrics setting");
+  }
+}
+
+/** The .lrc files switch in Settings: applies at once, then it's saved. */
+async function chooseLyricsFiles(on) {
+  state.lyricsSettings = { ...state.lyricsSettings, files: on };
+  try {
+    await invoke("set_lyrics_files", { on });
+  } catch {
+    toast("Couldn't save the Lyrics setting");
+  }
+}
+
+/** The Shazam switch in Settings: applies at once, then it's saved. */
+async function chooseLyricsRecognize(on) {
+  state.lyricsSettings = { ...state.lyricsSettings, recognize: on };
+  try {
+    await invoke("set_lyrics_recognize", { on });
   } catch {
     toast("Couldn't save the Lyrics setting");
   }
@@ -680,6 +713,12 @@ async function loadSettings() {
   state.lyricsSettings = {
     online: loaded.lyricsOnline,
     netease: loaded.lyricsNetease,
+    files: loaded.lyricsFiles,
+    filesSaved: loaded.lyricsFilesSaved,
+    filesFailed: loaded.lyricsFilesFailed,
+    recognize: loaded.lyricsRecognize,
+    recognizedNamed: loaded.lyricsRecognizedNamed,
+    recognizedAsked: loaded.lyricsRecognizedAsked,
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
   };
@@ -1560,6 +1599,14 @@ async function start() {
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
       coverVideos.position(positionMs, Boolean(state.player?.playing));
+    }),
+    listen("lyrics-files", ({ saved, failed }) => {
+      state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
+      settings.showLyricsFiles(saved, failed);
+    }),
+    listen("lyrics-recognized", ({ named, asked }) => {
+      state.lyricsSettings = { ...state.lyricsSettings, recognizedNamed: named, recognizedAsked: asked };
+      settings.showLyricsRecognized(named, asked);
     }),
     listen("lyrics-progress", ({ checked, total }) => {
       state.lyricsSettings = { ...state.lyricsSettings, checked, total };

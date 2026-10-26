@@ -27,6 +27,11 @@ ort = "2.0.0-rc.15"
 # Japanese readings for timing lyrics (timing/romanize.rs)
 lindera = { version = "6.2", default-features = false, features = ["embed-ipadic"] }
 rubato = "5"
+# Shazam's signature (recognize/)
+rustfft = "6"
+crc32fast = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
 # The decoded song as samples (the same rodio as core)
 rodio = { version = "0.23", default-features = false }
 
