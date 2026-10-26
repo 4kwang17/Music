@@ -187,6 +187,30 @@ impl LyricsPass {
         self.shared.wake.notify_all();
     }
 
+    /// Look these songs up again if nothing was found for them (unless the
+    /// person chose that); returns how many.
+    pub fn recheck(&self, paths: Vec<PathBuf>) -> usize {
+        let now = self.shared.clock.now_ms();
+        // Every file is looked at here, so not while holding a lock.
+        let stamped: Vec<_> = paths.into_iter().map(|p| {
+            let stamp = (self.shared.stat)(&p);
+            (p, stamp)
+        }).collect();
+        let back: Vec<PathBuf> = {
+            let mut cache = self.shared.cache();
+            stamped.into_iter().filter(|(p, stamp)| cache.put_back(p, *stamp, now)).map(|(p, _)| p).collect()
+        };
+        let count = back.len();
+        let mut state = self.shared.state();
+        state.pending = (state.pending + count).min(state.tracks.len());
+        state.priority.extend(back);
+        // Priorities are replaced as songs play: walk the library again too.
+        state.cursor = 0;
+        (self.shared.on_progress)(self.shared.progress(&state));
+        self.shared.wake.notify_all();
+        count
+    }
+
     /// Check these songs next, in this order.
     pub fn prioritize(&self, paths: Vec<PathBuf>) {
         self.shared.state().priority = paths.into();
@@ -506,6 +530,7 @@ mod tests {
             source: None,
             pinned: true,
             checked_at_ms: 0,
+            finder: crate::lyrics::cache::FINDER_VERSION,
         };
         s.cache.lock().unwrap().put(tracks[0].path.clone(), pinned.clone());
         s.pass.set_library(tracks.clone());
@@ -545,5 +570,44 @@ mod tests {
         wait_for("both checked", || s.finder.calls().len() == 2);
         assert_eq!(s.finder.calls(), vec![tracks[0].path.clone(), tracks[1].path.clone()]);
         assert_eq!(*s.finder.agains.lock().unwrap(), [true, false]);
+    }
+
+    #[test]
+    fn look_again_rechecks_only_unpinned_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = Ok((Lyrics::Plain { text: "la".into() }, Some(Source::Lrclib(1))));
+        let answers = vec![Ok((Lyrics::None, None)), plain, Ok((Lyrics::None, None))];
+        let finder = FakeFinder { answers: Mutex::new(answers), ..Default::default() };
+        let s = setup(dir.path(), finder);
+        let tracks = songs(dir.path(), &["a", "b", "c"]);
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        wait_for("3 checks", || s.pass.progress().checked == 3);
+        s.cache.lock().unwrap().record(&tracks[2].path, Lyrics::None, None, s.clock.now_ms(), true);
+        s.pass.set_enabled(false);
+
+        let paths: Vec<PathBuf> = tracks.iter().map(|t| t.path.clone()).collect();
+        assert_eq!(s.pass.recheck(paths), 1);
+        assert_eq!(s.pass.progress(), Progress { checked: 2, total: 3 });
+        s.pass.set_enabled(true);
+        wait_for("a again", || s.finder.calls().len() == 4);
+        assert_eq!(s.finder.calls()[3], tracks[0].path);
+        assert_eq!(s.finder.agains.lock().unwrap()[3], true);
+        wait_for("all checked", || s.pass.progress().checked == 3);
+    }
+
+    #[test]
+    fn look_again_twice_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = setup(dir.path(), FakeFinder::default());
+        let tracks = songs(dir.path(), &["a", "b", "c"]);
+        s.pass.set_library(tracks.clone());
+        s.pass.set_enabled(true);
+        wait_for("3 checks", || s.pass.progress().checked == 3);
+        s.pass.set_enabled(false);
+        let paths: Vec<PathBuf> = tracks.iter().map(|t| t.path.clone()).collect();
+        assert_eq!(s.pass.recheck(paths.clone()), 3);
+        assert_eq!(s.pass.recheck(paths), 0);
+        assert_eq!(s.pass.progress(), Progress { checked: 0, total: 3 });
     }
 }

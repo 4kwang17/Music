@@ -452,6 +452,7 @@
       chosenLyrics.set(trackId, chosen);
       return chosen;
     },
+    look_again_lyrics: () => 179,
     set_lyrics_online: ({ on }) => {
       lyricsOnline = on;
       return settingsDto();

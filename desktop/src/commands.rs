@@ -708,6 +708,19 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
     Ok(settings_dto(&state))
 }
 
+/// Look up every song without lyrics again (not ones the person chose
+/// "No lyrics" for); returns how many.
+#[tauri::command]
+pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let paths = backend::loaded_library(&state).tracks.iter().map(|t| t.path.clone()).collect();
+        state.lyrics.pass.recheck(paths)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Match videos: the YouTube videos to match and the matched ones.
 #[tauri::command]
 pub async fn video_match_summary(state: State<'_, AppState>) -> Result<VideoMatchSummary, String> {

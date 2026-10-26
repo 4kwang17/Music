@@ -57,6 +57,7 @@ export function createSettings(
     onAppearance,
     onLossless,
     onLyricsOnline,
+    onLookAgain,
     onShowVideos,
     onFindGenres,
     onMatchVideos,
@@ -93,6 +94,7 @@ export function createSettings(
     }
     if (e.target.id === "lyrics-online") {
       onLyricsOnline(e.target.checked);
+      $("lyrics-look-again").disabled = !e.target.checked;
       return;
     }
     const input = e.target.closest("input[type=radio]");
@@ -158,6 +160,16 @@ export function createSettings(
   backdrop.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") e.stopPropagation();
   });
+
+  $("lyrics-look-again").addEventListener("click", () => onLookAgain());
+
+  /** What Look again started: `count` songs (null: it failed; the toast says so). */
+  function showLookAgain(count) {
+    let text = "";
+    if (count === 0) text = "No songs without lyrics";
+    else if (count != null) text = `Looking again for ${formatCount(count, "song", "songs")}`;
+    $("lyrics-look-again-status").textContent = text;
+  }
 
   /** "Lyrics checked for 812 of 5,031 songs", or for all of them. */
   function showLyricsProgress(checked, total) {
@@ -282,6 +294,7 @@ export function createSettings(
     showAppearance,
     showCharacter,
     showLyricsProgress,
+    showLookAgain,
     showGenres,
     showGallery,
     /** The Match videos row's line (summaryText); null hides the row. */
@@ -317,6 +330,8 @@ export function createSettings(
       $("sound").hidden = !sound.losslessAvailable;
       $("lossless").checked = sound.lossless;
       $("lyrics-online").checked = lyrics.online;
+      $("lyrics-look-again").disabled = !lyrics.online;
+      $("lyrics-look-again-status").textContent = "";
       showLyricsProgress(lyrics.checked, lyrics.total);
       showGenres(genres);
       showGallery(gallery);

@@ -89,6 +89,7 @@ fn main() {
             commands::search_lyrics,
             commands::choose_lyrics,
             commands::set_lyrics_online,
+            commands::look_again_lyrics,
             commands::new_genre_run,
             commands::find_genre,
             commands::get_playlists,
