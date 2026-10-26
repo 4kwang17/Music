@@ -2,18 +2,19 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use music_core::lyrics::{Lyrics, parse_lrc, read_embedded};
 use serde::{Deserialize, Serialize};
 
+pub use super::http::user_agent;
+use super::http::Http;
+
 use super::names::{Names, Query, is_instrumental};
 use crate::aliases::AliasBook;
 
-/// LRCLIB asks for at most a request a second or so; the whole app shares this.
-const MIN_INTERVAL: Duration = Duration::from_millis(1000);
 /// How far a match's length may be from the song's.
 const LENGTH_TOLERANCE_S: f64 = 3.0;
 /// A result within the length counts when its title or artist is this close.
@@ -21,9 +22,6 @@ const GOOD_NAME: f64 = 0.5;
 /// A result of another length counts when its title and artist are this close.
 const OFF_LENGTH_TITLE: f64 = 0.8;
 const OFF_LENGTH_ARTIST: f64 = 0.5;
-const TIMEOUT: Duration = Duration::from_secs(15);
-/// LRCLIB answers "busy, retry in a moment" now and then.
-const BUSY_RETRY: Duration = Duration::from_secs(2);
 
 /// What a lookup needs to know about a song.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,33 +98,14 @@ impl Clock for SystemClock {
     }
 }
 
-/// How the app introduces itself to LRCLIB.
-pub fn user_agent() -> String {
-    format!("Music Player/{} (personal music player)", env!("CARGO_PKG_VERSION"))
-}
-
 /// An LRCLIB client; every request waits until a second after the previous one.
 pub struct Lrclib {
-    base: String,
-    agent: ureq::Agent,
-    clock: Arc<dyn Clock>,
-    last_request_ms: Mutex<Option<u64>>,
+    http: Http,
 }
 
 impl Lrclib {
     pub fn new(base_url: &str, clock: Arc<dyn Clock>) -> Lrclib {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .http_status_as_error(false)
-            .user_agent(user_agent())
-            .build()
-            .into();
-        Lrclib {
-            base: base_url.trim_end_matches('/').to_string(),
-            agent,
-            clock,
-            last_request_ms: Mutex::new(None),
-        }
+        Lrclib { http: Http::new(base_url, clock, Vec::new()) }
     }
 
     /// The entry matching the song exactly (LRCLIB allows ±2 s of length).
@@ -141,7 +120,7 @@ impl Lrclib {
         if let Some(ms) = t.duration_ms {
             query.push(("duration", ((ms as f64) / 1000.0).round().to_string()));
         }
-        match self.request("/api/get", &query)? {
+        match self.http.request("/api/get", &query)? {
             (404, _) => Ok(None),
             (200, body) => Ok(Some(parse(&body)?)),
             (status, _) => Err(LookupError::Server(status)),
@@ -150,7 +129,7 @@ impl Lrclib {
 
     /// One entry by its LRCLIB id.
     pub fn get_by_id(&self, id: u64) -> Result<Option<Found>, LookupError> {
-        match self.request(&format!("/api/get/{id}"), &[])? {
+        match self.http.request(&format!("/api/get/{id}"), &[])? {
             (404, _) => Ok(None),
             (200, body) => Ok(Some(parse(&body)?)),
             (status, _) => Err(LookupError::Server(status)),
@@ -169,47 +148,12 @@ impl Lrclib {
             }
             Query::Text(text) => vec![("q", text.clone())],
         };
-        match self.request("/api/search", &query)? {
+        match self.http.request("/api/search", &query)? {
             (200, body) => parse(&body),
             // A query LRCLIB refuses finds nothing; it isn't worth asking again.
             (status, _) if (400..500).contains(&status) && status != 429 => Ok(Vec::new()),
             (status, _) => Err(LookupError::Server(status)),
         }
-    }
-
-    /// A request; a "busy" answer (503, 429) is tried once more after a short wait.
-    fn request(&self, path: &str, query: &[(&str, String)]) -> Result<(u16, String), LookupError> {
-        let answer = self.send(path, query)?;
-        if matches!(answer.0, 429 | 503) {
-            self.clock.sleep(BUSY_RETRY);
-            return self.send(path, query);
-        }
-        Ok(answer)
-    }
-
-    fn send(&self, path: &str, query: &[(&str, String)]) -> Result<(u16, String), LookupError> {
-        {
-            let mut last = self.last_request_ms.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(previous) = *last {
-                let ready = previous + MIN_INTERVAL.as_millis() as u64;
-                let now = self.clock.now_ms();
-                if now < ready {
-                    self.clock.sleep(Duration::from_millis(ready - now));
-                }
-            }
-            *last = Some(self.clock.now_ms());
-        }
-        let mut request = self.agent.get(format!("{}{path}", self.base));
-        for (key, value) in query {
-            request = request.query(*key, value);
-        }
-        let mut response = request.call().map_err(|e| LookupError::Network(e.to_string()))?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| LookupError::Network(e.to_string()))?;
-        Ok((status, body))
     }
 }
 

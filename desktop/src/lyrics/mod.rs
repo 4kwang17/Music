@@ -4,6 +4,8 @@
 pub mod cache;
 pub mod lrclib;
 pub mod names;
+pub mod netease;
+pub mod http;
 pub mod pass;
 
 use std::path::Path;
