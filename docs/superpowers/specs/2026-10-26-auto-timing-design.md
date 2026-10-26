@@ -182,3 +182,41 @@ run in §5, not guessed. Starting values: line threshold −1.5 nats per letter,
   time.
 - **Binary size:** the embedded IPADIC dictionary adds tens of MB to the app. Measured in the plan; if it is too
   much, Japanese falls back to per-kana romanization (kanji dropped).
+
+## 7. Measurement, 2026-10-26 (step 1: the full mix, no separation)
+
+Sample: 30 songs that already had synced lyrics (10 Japanese, 3 of them Vocaloid; 10 Korean; 10 in Latin script),
+1,373 lines. CPU time was 16–49 s per song, about 34 s on average, with half the cores.
+
+| | Within 0.5 s | Within 1 s |
+|---|---|---|
+| All lines | 59 % | 73 % |
+| All lines, shifted −250 ms | 62 % | — |
+| Songs with a mean line confidence ≥ −2.4 (15 of 30), shifted −250 ms | 81 % | 91 % |
+
+What the numbers say:
+
+- **By line confidence,** the share within 0.5 s is:
+
+  | Line confidence | Within 0.5 s |
+  |---|---|
+  | ≥ −1.5 | 80–90 % |
+  | −3 to −1.5 | 63–75 % |
+  | below −3 | 38 % |
+
+  So the confidence separates good timing from bad.
+- **Most misses are songs that sound unlike their text:**
+  - an electronic track with processed vocals (`The Thrill`, 0 %);
+  - dense mixes;
+  - two references that are themselves wrong: `Yu, Sansan`'s lyrics are a translation (36 s off), and `Uchu Yuei` is off by 10 s throughout.
+- **Errors lean late,** with a median of about +250 ms (lines are written slightly before the voice starts), but a fixed
+  shift barely helps.
+
+Decision under §5: below 70 % overall, so step 1 alone is not enough to time the whole library. Two ways on:
+
+- **Step 2 (recommended):** HTDemucs vocal separation before MMS (`htdemucs.onnx`, 85 MB, MIT). It is the stage the
+  published comparisons and PotLyrics credit for most of the accuracy. Expect about +40–70 s of CPU per song. Then
+  measure again on the same 30 songs.
+- **Ship step 1 gated:** keep only songs with a mean confidence ≥ −2.4 and shift −250 ms. That times about half the
+  songs at 81 % within 0.5 s; the rest stay plain.
+
