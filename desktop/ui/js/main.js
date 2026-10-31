@@ -1,6 +1,6 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, setVideoBase, videoUrl } from "./api.js";
+import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
 import { createAliasDialog } from "./aliasdialog.js";
@@ -276,7 +276,7 @@ const settings = createSettings(document, {
 
 const coverVideos = createCoverVideos(
   [$("np-cover").parentElement, $("lv-video")],
-  videoUrl,
+  (id) => state.tracksById.get(id)?.videoUrl ?? videoUrl(id),
 );
 
 /** The playing song's video, or its cover. */
@@ -720,7 +720,6 @@ async function loadSettings() {
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
   };
-  setVideoBase(loaded.videoBase);
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
   settings.showGeminiKey(loaded.geminiKeySaved);

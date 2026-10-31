@@ -79,8 +79,6 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The YouTube tab: its tools and download queue (youtube/).
     pub youtube: Arc<YouTube>,
-    /// Where songs' videos are served, when not over the `artwork` scheme (video.rs).
-    pub video_base: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -100,6 +98,8 @@ pub struct TrackDto {
     pub folder: String,
     /// Whether a video plays in place of its cover (video.rs).
     pub has_video: bool,
+    /// The video's own file, where the window plays it from there (video.rs).
+    pub video_url: Option<String>,
     /// The video's time at the song's start (a matched video; 0 beside its song).
     pub video_offset_ms: i64,
     /// The YouTube video it was downloaded from (`[<id>]` in its file name).
@@ -122,6 +122,7 @@ impl From<&Track> for TrackDto {
             file: file_name(&track.path),
             folder: track.folder.clone(),
             has_video: track.video.is_some(),
+            video_url: track.video.as_deref().and_then(crate::video::file_url),
             video_offset_ms: track.video_offset_ms,
             // A song matched to a YouTube video counts as that video In library.
             youtube_id: crate::youtube::jobs::youtube_id(&track.path)
@@ -374,8 +375,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
         youtube,
-        video_base: start_video_server(app),
     });
+    crate::video::allow_local_files(app);
     let state = app.state::<AppState>();
     let netease = lock(&state.settings).lyrics_netease;
     state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
@@ -400,18 +401,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 struct LyricsProgress {
     checked: usize,
     total: usize,
-}
-
-/// The local video server where the window needs one (video.rs); without it a
-/// song just shows its cover.
-fn start_video_server(app: &AppHandle) -> Option<String> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let app = app.clone();
-    crate::video::serve_locally(move || loaded_library(&app.state::<AppState>()))
-        .inspect_err(|e| eprintln!("video server: {e}"))
-        .ok()
 }
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
@@ -941,7 +930,6 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             };
             Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent), Box::new(|| None)))
         },
-        video_base: None,
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

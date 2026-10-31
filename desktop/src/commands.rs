@@ -255,8 +255,6 @@ pub struct SettingsDto {
     pub show_videos: bool,
     /// Whether a Gemini key is saved (the key itself stays out of the window).
     pub gemini_key_saved: bool,
-    /// Where songs' videos are served, when not over the `artwork` scheme.
-    pub video_base: Option<String>,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
@@ -289,7 +287,6 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_timing_left: timing_left,
         show_videos: settings.show_videos,
         gemini_key_saved: !settings.gemini_key.is_empty(),
-        video_base: state.video_base.clone(),
         language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,

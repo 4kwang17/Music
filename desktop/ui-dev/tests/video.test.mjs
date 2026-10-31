@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { showsWords } from "../../ui/js/lyrics.js";
-import { seekTarget, shouldPlay } from "../../ui/js/video.js";
+import { seekLead, seekTarget, shouldPlay } from "../../ui/js/video.js";
 
-test("the video is nudged only when it drifts more than a quarter second", () => {
-  assert.equal(seekTarget(10, 10200, false), null);
-  assert.equal(seekTarget(10, 9800, false), null);
-  assert.equal(seekTarget(10, 10300, false), 10.3);
-  assert.equal(seekTarget(10, 9600, false), 9.6);
+test("the video is nudged only when it drifts more than half a second", () => {
+  assert.equal(seekTarget(10, 10400, false), null);
+  assert.equal(seekTarget(10, 9600, false), null);
+  assert.equal(seekTarget(10, 10600, false), 10.6);
+  assert.equal(seekTarget(10, 9400, false), 9.4);
   assert.equal(seekTarget(0, 95000, false), 95);
   assert.equal(seekTarget(95, 95000, false), null);
 });
@@ -19,6 +19,24 @@ test("a video still seeking isn't sent elsewhere unless the song jumped", () => 
   assert.equal(seekTarget(10, 11900, true), null);
   // A seek in the song while the video seeks: follow it.
   assert.equal(seekTarget(10, 30000, true), 30);
+});
+
+test("a seek aims ahead of the song by how long the last one took", () => {
+  assert.equal(seekTarget(10, 30000, false, 0, Infinity, 0.5), 30.5);
+  // Close enough: no seek, whatever the lead.
+  assert.equal(seekTarget(30, 30000, false, 0, Infinity, 0.5), null);
+  // Never past the video's end.
+  assert.equal(seekTarget(10, 30000, false, 0, 30.2, 0.5), 30.2);
+  assert.equal(seekLead(400), 0.4);
+  assert.equal(seekLead(60000), 5);
+});
+
+test("a 4K seek landing behind the song isn't sent off again while it settles", () => {
+  // It took 0.7 s, so it landed 0.7 s behind: more than a playing video may drift.
+  assert.equal(seekTarget(30, 30700, false), 30.7);
+  assert.equal(seekTarget(30, 30700, true), null);
+  // A jump in the song still moves it.
+  assert.equal(seekTarget(30, 60000, true), 60);
 });
 
 test("a matched video follows the song shifted by its offset, kept inside the video", () => {

@@ -2,26 +2,19 @@
 //! in byte ranges so `<video>` can seek through files of any size without the
 //! app reading them whole.
 //!
-//! WebKitGTK won't play a video from a custom scheme, so on Linux they come from
-//! a server on this computer instead (`serve_locally`).
+//! WebKitGTK won't play a video from a custom scheme, and over HTTP it copies the
+//! whole file to disk as it plays, so on Linux the window plays the file itself.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use music_core::Library;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use tauri::http::Response;
 
 /// The most bytes one response carries; the window asks again for more.
 pub const CHUNK: u64 = 4 * 1024 * 1024;
-/// The most bytes of a request `serve_locally` reads.
-const MAX_REQUEST: u64 = 16 * 1024;
-/// How long `serve_locally` waits for a request.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The response for `/video/<track id>` (the window's address arrives
 /// percent-encoded), or None for other addresses. `range` is the request's
@@ -100,77 +93,27 @@ fn serve(file: &Path, range: Option<&str>) -> Option<Response<Vec<u8>>> {
     builder.body(body).ok()
 }
 
-/// Serve songs' videos over HTTP on this computer, returning the address they
-/// go under (a track's id follows it). The address holds a random token, so only
-/// this window can reach the library.
-pub fn serve_locally(library: impl Fn() -> Arc<Library> + Send + Sync + 'static) -> io::Result<String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let port = listener.local_addr()?.port();
-    let prefix = format!("/{}/video/", uuid::Uuid::new_v4().simple());
-    let base = format!("http://127.0.0.1:{port}{prefix}");
-    let (library, prefix) = (Arc::new(library), Arc::new(prefix));
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let (library, prefix) = (library.clone(), prefix.clone());
-            // Errors here are mostly the window moving on from a video mid-answer.
-            std::thread::spawn(move || answer(stream, &prefix, &*library));
+/// The address of a video's own file, on Linux, or None elsewhere.
+pub fn file_url(file: &Path) -> Option<String> {
+    const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+    cfg!(target_os = "linux").then(|| format!("file://{}", utf8_percent_encode(&file.to_string_lossy(), PATH)))
+}
+
+/// Let the window's page play local files, which it otherwise may not.
+#[cfg(target_os = "linux")]
+pub fn allow_local_files(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
+    let Some(window) = app.get_webview_window("main") else { return };
+    let _ = window.with_webview(|webview| {
+        if let Some(manager) = webview.inner().web_context().and_then(|context| context.security_manager()) {
+            manager.register_uri_scheme_as_local("tauri");
         }
     });
-    Ok(base)
 }
 
-/// A request's first line and its `Range` header.
-fn read_request(stream: &TcpStream) -> io::Result<(String, Option<String>)> {
-    let mut reader = BufReader::new(stream.take(MAX_REQUEST));
-    let mut request = String::new();
-    reader.read_line(&mut request)?;
-    let mut range = None;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
-            return Ok((request, range));
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("range") {
-                range = Some(value.trim().to_string());
-            }
-        }
-    }
-}
-
-/// Answer one request, then close. Unlike `serve`, a range comes whole:
-/// WebKitGTK takes the end of an answer for the end of the video.
-fn answer(mut stream: TcpStream, prefix: &str, library: &dyn Fn() -> Arc<Library>) -> io::Result<()> {
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
-    let (request, range) = read_request(&stream)?;
-    let id = request
-        .strip_prefix("GET ")
-        .and_then(|rest| rest.split(' ').next())
-        .and_then(|target| target.strip_prefix(prefix))
-        .and_then(|id| id.parse().ok());
-    let file = id.and_then(|id| library().get(id).and_then(|track| track.video.clone()));
-    let Some(mut opened) = file.as_ref().and_then(|file| File::open(file).ok()) else {
-        return write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    };
-    let len = opened.metadata()?.len();
-    let (status, content_range, start, count) = match range.as_deref() {
-        None => ("200 OK", String::new(), 0, len),
-        Some(range) => match requested(range, len) {
-            Some((start, end)) => {
-                ("206 Partial Content", format!("Content-Range: bytes {start}-{end}/{len}\r\n"), start, end - start + 1)
-            }
-            None => ("416 Range Not Satisfiable", format!("Content-Range: bytes */{len}\r\n"), 0, 0),
-        },
-    };
-    let kind = content_type(file.as_deref().unwrap_or(Path::new("")));
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache\r\n{content_range}Content-Length: {count}\r\nConnection: close\r\n\r\n"
-    )?;
-    opened.seek(SeekFrom::Start(start))?;
-    io::copy(&mut opened.take(count), &mut stream)?;
-    Ok(())
-}
+#[cfg(not(target_os = "linux"))]
+pub fn allow_local_files(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
 mod tests {
@@ -283,67 +226,13 @@ mod tests {
         assert!(video_response(&library_with(None), "/artist/x", None).is_none());
     }
 
-    /// The answer to a request with these extra header lines: head and body.
-    fn ask(address: &str, target: &str, headers: &str) -> (String, Vec<u8>) {
-        let mut stream = TcpStream::connect(address).unwrap();
-        write!(stream, "GET {target} HTTP/1.1\r\nHost: x\r\n{headers}\r\n").unwrap();
-        let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).unwrap();
-        let split = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-        (String::from_utf8(answer[..split].to_vec()).unwrap(), answer[split + 4..].to_vec())
-    }
-
-    /// A local server for `video`: its host and port, and the path a track's id follows.
-    fn local_server(video: Option<PathBuf>) -> (String, String) {
-        let library = Arc::new(library_with(video));
-        let base = serve_locally(move || library.clone()).unwrap();
-        let rest = base.strip_prefix("http://").unwrap();
-        let split = rest.find('/').unwrap();
-        (rest[..split].to_string(), rest[split..].to_string())
-    }
-
     #[test]
-    fn the_local_server_sends_a_range_past_the_chunk_size_whole() {
-        let dir = tempfile::tempdir().unwrap();
-        let len = CHUNK as usize + 1000;
-        let path = file_of(dir.path(), "a.video.mp4", len);
-        let (address, prefix) = local_server(Some(path.clone()));
-        let (head, body) = ask(&address, &format!("{prefix}0"), "range: bytes=10-\r\n");
-        assert!(head.starts_with("HTTP/1.1 206"), "{head}");
-        assert!(head.contains(&format!("Content-Range: bytes 10-{}/{len}", len - 1)), "{head}");
-        assert!(head.contains("Content-Type: video/mp4"), "{head}");
-        assert_eq!(body, fs::read(path).unwrap()[10..]);
-    }
-
-    #[test]
-    fn the_local_server_sends_a_whole_file_without_a_range() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = file_of(dir.path(), "a.video.webm", 1000);
-        let (address, prefix) = local_server(Some(path.clone()));
-        let (head, body) = ask(&address, &format!("{prefix}0"), "");
-        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-        assert_eq!(body, fs::read(path).unwrap());
-    }
-
-    #[test]
-    fn the_local_server_refuses_a_bad_range() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = file_of(dir.path(), "a.video.webm", 1000);
-        let (address, prefix) = local_server(Some(path));
-        let (head, body) = ask(&address, &format!("{prefix}0"), "Range: bytes=5000-\r\n");
-        assert!(head.starts_with("HTTP/1.1 416"), "{head}");
-        assert!(head.contains("Content-Range: bytes */1000"), "{head}");
-        assert!(body.is_empty());
-    }
-
-    #[test]
-    fn the_local_server_needs_its_token_and_a_known_video() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = file_of(dir.path(), "a.video.webm", 1000);
-        let (address, prefix) = local_server(Some(path));
-        assert!(ask(&address, "/video/0", "").0.starts_with("HTTP/1.1 404"));
-        assert!(ask(&address, "/00000000000000000000000000000000/video/0", "").0.starts_with("HTTP/1.1 404"));
-        assert!(ask(&address, &format!("{prefix}7"), "").0.starts_with("HTTP/1.1 404"));
-        assert!(ask(&address, &format!("{prefix}x"), "").0.starts_with("HTTP/1.1 404"));
+    fn a_files_address_is_encoded_for_any_name() {
+        if cfg!(target_os = "linux") {
+            let url = file_url(Path::new("/m/a #1? 100% 歌.video.mp4")).unwrap();
+            assert_eq!(url, "file:///m/a%20%231%3F%20100%25%20%E6%AD%8C.video.mp4");
+        } else {
+            assert_eq!(file_url(Path::new("/m/a.mp4")), None);
+        }
     }
 }

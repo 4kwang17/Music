@@ -3,23 +3,39 @@
 // (the sound is always the audio file, through the engine).
 
 /** How far the video may drift from the song before it's moved, in seconds. */
-const DRIFT = 0.25;
+const DRIFT = 0.5;
 /**
  * While a video is still seeking (a 4K one can take a while), how far the song
  * must be from where it's going before it's sent elsewhere: seeking again
  * for small drift would restart the seek each time and freeze the video.
  */
 const SEEKING_DRIFT = 2.5;
+/** How far ahead of the song to aim before a video's seeks have been timed, in seconds. */
+const FIRST_LEAD = 0.5;
+/** The furthest ahead of the song to aim, in seconds. */
+const MAX_LEAD = 5;
+/**
+ * How long after a seek small drift is left alone, in ms. A 4K seek can take
+ * longer than DRIFT allows: seeking again on landing would never stop.
+ */
+const SETTLE_MS = 2000;
 
 /**
  * Where to move the video, in seconds, or null when it's close enough to the
- * song's position. `seeking`: the video hasn't finished its last seek;
- * `offsetMs`: the video's time at the song's start (a matched video);
- * `durationS`: the video's length, which the target stays inside.
+ * song's position. `seeking`: the video hasn't finished its last seek (or is
+ * settling after it); `offsetMs`: the video's time at the song's start (a
+ * matched video); `durationS`: the video's length, which the target stays
+ * inside; `leadS`: how far ahead to aim, as the song moves on during the seek.
  */
-export function seekTarget(videoTime, positionMs, seeking, offsetMs = 0, durationS = Infinity) {
+export function seekTarget(videoTime, positionMs, seeking, offsetMs = 0, durationS = Infinity, leadS = 0) {
   const target = Math.min(Math.max((positionMs + offsetMs) / 1000, 0), durationS);
-  return Math.abs(videoTime - target) > (seeking ? SEEKING_DRIFT : DRIFT) ? target : null;
+  if (Math.abs(videoTime - target) <= (seeking ? SEEKING_DRIFT : DRIFT)) return null;
+  return Math.min(target + leadS, durationS);
+}
+
+/** How far ahead to aim after a seek that took `elapsedMs`, in seconds. */
+export function seekLead(elapsedMs) {
+  return Math.min(elapsedMs / 1000, MAX_LEAD);
 }
 
 /**
@@ -52,6 +68,7 @@ export function createCoverVideos(spots, urlOf) {
     spot.append(video);
     return video;
   });
+  const seeks = new Map(videos.map((video) => [video, { lead: FIRST_LEAD, began: 0, landed: -Infinity, started: false }]));
   const visible = spots.map(() => true);
   let shown = null; // the address the videos have
   let failed = null; // an address that wouldn't play: its song shows its cover
@@ -76,9 +93,13 @@ export function createCoverVideos(spots, urlOf) {
       if (video.getAttribute("src") !== shown) {
         video.src = shown;
         video.hidden = false;
+        seeks.set(video, { lead: FIRST_LEAD, began: 0, landed: -Infinity, started: false });
       }
       const length = Number.isFinite(video.duration) ? video.duration : Infinity;
-      const target = seekTarget(video.currentTime, lastPosition, video.seeking, offset, length);
+      const seek = seeks.get(video);
+      const settling = lastPlaying && performance.now() - seek.landed < SETTLE_MS;
+      const busy = video.seeking || video.readyState === HTMLMediaElement.HAVE_NOTHING || settling;
+      const target = seekTarget(video.currentTime, lastPosition, busy, offset, length, lastPlaying ? seek.lead : 0);
       if (target != null) video.currentTime = target;
       const moving = shouldPlay(lastPlaying, lastPosition, offset, length);
       if (moving && video.paused) video.play().catch(() => {});
@@ -99,6 +120,15 @@ export function createCoverVideos(spots, urlOf) {
       if (video.videoWidth && video.videoHeight) {
         document.documentElement.style.setProperty("--video-aspect", String(video.videoWidth / video.videoHeight));
       }
+      sync();
+    });
+    video.addEventListener("seeking", () => {
+      seeks.get(video).began = performance.now();
+    });
+    video.addEventListener("seeked", () => {
+      const seek = seeks.get(video);
+      seek.landed = performance.now();
+      seek.lead = seekLead(seek.landed - seek.began);
     });
     video.addEventListener("error", () => {
       if (!shown || video.getAttribute("src") !== shown) return;
