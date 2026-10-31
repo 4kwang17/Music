@@ -136,6 +136,9 @@ fn base(tools: &Tools) -> Command {
     if let Some((name, path)) = &tools.js_runtime {
         command.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
+    if let Some(browser) = &tools.cookies_from {
+        command.arg("--cookies-from-browser").arg(browser);
+    }
     command.arg("--ffmpeg-location").arg(&tools.ffmpeg_dir);
     command
 }
@@ -273,7 +276,7 @@ fn download(tools: &Tools, format: &str) -> Command {
     command
 }
 
-fn watch_url(id: &str) -> String {
+pub fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={id}")
 }
 
@@ -410,7 +413,7 @@ pub(crate) mod testutil {
             }
             path
         };
-        let tools = Tools {
+        let tools = Tools { cookies_from: None,
             ytdlp: script,
             ffmpeg_dir: dir.join("ffmpeg"),
             js_runtime: Some(("node".into(), dir.join("node.exe"))),
@@ -614,7 +617,7 @@ mod tests {
     #[ignore]
     fn the_real_tool_searches_and_downloads() {
         let folder = PathBuf::from(std::env::var("MUSIC_YT_TOOLS").expect("MUSIC_YT_TOOLS"));
-        let tools = Tools {
+        let tools = Tools { cookies_from: None,
             ytdlp: folder.join("yt-dlp.exe"),
             ffmpeg_dir: folder.clone(),
             js_runtime: Some(("node".into(), PathBuf::from(r"C:\Program Files

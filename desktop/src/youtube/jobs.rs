@@ -1,7 +1,8 @@
 //! The YouTube download queue: one download at a time, kept in
 //! `<config>/youtube/jobs.json` so it survives closing the app. Each job gets
 //! the video's audio first (so the song is playable early), then its video,
-//! then the app tags the audio file and asks for a rescan.
+//! then the app tags the audio file and asks for a rescan. Gemini is asked what
+//! the song is while the audio downloads, so it holds nothing up.
 
 use std::fs;
 use std::io::Write;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use music_core::TagEdit;
 use serde::{Deserialize, Serialize};
 
+use super::identify::{Identifier, Song};
 use super::naming::{safe_folder, safe_name, tags_for};
 use super::ytdlp::{CANCELLED, Found};
 
@@ -130,6 +132,8 @@ struct State {
     jobs: Vec<Job>,
     /// The running job's id and its cancel flag.
     running: Option<(String, Arc<AtomicBool>)>,
+    /// Off until the app knows its music folder (`Queue::open`).
+    opened: bool,
     stopping: bool,
 }
 
@@ -139,6 +143,7 @@ struct Shared {
     wake: Condvar,
     root: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     downloader: Arc<dyn Downloader>,
+    identifier: Arc<dyn Identifier>,
     notify: Arc<dyn JobsNotify>,
     last_emit: Mutex<Option<Instant>>,
 }
@@ -217,7 +222,7 @@ impl Shared {
                     if state.stopping {
                         return;
                     }
-                    if state.jobs.iter().any(|j| j.status == "queued") {
+                    if state.opened && state.jobs.iter().any(|j| j.status == "queued") {
                         break;
                     }
                     state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
@@ -250,10 +255,15 @@ impl Shared {
         let dir = root.join("YouTube").join(&job.folder);
         if job.audio.state != "done" {
             self.change(&job.id, |j| j.audio = PartDto { state: "downloading".into(), ..PartDto::default() });
+            let identifying = {
+                let (identifier, job) = (Arc::clone(&self.identifier), job.clone());
+                thread::spawn(move || identifier.identify(&job))
+            };
             let audio = self.downloader.audio(job, &dir, cancel, &mut |p| self.progress(&job.id, false, p));
             match audio {
                 Ok(audio) => {
-                    self.tag(job, &dir, &audio);
+                    let song = identifying.join().unwrap_or(None);
+                    self.tag(job, &dir, &audio, song);
                     self.change(&job.id, |j| j.audio.state = "done".into());
                     self.notify.finished();
                 }
@@ -298,8 +308,9 @@ impl Shared {
     }
 
     /// Tag the audio (§2.2 of the spec) and give it the thumbnail as its cover.
-    fn tag(&self, job: &Job, dir: &Path, audio: &Path) {
+    fn tag(&self, job: &Job, dir: &Path, audio: &Path, song: Option<Song>) {
         let (title, artist, album) = tags_for(&job.title, &job.channel, job.album.as_deref());
+        let (title, artist) = song.map_or((title, artist), |song| (song.title, song.artist));
         let edit = TagEdit { title: Some(title), artist: Some(artist), album: Some(album), genre: None };
         if let Err(e) = music_core::write_tags(audio, &edit) {
             eprintln!("youtube: couldn't tag {}: {e:#}", audio.display());
@@ -321,6 +332,7 @@ impl Queue {
         file: PathBuf,
         root: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
         downloader: Arc<dyn Downloader>,
+        identifier: Arc<dyn Identifier>,
         notify: Arc<dyn JobsNotify>,
     ) -> Self {
         let mut jobs = match fs::read(&file) {
@@ -346,10 +358,11 @@ impl Queue {
         }
         let shared = Arc::new(Shared {
             file,
-            state: Mutex::new(State { jobs, running: None, stopping: false }),
+            state: Mutex::new(State { jobs, running: None, opened: false, stopping: false }),
             wake: Condvar::new(),
             root,
             downloader,
+            identifier,
             notify,
             last_emit: Mutex::new(None),
         });
@@ -359,6 +372,13 @@ impl Queue {
             .spawn(move || worker.work())
             .expect("the download thread starts");
         Queue { shared, worker: Mutex::new(Some(worker)) }
+    }
+
+    /// Start working through the queue, once `root` can tell the music folder:
+    /// before that, every waiting job would fail for want of one.
+    pub fn open(&self) {
+        self.shared.lock().opened = true;
+        self.shared.wake.notify_all();
     }
 
     pub fn jobs(&self) -> Vec<JobDto> {
@@ -514,6 +534,22 @@ mod tests {
         order: Mutex<Vec<String>>,
     }
 
+    /// Knows the song or not; `gate` holds its answer back until opened.
+    #[derive(Default)]
+    struct FakeIdentifier {
+        song: Mutex<Option<Song>>,
+        gate: Mutex<Option<Receiver<()>>>,
+    }
+
+    impl Identifier for FakeIdentifier {
+        fn identify(&self, _job: &Job) -> Option<Song> {
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                let _ = gate.recv_timeout(Duration::from_secs(10));
+            }
+            self.song.lock().unwrap().clone()
+        }
+    }
+
     fn opus_fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/sine-440.opus")
     }
@@ -581,6 +617,7 @@ mod tests {
         music: PathBuf,
         state: PathBuf,
         fake: Arc<Fake>,
+        identifier: Arc<FakeIdentifier>,
         heard: Arc<Heard>,
     }
 
@@ -597,6 +634,7 @@ mod tests {
             state: dir.path().join("config/youtube/jobs.json"),
             _dir: dir,
             fake,
+            identifier: Arc::new(FakeIdentifier::default()),
             heard: Arc::new(Heard::default()),
         };
         (setup, Some(open))
@@ -604,12 +642,15 @@ mod tests {
 
     fn start(s: &Setup) -> Queue {
         let music = s.music.clone();
-        Queue::start(
+        let queue = Queue::start(
             s.state.clone(),
             Box::new(move || Some(music.clone())),
             Arc::clone(&s.fake) as Arc<dyn Downloader>,
+            Arc::clone(&s.identifier) as Arc<dyn Identifier>,
             Arc::clone(&s.heard) as Arc<dyn JobsNotify>,
-        )
+        );
+        queue.open();
+        queue
     }
 
     fn found(id: &str, title: &str) -> Found {
@@ -657,6 +698,58 @@ mod tests {
         assert!(music_core::find_cover(&audio).is_some());
         assert!(*s.heard.rescans.lock().unwrap() >= 1);
         assert!(*s.heard.updates.lock().unwrap() >= 3);
+    }
+
+    #[test]
+    fn a_song_gemini_knows_names_the_file_keeping_its_album() {
+        let (s, _) = setup(&[]);
+        *s.identifier.song.lock().unwrap() = Some(Song { title: "晴る".into(), artist: "ヨルシカ".into() });
+        let queue = start(&s);
+        queue.add(vec![found("aaaaaaaaaaa", "Yorushika - Haru (MV)")], Some("Plagiarism".into()));
+        until(&queue, |jobs| status_of(jobs, "aaaaaaaaaaa") == "done");
+        let audio = s.music.join("YouTube/Yorushika - Topic/Yorushika - Haru (MV) [aaaaaaaaaaa].opus");
+        let meta = music_core::read_meta(&audio);
+        assert_eq!((meta.title.as_str(), meta.artist.as_deref(), meta.album.as_deref()), ("晴る", Some("ヨルシカ"), Some("Plagiarism")));
+    }
+
+    #[test]
+    fn the_audio_downloads_while_gemini_is_asked_and_waits_for_its_answer() {
+        let (s, _) = setup(&[]);
+        let (answer, gate) = mpsc::channel();
+        *s.identifier.gate.lock().unwrap() = Some(gate);
+        *s.identifier.song.lock().unwrap() = Some(Song { title: "晴る".into(), artist: "ヨルシカ".into() });
+        let queue = start(&s);
+        queue.add(vec![found("aaaaaaaaaaa", "Yorushika - Haru (MV)")], None);
+        let audio = s.music.join("YouTube/Yorushika - Topic/Yorushika - Haru (MV) [aaaaaaaaaaa].opus");
+        // The download finishes though Gemini hasn't answered...
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !audio.is_file() {
+            assert!(Instant::now() < deadline, "the audio waited for Gemini");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(status_of(&queue.jobs(), "aaaaaaaaaaa"), "running");
+        // ...and the tags use its answer when it comes.
+        answer.send(()).unwrap();
+        until(&queue, |jobs| status_of(jobs, "aaaaaaaaaaa") == "done");
+        assert_eq!(music_core::read_meta(&audio).title, "晴る");
+    }
+
+    #[test]
+    fn nothing_runs_until_the_queue_is_opened() {
+        let (s, _) = setup(&[]);
+        let queue = Queue::start(
+            s.state.clone(),
+            // A job that started now would fail with no music folder.
+            Box::new(|| None),
+            Arc::clone(&s.fake) as Arc<dyn Downloader>,
+            Arc::clone(&s.identifier) as Arc<dyn Identifier>,
+            Arc::clone(&s.heard) as Arc<dyn JobsNotify>,
+        );
+        queue.add(vec![found("aaaaaaaaaaa", "Haru")], None);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(status_of(&queue.jobs(), "aaaaaaaaaaa"), "queued");
+        queue.open();
+        until(&queue, |jobs| status_of(jobs, "aaaaaaaaaaa") == "failed");
     }
 
     #[test]

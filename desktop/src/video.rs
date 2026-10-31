@@ -1,13 +1,16 @@
 //! Serving a song's video to the window as `artwork://localhost/video/<track id>`,
 //! in byte ranges so `<video>` can seek through files of any size without the
 //! app reading them whole.
+//!
+//! WebKitGTK won't play a video from a custom scheme, and over HTTP it copies the
+//! whole file to disk as it plays, so on Linux the window plays the file itself.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use music_core::Library;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use tauri::http::Response;
 
 /// The most bytes one response carries; the window asks again for more.
@@ -89,6 +92,28 @@ fn serve(file: &Path, range: Option<&str>) -> Option<Response<Vec<u8>>> {
     };
     builder.body(body).ok()
 }
+
+/// The address of a video's own file, on Linux, or None elsewhere.
+pub fn file_url(file: &Path) -> Option<String> {
+    const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+    cfg!(target_os = "linux").then(|| format!("file://{}", utf8_percent_encode(&file.to_string_lossy(), PATH)))
+}
+
+/// Let the window's page play local files, which it otherwise may not.
+#[cfg(target_os = "linux")]
+pub fn allow_local_files(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
+    let Some(window) = app.get_webview_window("main") else { return };
+    let _ = window.with_webview(|webview| {
+        if let Some(manager) = webview.inner().web_context().and_then(|context| context.security_manager()) {
+            manager.register_uri_scheme_as_local("tauri");
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn allow_local_files(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
 mod tests {
@@ -199,5 +224,15 @@ mod tests {
         assert_eq!(video_response(&library_with(None), "/video/7", None).unwrap().status(), 404);
         assert_eq!(video_response(&library_with(None), "/video/x", None).unwrap().status(), 404);
         assert!(video_response(&library_with(None), "/artist/x", None).is_none());
+    }
+
+    #[test]
+    fn a_files_address_is_encoded_for_any_name() {
+        if cfg!(target_os = "linux") {
+            let url = file_url(Path::new("/m/a #1? 100% 歌.video.mp4")).unwrap();
+            assert_eq!(url, "file:///m/a%20%231%3F%20100%25%20%E6%AD%8C.video.mp4");
+        } else {
+            assert_eq!(file_url(Path::new("/m/a.mp4")), None);
+        }
     }
 }

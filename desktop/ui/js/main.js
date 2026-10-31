@@ -259,6 +259,7 @@ const settings = createSettings(document, {
   onLyricsTiming: chooseLyricsTiming,
   onLookAgain: lookAgainForLyrics,
   onShowVideos: chooseShowVideos,
+  onGeminiKey: chooseGeminiKey,
   onFindGenres: openFindGenres,
   onLanguage: chooseLanguage,
   onEditAliases: () => openAliases(),
@@ -275,7 +276,7 @@ const settings = createSettings(document, {
 
 const coverVideos = createCoverVideos(
   [$("np-cover").parentElement, $("lv-video")],
-  videoUrl,
+  (id) => state.tracksById.get(id)?.videoUrl ?? videoUrl(id),
 );
 
 /** The playing song's video, or its cover. */
@@ -535,6 +536,15 @@ async function chooseShowVideos(on) {
   }
 }
 
+async function chooseGeminiKey(key) {
+  try {
+    const saved = await invoke("set_gemini_key", { key });
+    settings.showGeminiKey(saved.geminiKeySaved);
+  } catch {
+    toast("Couldn't save the Gemini key");
+  }
+}
+
 /** Lossless switched in Settings: lock the volume at once, then save. */
 async function chooseLossless(on) {
   state.sound = { ...state.sound, lossless: on };
@@ -712,6 +722,7 @@ async function loadSettings() {
   };
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
+  settings.showGeminiKey(loaded.geminiKeySaved);
   setLanguage(loaded.language);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();

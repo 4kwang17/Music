@@ -61,13 +61,6 @@ highlighted line by line when they're synced. Lyrics come from the song file whe
 from LRCLIB (lrclib.net), a free lyrics database; they're kept in the app's cache and your files aren't
 changed. Use **Find lyrics…** to pick other lyrics, and Settings → Lyrics to turn online lookups off.
 
-**Match videos:** a song downloaded from the YouTube tab with its video, when you already have the song,
-can give the video to your copy: Settings → **Match videos…** compares each video's sound with your songs
-and suggests the same recording (ticked, with how far apart the two start, so the video stays in sync),
-another version of the song (not ticked: the video may be out of sync), or nothing. **Match** sends the
-YouTube copy of the audio to the Recycle Bin; the video stays in the YouTube folder and your song files
-aren't changed. **Unmatch** takes the video away again.
-
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved
 into the music files, so other players see them too. When editing several songs, only the fields you

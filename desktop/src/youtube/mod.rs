@@ -8,12 +8,16 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 
+pub mod identify;
 pub mod jobs;
 pub mod naming;
+pub mod signin;
 pub mod tools;
 pub mod ytdlp;
 
+use identify::Gemini;
 use jobs::{Downloader, Job, JobsNotify, Progress, Queue};
+use signin::SignIn;
 use tools::{Sources, Tools};
 use ytdlp::Event;
 
@@ -131,11 +135,13 @@ impl ToolsManager {
 /// The real downloader: yt-dlp.
 struct YtDlp {
     tools: Arc<ToolsManager>,
+    sign_in: Arc<SignIn>,
 }
 
 impl YtDlp {
     fn run(
         &self,
+        id: &str,
         make: impl Fn(&Tools) -> Command,
         cancel: &AtomicBool,
         on: &mut dyn FnMut(Progress),
@@ -143,10 +149,12 @@ impl YtDlp {
     ) -> Result<PathBuf, String> {
         let tools = self.tools.for_download()?;
         let mut file = None;
-        ytdlp::run(make(&tools), cancel, &mut |event| match event {
-            Event::Progress { downloaded, total, eta, .. } => on(Progress { downloaded, total, eta_s: eta }),
-            Event::File(path) if wanted(&path) => file = Some(path),
-            _ => {}
+        self.sign_in.attempt(&tools, &ytdlp::watch_url(id), |tools| {
+            ytdlp::run(make(tools), cancel, &mut |event| match event {
+                Event::Progress { downloaded, total, eta, .. } => on(Progress { downloaded, total, eta_s: eta }),
+                Event::File(path) if wanted(&path) => file = Some(path),
+                _ => {}
+            })
         })?;
         file.ok_or_else(|| "yt-dlp didn't save a file".to_string())
     }
@@ -159,11 +167,11 @@ fn is_video_file(path: &Path) -> bool {
 
 impl Downloader for YtDlp {
     fn audio(&self, job: &Job, dir: &Path, cancel: &AtomicBool, on: &mut dyn FnMut(Progress)) -> Result<PathBuf, String> {
-        self.run(|tools| ytdlp::audio_command(tools, &job.video_id, dir, &job.stem), cancel, on, |p| !is_video_file(p))
+        self.run(&job.video_id, |tools| ytdlp::audio_command(tools, &job.video_id, dir, &job.stem), cancel, on, |p| !is_video_file(p))
     }
 
     fn video(&self, job: &Job, dir: &Path, cancel: &AtomicBool, on: &mut dyn FnMut(Progress)) -> Result<PathBuf, String> {
-        self.run(|tools| ytdlp::video_command(tools, &job.video_id, dir, &job.stem), cancel, on, is_video_file)
+        self.run(&job.video_id, |tools| ytdlp::video_command(tools, &job.video_id, dir, &job.stem), cancel, on, is_video_file)
     }
 }
 
@@ -171,6 +179,7 @@ impl Downloader for YtDlp {
 pub struct YouTube {
     pub tools: Arc<ToolsManager>,
     pub queue: Queue,
+    pub sign_in: Arc<SignIn>,
 }
 
 impl YouTube {
@@ -182,10 +191,13 @@ impl YouTube {
         root: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
         tools_notify: Arc<dyn ToolsNotify>,
         jobs_notify: Arc<dyn JobsNotify>,
+        gemini_key: Box<dyn Fn() -> Option<String> + Send + Sync>,
     ) -> Self {
         let tools = ToolsManager::new(tools_dir, sources, tools_notify);
-        let downloader = Arc::new(YtDlp { tools: Arc::clone(&tools) });
-        YouTube { queue: Queue::start(jobs_file, root, downloader, jobs_notify), tools }
+        let sign_in = Arc::new(SignIn::system());
+        let downloader = Arc::new(YtDlp { tools: Arc::clone(&tools), sign_in: Arc::clone(&sign_in) });
+        let identifier = Arc::new(Gemini::official(gemini_key));
+        YouTube { queue: Queue::start(jobs_file, root, downloader, identifier, jobs_notify), tools, sign_in }
     }
 }
 
@@ -209,6 +221,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let nowhere = "http://127.0.0.1:9/x".to_string();
         let sources = Sources {
+            build: Some(tools::WINDOWS),
             ytdlp_url: nowhere.clone(),
             ytdlp_sums_url: nowhere.clone(),
             ffmpeg_release_url: nowhere.clone(),

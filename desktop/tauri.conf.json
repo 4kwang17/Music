@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: cover: http://cover.localhost artwork: http://artwork.localhost https://i.ytimg.com; media-src 'self' artwork: http://artwork.localhost; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: cover: http://cover.localhost artwork: http://artwork.localhost https://i.ytimg.com; media-src 'self' artwork: http://artwork.localhost file:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {
