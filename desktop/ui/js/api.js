@@ -28,9 +28,16 @@ export function coverUrl(trackId, generation) {
 }
 
 /** URL of the picture in `slot` (a look's picture, lobby.rs), as of photo `version`. */
+let videoBase = null;
+
+/** Where videos are served, when not over the `artwork` scheme (video.rs). */
+export function setVideoBase(base) {
+  videoBase = base;
+}
+
 /** The address of track `id`'s video (video.rs serves it in byte ranges). */
 export function videoUrl(id) {
-  return tauri.core.convertFileSrc(`video/${id}`, "artwork");
+  return videoBase ? `${videoBase}${id}` : tauri.core.convertFileSrc(`video/${id}`, "artwork");
 }
 
 export function pictureUrl(slot, version) {

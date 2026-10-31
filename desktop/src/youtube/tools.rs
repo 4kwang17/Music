@@ -2,7 +2,8 @@
 //! yt-dlp (kept up to date), FFmpeg (for remuxing and thumbnails), and Deno
 //! only when Node.js isn't installed (YouTube's JavaScript checks). Each
 //! download goes to a `.part` file and only takes its place once its
-//! published SHA-256 matches.
+//! published SHA-256 matches. On a Mac, or a Linux machine with no published
+//! builds, they come from the system's package manager instead.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -22,10 +23,14 @@ pub struct Tools {
     pub ffmpeg_dir: PathBuf,
     /// The JavaScript runtime for YouTube's checks: ("node" | "deno", its path).
     pub js_runtime: Option<(String, PathBuf)>,
+    /// The browser to borrow a YouTube login from (signin.rs).
+    pub cookies_from: Option<String>,
 }
 
 /// Where the tools come from.
 pub struct Sources {
+    /// What to download for this computer; `None` to use what's on the PATH.
+    pub build: Option<Build>,
     pub ytdlp_url: String,
     pub ytdlp_sums_url: String,
     /// BtbN's FFmpeg "latest" release, as GitHub's API lists it.
@@ -36,26 +41,75 @@ pub struct Sources {
 
 impl Sources {
     pub fn official() -> Self {
+        let build = Build::current();
+        let (ytdlp, deno) = build.map_or(("", ""), |build| (build.ytdlp, build.deno));
         Sources {
-            ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe".into(),
+            build,
+            ytdlp_url: format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{ytdlp}"),
             ytdlp_sums_url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS".into(),
             ffmpeg_release_url: "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest".into(),
-            deno_zip_url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
-                .into(),
-            deno_sums_url:
-                "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip.sha256sum"
-                    .into(),
+            deno_zip_url: format!("https://github.com/denoland/deno/releases/latest/download/{deno}"),
+            deno_sums_url: format!("https://github.com/denoland/deno/releases/latest/download/{deno}.sha256sum"),
         }
     }
 }
 
-const YTDLP: &str = "yt-dlp.exe";
-/// The FFmpeg build: a release line (not nightly), LGPL, with shared libraries
-/// (the smallest download, ~80 MB): `ffmpeg-n<version>-latest-win64-lgpl-shared-<version>.zip`.
+/// The release files for one kind of computer.
+#[derive(Clone, Copy, Debug)]
+pub struct Build {
+    /// `.exe` on Windows.
+    exe: &'static str,
+    /// yt-dlp's release file, as its sums file names it.
+    ytdlp: &'static str,
+    /// The FFmpeg build (a release line, not nightly; LGPL) is
+    /// `ffmpeg-n<version><ffmpeg_middle><version><ffmpeg_ext>`.
+    ffmpeg_middle: &'static str,
+    ffmpeg_ext: &'static str,
+    /// Deno's release file, as its sums file names it.
+    deno: &'static str,
+    /// Rough sizes, so one percentage can cover all the downloads.
+    estimates: [u64; 3],
+}
+
+/// With shared libraries, the smallest download (~80 MB).
+pub const WINDOWS: Build = Build {
+    exe: ".exe",
+    ytdlp: "yt-dlp.exe",
+    ffmpeg_middle: "-latest-win64-lgpl-shared-",
+    ffmpeg_ext: ".zip",
+    deno: "deno-x86_64-pc-windows-msvc.zip",
+    estimates: [18_000_000, 80_000_000, 43_000_000],
+};
+/// Static: the shared builds need their `lib` folder found at run time.
+const LINUX_X64: Build = Build {
+    exe: "",
+    ytdlp: "yt-dlp_linux",
+    ffmpeg_middle: "-latest-linux64-lgpl-",
+    ffmpeg_ext: ".tar.xz",
+    deno: "deno-x86_64-unknown-linux-gnu.zip",
+    estimates: [41_000_000, 136_000_000, 42_000_000],
+};
+const LINUX_ARM64: Build = Build {
+    exe: "",
+    ytdlp: "yt-dlp_linux_aarch64",
+    ffmpeg_middle: "-latest-linuxarm64-lgpl-",
+    ffmpeg_ext: ".tar.xz",
+    deno: "deno-aarch64-unknown-linux-gnu.zip",
+    estimates: [41_000_000, 117_000_000, 42_000_000],
+};
+
+impl Build {
+    fn current() -> Option<Build> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("windows", _) => Some(WINDOWS),
+            ("linux", "x86_64") => Some(LINUX_X64),
+            ("linux", "aarch64") => Some(LINUX_ARM64),
+            _ => None,
+        }
+    }
+}
+
 const FFMPEG_PREFIX: &str = "ffmpeg-n";
-const FFMPEG_MIDDLE: &str = "-latest-win64-lgpl-shared-";
-/// Rough sizes, so one percentage can cover all the downloads.
-const ESTIMATES: [u64; 3] = [18_000_000, 80_000_000, 43_000_000];
 
 fn failed(error: impl std::fmt::Display) -> String {
     format!("Couldn't download the YouTube tools: {error}")
@@ -140,29 +194,62 @@ fn fetch(url: &str, target: &Path, sum: &str, meter: &mut Meter) -> Result<(), S
     fs::rename(&part, target).map_err(failed)
 }
 
-/// Unpack the files `keep` picks (by path inside the zip, giving the name to
-/// save under) into `folder`, through `<folder>.part`.
-fn unzip(zip: &Path, folder: &Path, keep: impl Fn(&Path) -> Option<String>) -> Result<(), String> {
+/// One unpacked file, runnable if it's a program.
+fn save(from: &mut impl Read, path: &Path) -> Result<(), String> {
+    let mut out = File::create(path).map_err(failed)?;
+    io::copy(from, &mut out).map_err(failed)?;
+    make_runnable(path)
+}
+
+/// Downloaded files aren't runnable until they're marked so (not on Windows).
+fn make_runnable(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(failed)?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Unpack the files `keep` picks (by path inside the `.zip` or `.tar.xz`, giving
+/// the name to save under) into `folder`, through `<folder>.part`.
+fn unpack(archive: &Path, folder: &Path, keep: impl Fn(&Path) -> Option<String>) -> Result<(), String> {
     let part = folder.with_file_name(format!("{}.part", folder.file_name().unwrap_or_default().to_string_lossy()));
     let _ = fs::remove_dir_all(&part);
     fs::create_dir_all(&part).map_err(failed)?;
-    let mut archive = zip::ZipArchive::new(File::open(zip).map_err(failed)?).map_err(failed)?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(failed)?;
-        let Some(inside) = entry.enclosed_name() else { continue };
-        if !entry.is_file() {
-            continue;
+    let file = File::open(archive).map_err(failed)?;
+    if archive.extension().is_some_and(|ext| ext == "xz") {
+        let xz = lzma_rust2::XzReader::new(io::BufReader::new(file), false);
+        let mut tar = tar::Archive::new(xz);
+        for entry in tar.entries().map_err(failed)? {
+            let mut entry = entry.map_err(failed)?;
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let inside = entry.path().map_err(failed)?.into_owned();
+            let Some(name) = keep(&inside) else { continue };
+            save(&mut entry, &part.join(name))?;
         }
-        let Some(name) = keep(&inside) else { continue };
-        let mut out = File::create(part.join(name)).map_err(failed)?;
-        io::copy(&mut entry, &mut out).map_err(failed)?;
+    } else {
+        let mut zip = zip::ZipArchive::new(file).map_err(failed)?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(failed)?;
+            let Some(inside) = entry.enclosed_name() else { continue };
+            if !entry.is_file() {
+                continue;
+            }
+            let Some(name) = keep(&inside) else { continue };
+            save(&mut entry, &part.join(name))?;
+        }
     }
     let _ = fs::remove_dir_all(folder);
     fs::rename(&part, folder).map_err(failed)
 }
 
 /// The newest FFmpeg release-line build and its sum, from the release listing.
-fn ffmpeg_asset(release_url: &str) -> Result<(String, String), String> {
+fn ffmpeg_asset(release_url: &str, build: &Build) -> Result<(String, String), String> {
     let listing: serde_json::Value = serde_json::from_str(&text(release_url)?).map_err(failed)?;
     let assets = listing["assets"].as_array().ok_or_else(|| failed("no FFmpeg release found"))?;
     let url_of = |name: &str| {
@@ -170,8 +257,8 @@ fn ffmpeg_asset(release_url: &str) -> Result<(String, String), String> {
     };
     let version = |name: &str| -> Option<Vec<u32>> {
         let rest = name.strip_prefix(FFMPEG_PREFIX)?;
-        let (version, tail) = rest.split_once(FFMPEG_MIDDLE)?;
-        tail.ends_with(".zip").then(|| version.split('.').filter_map(|n| n.parse().ok()).collect())
+        let (version, tail) = rest.split_once(build.ffmpeg_middle)?;
+        (tail.strip_suffix(build.ffmpeg_ext)? == version).then(|| version.split('.').filter_map(|n| n.parse().ok()).collect())
     };
     let name = assets
         .iter()
@@ -193,45 +280,48 @@ pub fn ensure_tools(
     path_env: Option<OsString>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Tools, String> {
-    if !cfg!(windows) {
+    let Some(build) = sources.build else {
         return from_path(path_env);
-    }
+    };
     fs::create_dir_all(dir).map_err(failed)?;
-    let ytdlp = dir.join(YTDLP);
+    let ytdlp = dir.join(format!("yt-dlp{}", build.exe));
     let ffmpeg_dir = dir.join("ffmpeg");
-    let deno = dir.join("deno").join("deno.exe");
+    let deno = dir.join("deno").join(format!("deno{}", build.exe));
     let node = on_path(path_env.as_ref(), "node");
     let need = [
         !ytdlp.is_file(),
-        !(ffmpeg_dir.join("ffmpeg.exe").is_file() && ffmpeg_dir.join("ffprobe.exe").is_file()),
+        !(ffmpeg_dir.join(format!("ffmpeg{}", build.exe)).is_file()
+            && ffmpeg_dir.join(format!("ffprobe{}", build.exe)).is_file()),
         node.is_none() && !deno.is_file(),
     ];
-    let total = need.iter().zip(ESTIMATES).filter(|(n, _)| **n).map(|(_, e)| e).sum();
+    let total = need.iter().zip(build.estimates).filter(|(n, _)| **n).map(|(_, e)| e).sum();
     let mut meter = Meter { before: 0, total, progress };
     if need[0] {
-        let sum = sum_for(&text(&sources.ytdlp_sums_url)?, YTDLP).ok_or_else(|| failed("no checksum for yt-dlp"))?;
+        let sum = sum_for(&text(&sources.ytdlp_sums_url)?, build.ytdlp).ok_or_else(|| failed("no checksum for yt-dlp"))?;
         fetch(&sources.ytdlp_url, &ytdlp, &sum, &mut meter)?;
+        make_runnable(&ytdlp)?;
     }
     if need[1] {
-        let (url, sum) = ffmpeg_asset(&sources.ffmpeg_release_url)?;
-        let zip = dir.join("ffmpeg.zip");
-        fetch(&url, &zip, &sum, &mut meter)?;
-        // Everything in its bin folder: the programs and their libraries.
-        let unpacked = unzip(&zip, &ffmpeg_dir, |inside| {
+        let (url, sum) = ffmpeg_asset(&sources.ffmpeg_release_url, &build)?;
+        let archive = dir.join(format!("ffmpeg{}", build.ffmpeg_ext));
+        fetch(&url, &archive, &sum, &mut meter)?;
+        // Everything in its bin folder but the player: the programs and their libraries.
+        let unpacked = unpack(&archive, &ffmpeg_dir, |inside| {
             let parent = inside.parent()?.file_name()?;
             let name = inside.file_name()?.to_string_lossy().into_owned();
-            (parent == "bin").then_some(name)
+            (parent == "bin" && !name.starts_with("ffplay")).then_some(name)
         });
-        let _ = fs::remove_file(&zip);
+        let _ = fs::remove_file(&archive);
         unpacked?;
     }
     if need[2] {
-        let sum = sum_for(&text(&sources.deno_sums_url)?, "deno-x86_64-pc-windows-msvc.zip")
+        let sum = sum_for(&text(&sources.deno_sums_url)?, build.deno)
             .ok_or_else(|| failed("no checksum for Deno"))?;
         let zip = dir.join("deno.zip");
         fetch(&sources.deno_zip_url, &zip, &sum, &mut meter)?;
-        let unpacked = unzip(&zip, &dir.join("deno"), |inside| {
-            (inside.file_name()? == "deno.exe").then(|| "deno.exe".to_string())
+        let name = format!("deno{}", build.exe);
+        let unpacked = unpack(&zip, &dir.join("deno"), |inside| {
+            (inside.file_name()? == name.as_str()).then(|| name.clone())
         });
         let _ = fs::remove_file(&zip);
         unpacked?;
@@ -240,18 +330,24 @@ pub fn ensure_tools(
         Some(node) => Some(("node".to_string(), node)),
         None => Some(("deno".to_string(), deno)),
     };
-    Ok(Tools { ytdlp, ffmpeg_dir, js_runtime })
+    Ok(Tools { ytdlp, ffmpeg_dir, js_runtime, cookies_from: None })
 }
 
-/// macOS and Linux: the tools installed with the system's package manager.
+/// The tools installed with the system's package manager.
 fn from_path(path_env: Option<OsString>) -> Result<Tools, String> {
-    let missing = || "Install yt-dlp and FFmpeg with Homebrew: brew install yt-dlp ffmpeg".to_string();
+    let missing = || {
+        if cfg!(target_os = "macos") {
+            "Install yt-dlp and FFmpeg with Homebrew: brew install yt-dlp ffmpeg".to_string()
+        } else {
+            "Install yt-dlp and FFmpeg with your package manager.".to_string()
+        }
+    };
     let ytdlp = on_path(path_env.as_ref(), "yt-dlp").ok_or_else(missing)?;
     let ffmpeg = on_path(path_env.as_ref(), "ffmpeg").ok_or_else(missing)?;
     let js_runtime = ["node", "deno"]
         .into_iter()
         .find_map(|name| on_path(path_env.as_ref(), name).map(|path| (name.to_string(), path)));
-    Ok(Tools { ytdlp, ffmpeg_dir: ffmpeg.parent().unwrap_or(Path::new("")).to_path_buf(), js_runtime })
+    Ok(Tools { ytdlp, ffmpeg_dir: ffmpeg.parent().unwrap_or(Path::new("")).to_path_buf(), js_runtime, cookies_from: None })
 }
 
 /// Let yt-dlp update itself, at most once a day (YouTube changes often). The
@@ -343,36 +439,67 @@ mod tests {
         count: Arc<AtomicUsize>,
     }
 
+    fn tar_xz_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, body) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, *body).unwrap();
+        }
+        let tar = tar.into_inner().unwrap();
+        let mut xz = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
+        xz.write_all(&tar).unwrap();
+        xz.finish().unwrap()
+    }
+
     /// Fake yt-dlp, FFmpeg and Deno releases; `break_sum` publishes a wrong yt-dlp sum.
-    fn fixture(break_sum: bool) -> Fixture {
+    fn fixture(build: Build, break_sum: bool) -> Fixture {
+        let exe = build.exe;
         let ytdlp = b"fake yt-dlp".to_vec();
-        let ffmpeg = zip_of(&[
-            ("ffmpeg-n9.0-latest-win64-lgpl-shared-9.0/bin/ffmpeg.exe", b"ffmpeg"),
-            ("ffmpeg-n9.0-latest-win64-lgpl-shared-9.0/bin/ffprobe.exe", b"ffprobe"),
-            ("ffmpeg-n9.0-latest-win64-lgpl-shared-9.0/bin/avcodec-62.dll", b"dll"),
-            ("ffmpeg-n9.0-latest-win64-lgpl-shared-9.0/doc/readme.txt", b"doc"),
-        ]);
-        let deno = zip_of(&[("deno.exe", b"deno")]);
+        let wanted = format!("ffmpeg-n9.0{}9.0{}", build.ffmpeg_middle, build.ffmpeg_ext);
+        let top = wanted.strip_suffix(build.ffmpeg_ext).unwrap();
+        let (bin_ffmpeg, bin_ffprobe, bin_ffplay, bin_lib, doc) = (
+            format!("{top}/bin/ffmpeg{exe}"),
+            format!("{top}/bin/ffprobe{exe}"),
+            format!("{top}/bin/ffplay{exe}"),
+            format!("{top}/bin/avcodec-62.dll"),
+            format!("{top}/doc/readme.txt"),
+        );
+        let contents: [(&str, &[u8]); 5] = [
+            (&bin_ffmpeg, b"ffmpeg"),
+            (&bin_ffprobe, b"ffprobe"),
+            (&bin_ffplay, b"ffplay"),
+            (&bin_lib, b"dll"),
+            (&doc, b"doc"),
+        ];
+        let ffmpeg = if build.ffmpeg_ext == ".zip" { zip_of(&contents) } else { tar_xz_of(&contents) };
+        let deno = zip_of(&[(&format!("deno{exe}"), b"deno")]);
         let mut files = HashMap::new();
         let ytdlp_sum = if break_sum { "0".repeat(64) } else { sha(&ytdlp) };
-        files.insert("/SHA2-256SUMS".into(), format!("{}  yt-dlp\n{ytdlp_sum}  yt-dlp.exe\n", "1".repeat(64)).into_bytes());
-        files.insert("/checksums.sha256".into(), format!("{}  ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip\n", sha(&ffmpeg)).into_bytes());
+        files.insert("/SHA2-256SUMS".into(), format!("{}  yt-dlp\n{ytdlp_sum}  {}\n", "1".repeat(64), build.ytdlp).into_bytes());
+        files.insert("/checksums.sha256".into(), format!("{}  {wanted}\n", sha(&ffmpeg)).into_bytes());
         files.insert("/deno.zip.sha256sum".into(), format!("\r\nAlgorithm : SHA256\r\nHash      : {}\r\n", sha(&deno).to_uppercase()).into_bytes());
-        files.insert("/yt-dlp.exe".into(), ytdlp);
-        files.insert("/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip".into(), ffmpeg);
+        files.insert("/yt-dlp".into(), ytdlp);
+        files.insert(format!("/{wanted}"), ffmpeg);
         files.insert("/deno.zip".into(), deno);
         let (base, count) = serve(files.clone());
         let release = format!(
-            r#"{{"assets":[{{"name":"ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip","browser_download_url":"{base}/old.zip"}},
-                {{"name":"ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip","browser_download_url":"{base}/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip"}},
-                {{"name":"ffmpeg-n9.0-latest-win64-gpl-9.0.zip","browser_download_url":"{base}/gpl.zip"}},
-                {{"name":"checksums.sha256","browser_download_url":"{base}/checksums.sha256"}}]}}"#
+            r#"{{"assets":[{{"name":"ffmpeg-n8.1{middle}8.1{ext}","browser_download_url":"{base}/old"}},
+                {{"name":"{wanted}","browser_download_url":"{base}/{wanted}"}},
+                {{"name":"ffmpeg-n9.0-latest-win64-gpl-9.0.zip","browser_download_url":"{base}/gpl"}},
+                {{"name":"ffmpeg-n9.1-latest-linux64-lgpl-shared-9.1.tar.xz","browser_download_url":"{base}/shared"}},
+                {{"name":"checksums.sha256","browser_download_url":"{base}/checksums.sha256"}}]}}"#,
+            middle = build.ffmpeg_middle,
+            ext = build.ffmpeg_ext,
         );
         // The release listing names the server's own address, so it's served by a second server.
         let (release_base, _) = serve(HashMap::from([("/release".to_string(), release.into_bytes())]));
         Fixture {
             sources: Sources {
-                ytdlp_url: format!("{base}/yt-dlp.exe"),
+                build: Some(build),
+                ytdlp_url: format!("{base}/yt-dlp"),
                 ytdlp_sums_url: format!("{base}/SHA2-256SUMS"),
                 ffmpeg_release_url: format!("{release_base}/release"),
                 deno_zip_url: format!("{base}/deno.zip"),
@@ -395,7 +522,7 @@ mod tests {
     #[test]
     fn downloads_checks_and_extracts() {
         let dir = tempfile::tempdir().unwrap();
-        let fx = fixture(false);
+        let fx = fixture(WINDOWS, false);
         let mut seen = 0;
         let tools = ensure_tools(&dir.path().join("tools"), &fx.sources, Some(path_with_node(dir.path(), true)), &mut |done, _| seen = seen.max(done)).unwrap();
         assert_eq!(fs::read(&tools.ytdlp).unwrap(), b"fake yt-dlp");
@@ -403,6 +530,7 @@ mod tests {
         assert!(tools.ffmpeg_dir.join("ffprobe.exe").is_file());
         assert!(tools.ffmpeg_dir.join("avcodec-62.dll").is_file());
         assert!(!tools.ffmpeg_dir.join("readme.txt").exists());
+        assert!(!tools.ffmpeg_dir.join("ffplay.exe").exists());
         assert_eq!(tools.js_runtime.as_ref().map(|(name, _)| name.as_str()), Some("node"));
         assert!(seen > 0);
     }
@@ -410,7 +538,7 @@ mod tests {
     #[test]
     fn a_wrong_sum_fails_and_leaves_no_file() {
         let dir = tempfile::tempdir().unwrap();
-        let fx = fixture(true);
+        let fx = fixture(WINDOWS, true);
         let tools_dir = dir.path().join("tools");
         let error = ensure_tools(&tools_dir, &fx.sources, Some(path_with_node(dir.path(), true)), &mut |_, _| {}).unwrap_err();
         assert_eq!(error, "Couldn't download the YouTube tools: yt-dlp.exe didn't download correctly");
@@ -421,7 +549,7 @@ mod tests {
     #[test]
     fn present_tools_are_not_downloaded_again() {
         let dir = tempfile::tempdir().unwrap();
-        let fx = fixture(false);
+        let fx = fixture(WINDOWS, false);
         let tools_dir = dir.path().join("tools");
         let path = Some(path_with_node(dir.path(), true));
         ensure_tools(&tools_dir, &fx.sources, path.clone(), &mut |_, _| {}).unwrap();
@@ -433,7 +561,7 @@ mod tests {
     #[test]
     fn a_leftover_part_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
-        let fx = fixture(false);
+        let fx = fixture(WINDOWS, false);
         let tools_dir = dir.path().join("tools");
         fs::create_dir_all(tools_dir.join("ffmpeg.part")).unwrap();
         fs::write(tools_dir.join("ffmpeg.part/junk.exe"), b"half").unwrap();
@@ -446,11 +574,49 @@ mod tests {
     #[test]
     fn without_node_deno_is_fetched() {
         let dir = tempfile::tempdir().unwrap();
-        let fx = fixture(false);
+        let fx = fixture(WINDOWS, false);
         let tools = ensure_tools(&dir.path().join("tools"), &fx.sources, Some(path_with_node(dir.path(), false)), &mut |_, _| {}).unwrap();
         let (name, path) = tools.js_runtime.unwrap();
         assert_eq!(name, "deno");
         assert_eq!(fs::read(path).unwrap(), b"deno");
+    }
+
+    #[test]
+    fn linux_gets_runnable_tools_from_its_own_builds() {
+        let dir = tempfile::tempdir().unwrap();
+        let fx = fixture(LINUX_X64, false);
+        let tools = ensure_tools(&dir.path().join("tools"), &fx.sources, Some(path_with_node(dir.path(), false)), &mut |_, _| {}).unwrap();
+        assert_eq!(tools.ytdlp.file_name().unwrap(), "yt-dlp");
+        assert_eq!(fs::read(&tools.ytdlp).unwrap(), b"fake yt-dlp");
+        // The static build from the .tar.xz, though a newer shared one is listed.
+        assert_eq!(fs::read(tools.ffmpeg_dir.join("ffmpeg")).unwrap(), b"ffmpeg");
+        assert!(tools.ffmpeg_dir.join("ffprobe").is_file());
+        assert!(!tools.ffmpeg_dir.join("ffplay").exists());
+        let (name, deno) = tools.js_runtime.unwrap();
+        assert_eq!((name.as_str(), fs::read(&deno).unwrap().as_slice()), ("deno", b"deno".as_slice()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for program in [tools.ytdlp, tools.ffmpeg_dir.join("ffmpeg"), tools.ffmpeg_dir.join("ffprobe"), deno] {
+                assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o111, 0o111, "{program:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_build_the_tools_come_from_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let fx = fixture(WINDOWS, false);
+        let sources = Sources { build: None, ..fx.sources };
+        let bin = path_with_node(dir.path(), true);
+        let error = ensure_tools(&dir.path().join("tools"), &sources, Some(bin.clone()), &mut |_, _| {}).unwrap_err();
+        assert!(error.starts_with("Install yt-dlp and FFmpeg"), "{error}");
+        for name in ["yt-dlp", "ffmpeg"] {
+            fs::write(Path::new(&bin).join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }), b"tool").unwrap();
+        }
+        let tools = ensure_tools(&dir.path().join("tools"), &sources, Some(bin.clone()), &mut |_, _| {}).unwrap();
+        assert_eq!(tools.ffmpeg_dir, Path::new(&bin));
+        assert_eq!(fx.count.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -461,7 +627,7 @@ mod tests {
         assert_eq!(sum_for("nothing here", "x"), None);
     }
 
-    /// The real releases (about 95 MB): run with --ignored to check the
+    /// The real releases (about 220 MB on Linux): run with --ignored to check the
     /// listing and checksum formats haven't changed.
     #[test]
     #[ignore]
@@ -470,8 +636,11 @@ mod tests {
         let tools = ensure_tools(&dir.path().join("tools"), &Sources::official(), std::env::var_os("PATH"), &mut |_, _| {}).unwrap();
         let version = command(&tools.ytdlp).arg("--version").output().unwrap();
         assert!(version.status.success());
-        let ffmpeg = command(&tools.ffmpeg_dir.join("ffmpeg.exe")).arg("-version").output().unwrap();
+        let ffmpeg = command(&tools.ffmpeg_dir.join("ffmpeg")).arg("-version").output().unwrap();
         assert!(ffmpeg.status.success());
+        let ffprobe = command(&tools.ffmpeg_dir.join("ffprobe")).arg("-version").output().unwrap();
+        assert!(ffprobe.status.success());
+        update_ytdlp(&tools, &dir.path().join("updated"), SystemTime::now()).unwrap();
         eprintln!("yt-dlp {} / {}", String::from_utf8_lossy(&version.stdout).trim(), String::from_utf8_lossy(&ffmpeg.stdout).lines().next().unwrap_or(""));
         eprintln!("js runtime {:?}", tools.js_runtime);
     }
@@ -493,7 +662,7 @@ mod tests {
             }
             path
         };
-        (Tools { ytdlp: script, ffmpeg_dir: dir.to_path_buf(), js_runtime: None }, log)
+        (Tools { ytdlp: script, ffmpeg_dir: dir.to_path_buf(), js_runtime: None, cookies_from: None }, log)
     }
 
     #[test]

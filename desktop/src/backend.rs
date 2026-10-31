@@ -18,6 +18,7 @@ use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
 use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
 use crate::pictures::Pictures;
+use crate::youtube::identify::api_key;
 use crate::youtube::jobs::{JobDto, JobsNotify};
 use crate::youtube::tools::Sources;
 use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
@@ -78,6 +79,8 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The YouTube tab: its tools and download queue (youtube/).
     pub youtube: Arc<YouTube>,
+    /// Where songs' videos are served, when not over the `artwork` scheme (video.rs).
+    pub video_base: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -371,6 +374,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
         youtube,
+        video_base: start_video_server(app),
     });
     let state = app.state::<AppState>();
     let netease = lock(&state.settings).lyrics_netease;
@@ -388,6 +392,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
     }
+    state.youtube.queue.open();
     Ok(())
 }
 
@@ -395,6 +400,18 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 struct LyricsProgress {
     checked: usize,
     total: usize,
+}
+
+/// The local video server where the window needs one (video.rs); without it a
+/// song just shows its cover.
+fn start_video_server(app: &AppHandle) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let app = app.clone();
+    crate::video::serve_locally(move || loaded_library(&app.state::<AppState>()))
+        .inspect_err(|e| eprintln!("video server: {e}"))
+        .ok()
 }
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
@@ -830,6 +847,11 @@ fn start_youtube(app: &AppHandle, paths: &Paths) -> Arc<YouTube> {
     let handle = app.clone();
     let root = Box::new(move || handle.try_state::<AppState>().and_then(|state| lock(&state.root).clone()));
     let notify = Arc::new(YouTubeNotify(app.clone()));
+    let handle = app.clone();
+    let gemini_key = Box::new(move || {
+        let saved = handle.try_state::<AppState>().map(|state| lock(&state.settings).gemini_key.clone());
+        api_key(&saved.unwrap_or_default(), std::env::var("GEMINI_API_KEY").ok())
+    });
     Arc::new(YouTube::start(
         paths.cache_dir.join("tools"),
         Sources::official(),
@@ -837,6 +859,7 @@ fn start_youtube(app: &AppHandle, paths: &Paths) -> Arc<YouTube> {
         root,
         Arc::clone(&notify) as Arc<dyn ToolsNotify>,
         notify as Arc<dyn JobsNotify>,
+        gemini_key,
     ))
 }
 
@@ -909,14 +932,16 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             let dir = std::env::temp_dir().join(format!("music-test-youtube-{}", generation_stamp()));
             let nowhere = || "http://127.0.0.1:9/x".to_string();
             let sources = Sources {
+                build: Some(crate::youtube::tools::WINDOWS),
                 ytdlp_url: nowhere(),
                 ytdlp_sums_url: nowhere(),
                 ffmpeg_release_url: nowhere(),
                 deno_zip_url: nowhere(),
                 deno_sums_url: nowhere(),
             };
-            Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent)))
+            Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent), Box::new(|| None)))
         },
+        video_base: None,
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),

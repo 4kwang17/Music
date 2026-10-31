@@ -38,6 +38,9 @@ pub struct Settings {
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
+    /// The Gemini API key that names downloaded YouTube songs; empty for none.
+    #[serde(default)]
+    pub gemini_key: String,
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
@@ -59,6 +62,7 @@ impl Default for Settings {
             lyrics_recognize: true,
             lyrics_timing: false,
             show_videos: true,
+            gemini_key: String::new(),
             language: Language::System,
         }
     }
@@ -467,6 +471,7 @@ mod tests {
             lyrics_recognize: false,
             lyrics_timing: true,
             show_videos: true,
+            gemini_key: "a key".into(),
             language: Language::Jp,
         };
         save(&file, &settings).unwrap();

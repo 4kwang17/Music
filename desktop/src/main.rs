@@ -67,6 +67,7 @@ fn main() {
             commands::set_cutout,
             commands::retry_cutout,
             commands::set_show_videos,
+            commands::set_gemini_key,
             commands::set_language,
             commands::set_shown_names,
             commands::get_aliases,

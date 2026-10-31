@@ -253,6 +253,10 @@ pub struct SettingsDto {
     pub lyrics_timing_total: usize,
     pub lyrics_timing_left: usize,
     pub show_videos: bool,
+    /// Whether a Gemini key is saved (the key itself stays out of the window).
+    pub gemini_key_saved: bool,
+    /// Where songs' videos are served, when not over the `artwork` scheme.
+    pub video_base: Option<String>,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
@@ -284,6 +288,8 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_timing_total: timing_total,
         lyrics_timing_left: timing_left,
         show_videos: settings.show_videos,
+        gemini_key_saved: !settings.gemini_key.is_empty(),
+        video_base: state.video_base.clone(),
         language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
@@ -718,7 +724,12 @@ pub async fn youtube_add(
         if !links.is_empty() {
             let tools = youtube.tools.get()?;
             for link in &links {
-                let (videos, album) = ytdlp::expand(&tools, link, channel_limit.clamp(1, 500))?;
+                let limit = channel_limit.clamp(1, 500);
+                let page = match link {
+                    ytdlp::Link::Video(id) => ytdlp::watch_url(id),
+                    _ => "https://www.youtube.com".to_string(),
+                };
+                let (videos, album) = youtube.sign_in.attempt(&tools, &page, |tools| ytdlp::expand(tools, link, limit))?;
                 youtube.queue.add(videos, album);
             }
         }
@@ -1025,6 +1036,14 @@ pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Re
 pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
     update_settings(&state, |settings| settings.show_videos = on);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// The Gemini key that names downloaded YouTube songs; empty removes it. Saved at once.
+#[tauri::command]
+pub async fn set_gemini_key(state: State<'_, AppState>, key: String) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.gemini_key = key.trim().to_string());
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the Gemini key".to_string())?;
     Ok(settings_dto(&state))
 }
 

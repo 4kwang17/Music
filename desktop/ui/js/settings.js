@@ -63,6 +63,7 @@ export function createSettings(
     onLyricsTiming,
     onLookAgain,
     onShowVideos,
+    onGeminiKey,
     onFindGenres,
     onGallery,
     onLanguage,
@@ -89,6 +90,10 @@ export function createSettings(
     }
     if (e.target.id === "show-videos") {
       onShowVideos(e.target.checked);
+      return;
+    }
+    if (e.target.id === "gemini-key") {
+      onGeminiKey(e.target.value);
       return;
     }
     if (e.target.id === "language") {
@@ -357,6 +362,11 @@ export function createSettings(
     /** Check the Show videos switch. */
     showVideos(on) {
       $("show-videos").checked = on;
+    },
+    /** The Gemini key field: empty, saying whether a key is saved. */
+    showGeminiKey(saved) {
+      $("gemini-key").value = "";
+      $("gemini-key").placeholder = saved ? "Key saved; paste to replace" : "Paste a key";
     },
     showGalleryBusy,
     showGalleryStatus,

@@ -2853,6 +2853,9 @@ name = "lzma-rust2"
 version = "0.15.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
+dependencies = [
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "mac_address"
@@ -3066,6 +3069,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "lindera",
+ "lzma-rust2",
  "music-core",
  "ort",
  "percent-encoding",
@@ -3076,6 +3080,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "souvlaki",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

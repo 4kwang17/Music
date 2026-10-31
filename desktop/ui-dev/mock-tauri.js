@@ -131,6 +131,7 @@
       .catch(() => {});
   }
   let showVideos = !params.has("videosOff");
+  let geminiKeySaved = false;
   // ?language=kr (or en, jp) is the saved Language; ?aliases starts with two aliases for mock artists.
   let language = params.get("language") ?? "system";
   let aliases = params.has("aliases")
@@ -178,6 +179,7 @@
     lyricsTimingTotal: 23,
     lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
     showVideos,
+    geminiKeySaved,
     language,
     lyricsChecked: 812,
     lyricsTotal: 5031,
@@ -560,6 +562,10 @@
     },
     set_show_videos: ({ on }) => {
       showVideos = on;
+      return settingsDto();
+    },
+    set_gemini_key: ({ key }) => {
+      geminiKeySaved = key.trim() !== "";
       return settingsDto();
     },
     set_language: ({ language: next }) => {
