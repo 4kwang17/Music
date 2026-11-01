@@ -420,11 +420,16 @@
             <p class="setting-help" id="gallery-help">Kept on this PC only. Pictures are cut out automatically; already transparent ones are kept as they are.</p>
           </div>
           <div class="setting-row switch-row">
+            <label for="video-features">Video features</label>
+            <input class="switch" id="video-features" type="checkbox" role="switch" aria-describedby="video-features-help" checked />
+            <p class="setting-help" id="video-features-help">Turn off for a lighter app that only plays music: no videos, no YouTube tab and nothing downloading. Your songs and downloaded videos stay where they are.</p>
+          </div>
+          <div class="setting-row switch-row" id="show-videos-row">
             <label for="show-videos">Show videos</label>
             <input class="switch" id="show-videos" type="checkbox" role="switch" aria-describedby="show-videos-help" checked />
             <p class="setting-help" id="show-videos-help">A song downloaded with its video plays the video in place of its cover, without sound.</p>
           </div>
-          <div class="setting-row switch-row">
+          <div class="setting-row switch-row" id="gemini-key-row">
             <label for="gemini-key">Gemini API key</label>
             <input class="setting-select" id="gemini-key" type="password" placeholder="Paste a key" autocomplete="off" spellcheck="false" aria-describedby="gemini-key-help" />
             <p class="setting-help" id="gemini-key-help">Names songs downloaded from the YouTube tab. Their video titles, channels and links are sent to Google's Gemini. The key is kept on this PC, unencrypted. Clear it to stop.</p>
@@ -491,6 +496,23 @@
             <span id="lyrics-again-label">Songs without lyrics</span>
             <button class="button-secondary" id="lyrics-look-again" type="button" aria-describedby="lyrics-again-label lyrics-look-again-status">Look again for songs without lyrics</button>
             <p class="setting-help" id="lyrics-look-again-status" aria-live="polite"></p>
+          </div>
+        </section>
+        <section class="settings-section" id="host-settings" aria-labelledby="host-heading">
+          <h3 class="settings-heading" id="host-heading">Phones &amp; other devices</h3>
+          <div class="setting-row switch-row">
+            <label for="hosting">Host on this network</label>
+            <input class="switch" id="hosting" type="checkbox" role="switch" aria-describedby="hosting-help" />
+            <p class="setting-help" id="hosting-help">Browse your library and play songs in the browser of a phone or other device on the same Wi-Fi. The sound plays on that device. Stays available while this app is open. If a device can't connect, allow Music Player through this PC's firewall.</p>
+            <p class="host-error" id="host-error" role="alert"></p>
+            <dl class="host-details" id="host-details" hidden>
+              <dt>Address</dt>
+              <dd id="host-address"></dd>
+              <dt>Code</dt>
+              <dd id="host-code"></dd>
+            </dl>
+            <button class="button-secondary host-new-code" id="host-new-code" type="button" aria-describedby="host-new-code-help">New code</button>
+            <p class="setting-help" id="host-new-code-help">Each device asks for the code once. A new code signs every device out.</p>
           </div>
         </section>
         <section class="settings-section" aria-labelledby="views-heading">

@@ -10,7 +10,8 @@
 // pickDelay=<ms> (how long the image picker stays open), playlistDelay=<ms>
 // (how long removing or moving playlist songs takes), photoDelay=<ms> and
 // photoFails=<n> (album photos: how long they take, and how many of the songs
-// fail), genreDelay=<ms> (how long each Find genres lookup takes).
+// fail), genreDelay=<ms> (how long each Find genres lookup takes), musicOnly
+// (video features are off).
 // window.__mockDrop(payload) simulates dropping
 // files on the window.
 // Every 9th song is Piano, every 9th+1 Rock; every 23rd is by "Tak, Hatsune Miku".
@@ -131,6 +132,8 @@
       .catch(() => {});
   }
   let showVideos = !params.has("videosOff");
+  let videoFeatures = !params.has("musicOnly");
+  let host = { on: false, address: null, code: null, error: null };
   let geminiKeySaved = false;
   // ?language=kr (or en, jp) is the saved Language; ?aliases starts with two aliases for mock artists.
   let language = params.get("language") ?? "system";
@@ -178,6 +181,7 @@
     lyricsTimed: 9,
     lyricsTimingTotal: 23,
     lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
+    videoFeatures,
     showVideos,
     geminiKeySaved,
     language,
@@ -559,6 +563,21 @@
       Object.assign(pictureItem(slot, id), { state: "cutting", error: null });
       cutLater(slot, id, { fails: false });
       return changed(slot);
+    },
+    set_video_features: ({ on }) => {
+      videoFeatures = on;
+      return settingsDto();
+    },
+    get_host: () => host,
+    set_hosting: ({ on }) => {
+      host = on
+        ? { on, address: "http://192.168.1.20:8734", code: host.code ?? "482913", error: null }
+        : { on, address: null, code: null, error: null };
+      return host;
+    },
+    new_host_code: () => {
+      host = { ...host, code: "730264" };
+      return host;
     },
     set_show_videos: ({ on }) => {
       showVideos = on;

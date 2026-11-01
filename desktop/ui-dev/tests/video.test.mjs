@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { showsWords } from "../../ui/js/lyrics.js";
-import { seekLead, seekTarget, shouldPlay } from "../../ui/js/video.js";
+import { seekLead, seekTarget, shouldPlay, shownTab, showsVideoFilter, videosPlay } from "../../ui/js/video.js";
 
 test("the video is nudged only when it drifts more than half a second", () => {
   assert.equal(seekTarget(10, 10400, false), null);
@@ -69,4 +69,24 @@ test("the full view gives a video the whole stage only when there are no words",
   for (const state of ["none", "loading", "instrumental", "unreachable", "off", "nothing", undefined]) {
     assert.equal(showsWords(state), false, String(state));
   }
+});
+
+test("with video features off, the YouTube tab gives way to Songs and other tabs stay", () => {
+  assert.equal(shownTab("youtube", false), "songs");
+  assert.equal(shownTab("youtube", true), "youtube");
+  assert.equal(shownTab("albums", false), "albums");
+  assert.equal(shownTab("albums", true), "albums");
+});
+
+test("with video features off, no video plays whatever Show videos says", () => {
+  assert.equal(videosPlay(true, true), true);
+  assert.equal(videosPlay(true, false), false);
+  assert.equal(videosPlay(false, true), false);
+  assert.equal(videosPlay(false, false), false);
+});
+
+test("with video features off, the video filter is hidden even when songs have videos", () => {
+  assert.equal(showsVideoFilter([{ hasVideo: true }], true), true);
+  assert.equal(showsVideoFilter([{ hasVideo: false }], true), false);
+  assert.equal(showsVideoFilter([{ hasVideo: true }], false), false);
 });

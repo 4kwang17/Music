@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Music Player</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <svg hidden aria-hidden="true">
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4.5h4.5v15H6zM13.5 4.5H18v15h-4.5z" /></symbol>
+      <symbol id="i-previous" viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z" /></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z" /></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15.5 4 7.5 12l8 8 1.8-1.8L11 12l6.3-6.2z" /></symbol>
+      <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 4l4 3.5L16 11V8.5h-1.6c-1 0-1.9.5-2.5 1.3L8 15.4c-1 1.4-2.6 2.1-4.3 2.1H2v-2h1.7c1 0 1.9-.5 2.5-1.3l3.9-5.6c1-1.4 2.6-2.1 4.3-2.1H16zM2 6.5h1.7c1.600 0 3 .6 4 1.800L6.500 10c-.7-.9-1.700-1.500-2.800-1.500H2zM16 13l4 3.500L16 20v-2.500h-1.600c-1.600 0-3-.6-4-1.800l1.200-1.700c.7.9 1.700 1.500 2.800 1.500H16z" /></symbol>
+    </svg>
+
+    <main class="sign-in" id="sign-in" hidden>
+      <h1>Music Player</h1>
+      <form id="sign-in-form">
+        <label for="code">Enter the code shown in the app's Settings on your PC</label>
+        <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" required />
+        <button class="button primary" type="submit">Continue</button>
+        <p class="message" id="sign-in-message" role="alert"></p>
+      </form>
+    </main>
+
+    <main class="notice" id="notice" hidden>
+      <p id="notice-text"></p>
+      <button class="button" id="notice-retry" type="button">Try again</button>
+    </main>
+
+    <div class="app" id="app" hidden>
+      <header class="top">
+        <div class="browse-top" id="browse-top">
+          <input class="search" id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search" />
+          <nav class="tabs" aria-label="Library views">
+            <a href="#songs" data-tab="songs">Songs</a>
+            <a href="#albums" data-tab="albums">Albums</a>
+            <a href="#artists" data-tab="artists">Artists</a>
+            <a href="#genres" data-tab="genres">Genres</a>
+            <a href="#playlists" data-tab="playlists">Playlists</a>
+          </nav>
+        </div>
+        <div class="group-top" id="group-top" hidden>
+          <a class="icon-button" id="back" aria-label="Back"><svg class="icon"><use href="#i-back" /></svg></a>
+          <div class="group-names">
+            <h1 id="group-title"></h1>
+            <p id="group-subtitle"></p>
+          </div>
+        </div>
+        <div class="group-actions" id="group-actions" hidden>
+          <button class="button primary" id="group-play" type="button"><svg class="icon"><use href="#i-play" /></svg>Play</button>
+          <button class="button" id="group-shuffle" type="button"><svg class="icon"><use href="#i-shuffle" /></svg>Shuffle</button>
+        </div>
+      </header>
+
+      <p class="status" id="status" role="status"></p>
+      <ul class="rows" id="rows"></ul>
+      <div id="more" aria-hidden="true"></div>
+
+      <footer class="player" id="player" hidden>
+        <input class="seek" id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position in the song" />
+        <div class="player-row">
+          <span class="thumb" id="player-cover"></span>
+          <div class="names">
+            <p class="name" id="player-title"></p>
+            <p class="detail" id="player-detail"></p>
+          </div>
+          <span class="times" id="player-time"></span>
+          <button class="icon-button" id="previous" type="button" aria-label="Previous song"><svg class="icon"><use href="#i-previous" /></svg></button>
+          <button class="icon-button big" id="play" type="button" aria-label="Play"><svg class="icon"><use id="play-icon" href="#i-play" /></svg></button>
+          <button class="icon-button" id="next" type="button" aria-label="Next song"><svg class="icon"><use href="#i-next" /></svg></button>
+        </div>
+        <p class="message" id="player-message" role="status"></p>
+      </footer>
+    </div>
+
+    <audio id="audio" preload="auto"></audio>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

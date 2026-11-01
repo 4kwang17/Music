@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
 use crate::aliases;
+use crate::host::control::{self, HostDto};
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
@@ -252,6 +253,7 @@ pub struct SettingsDto {
     pub lyrics_timed: usize,
     pub lyrics_timing_total: usize,
     pub lyrics_timing_left: usize,
+    pub video_features: bool,
     pub show_videos: bool,
     /// Whether a Gemini key is saved (the key itself stays out of the window).
     pub gemini_key_saved: bool,
@@ -285,6 +287,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_timed: timed,
         lyrics_timing_total: timing_total,
         lyrics_timing_left: timing_left,
+        video_features: settings.video_features,
         show_videos: settings.show_videos,
         gemini_key_saved: !settings.gemini_key.is_empty(),
         language: settings.language,
@@ -1034,6 +1037,42 @@ pub async fn set_show_videos(state: State<'_, AppState>, on: bool) -> Result<Set
     update_settings(&state, |settings| settings.show_videos = on);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the Show videos setting".to_string())?;
     Ok(settings_dto(&state))
+}
+
+/// Video and YouTube features on or off. Off, nothing more downloads; songs
+/// still waiting stay in the list for when it's on again. Saved at once.
+#[tauri::command]
+pub async fn set_video_features(state: State<'_, AppState>, on: bool) -> Result<SettingsDto, String> {
+    update_settings(&state, |settings| settings.video_features = on);
+    if on {
+        state.youtube.queue.open();
+    } else {
+        state.youtube.queue.close();
+    }
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the video setting".to_string())?;
+    Ok(settings_dto(&state))
+}
+
+/// Where the web page for phones is, as of now (the network can change).
+#[tauri::command]
+pub async fn get_host(state: State<'_, AppState>) -> Result<HostDto, String> {
+    Ok(control::dto(&state))
+}
+
+/// Serve the web page for phones, or stop. Saved at once.
+#[tauri::command]
+pub async fn set_hosting(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<HostDto, String> {
+    let host = control::set_hosting(&app, on);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the hosting setting".to_string())?;
+    Ok(host)
+}
+
+/// Replace the web page's code, signing every device out. Saved at once.
+#[tauri::command]
+pub async fn new_host_code(state: State<'_, AppState>) -> Result<HostDto, String> {
+    let host = control::new_code(&state);
+    backend::save_settings_now(&state).map_err(|_| "Couldn't save the new code".to_string())?;
+    Ok(host)
 }
 
 /// The Gemini key that names downloaded YouTube songs; empty removes it. Saved at once.

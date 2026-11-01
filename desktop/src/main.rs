@@ -8,6 +8,7 @@ mod commands;
 mod cutout;
 mod cutter;
 mod genres;
+mod host;
 mod lobby;
 mod pictures;
 mod lyrics;
@@ -66,7 +67,11 @@ fn main() {
             commands::choose_picture,
             commands::set_cutout,
             commands::retry_cutout,
+            commands::set_video_features,
             commands::set_show_videos,
+            commands::get_host,
+            commands::set_hosting,
+            commands::new_host_code,
             commands::set_gemini_key,
             commands::set_language,
             commands::set_shown_names,
@@ -136,6 +141,7 @@ fn main() {
         if let RunEvent::Exit = event {
             let state = app.state::<backend::AppState>();
             backend::save_settings_if_dirty(&state);
+            host::control::stop(&state);
             // Don't leave yt-dlp downloading with no window.
             state.youtube.queue.stop();
         }

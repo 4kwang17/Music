@@ -49,6 +49,21 @@ export function shouldPlay(playing, positionMs, offsetMs, durationS) {
   return playing && at >= 0 && at < durationS;
 }
 
+/** The tab to show for `tab`: with video features off there's no YouTube tab. */
+export function shownTab(tab, videoFeatures) {
+  return tab === "youtube" && !videoFeatures ? "songs" : tab;
+}
+
+/** Whether songs' videos play: both the video features and Show videos have to be on. */
+export function videosPlay(videoFeatures, showVideos) {
+  return videoFeatures && showVideos;
+}
+
+/** The With video filter shows only with video features on and a song that has one. */
+export function showsVideoFilter(tracks, videoFeatures) {
+  return videoFeatures && tracks.some((t) => t.hasVideo);
+}
+
 /**
  * Videos in the cover `spots` (the elements the cover's image sits in);
  * `urlOf(trackId)` gives a video's address. A spot's video loads only while

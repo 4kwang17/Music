@@ -79,6 +79,8 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The YouTube tab: its tools and download queue (youtube/).
     pub youtube: Arc<YouTube>,
+    /// The web page for phones (host/): None while off, Err when it couldn't start.
+    pub host: Mutex<Option<Result<crate::host::Server, String>>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -375,6 +377,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
         youtube,
+        host: Mutex::new(None),
     });
     crate::video::allow_local_files(app);
     let state = app.state::<AppState>();
@@ -393,7 +396,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
     }
-    state.youtube.queue.open();
+    // Off, nothing downloads; the songs still waiting stay in the list.
+    if lock(&state.settings).video_features {
+        state.youtube.queue.open();
+    }
+    crate::host::control::start_if_on(app);
     Ok(())
 }
 
@@ -930,6 +937,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             };
             Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent), Box::new(|| None)))
         },
+        host: Mutex::new(None),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
