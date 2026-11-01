@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { showsWords } from "../../ui/js/lyrics.js";
-import { seekLead, seekTarget, shouldPlay, shownTab, showsVideoFilter, videosPlay } from "../../ui/js/video.js";
+import { createMpvVideo, seekLead, seekTarget, shouldPlay, shownTab, showsVideoFilter, videosPlay } from "../../ui/js/video.js";
 
 test("the video is nudged only when it drifts more than half a second", () => {
   assert.equal(seekTarget(10, 10400, false), null);
@@ -89,4 +89,59 @@ test("with video features off, the video filter is hidden even when songs have v
   assert.equal(showsVideoFilter([{ hasVideo: true }], true), true);
   assert.equal(showsVideoFilter([{ hasVideo: false }], true), false);
   assert.equal(showsVideoFilter([{ hasVideo: true }], false), false);
+});
+
+function mpvCalls() {
+  const calls = [];
+  return { calls, video: createMpvVideo((command, args) => calls.push([command, args])) };
+}
+
+test("the mpv window follows a song with a video", () => {
+  const { calls, video } = mpvCalls();
+  video.show({ id: 7, hasVideo: true }, true, true);
+  video.position(1500, true);
+  assert.deepEqual(calls.at(-1), ["mpv_video", { id: 7, playing: true, positionMs: 1500 }]);
+});
+
+test("the mpv window hears about a pause", () => {
+  const { calls, video } = mpvCalls();
+  video.show({ id: 7, hasVideo: true }, true, true);
+  video.position(1500, false);
+  assert.deepEqual(calls.at(-1), ["mpv_video", { id: 7, playing: false, positionMs: 1500 }]);
+});
+
+test("a song without a video closes the mpv window once", () => {
+  const { calls, video } = mpvCalls();
+  video.show({ id: 7, hasVideo: true }, true, true);
+  calls.length = 0;
+  video.show({ id: 8, hasVideo: false }, true, true);
+  video.show({ id: 8, hasVideo: false }, true, true);
+  video.position(2000, true);
+  assert.deepEqual(calls, [["mpv_video", { id: null, playing: true, positionMs: 0 }]]);
+});
+
+test("nothing is sent while no video has played", () => {
+  const { calls, video } = mpvCalls();
+  video.show({ id: 8, hasVideo: false }, true, true);
+  video.position(2000, true);
+  assert.deepEqual(calls, []);
+});
+
+test("Show videos off closes the mpv window", () => {
+  const { calls, video } = mpvCalls();
+  video.show({ id: 7, hasVideo: true }, true, true);
+  video.show({ id: 7, hasVideo: true }, true, false);
+  assert.equal(calls.at(-1)[1].id, null);
+});
+
+test("a system asking for less motion gets no mpv window", () => {
+  globalThis.matchMedia = () => ({ matches: true });
+  try {
+    const { calls, video } = mpvCalls();
+    video.show({ id: 7, hasVideo: true }, true, true);
+    video.position(1500, true);
+    assert.deepEqual(calls, []);
+  } finally {
+    delete globalThis.matchMedia;
+  }
 });

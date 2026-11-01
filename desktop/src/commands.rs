@@ -255,6 +255,8 @@ pub struct SettingsDto {
     pub lyrics_timing_left: usize,
     pub video_features: bool,
     pub show_videos: bool,
+    /// Whether songs' videos play in mpv's own window (mpv.rs), not the app's.
+    pub mpv: bool,
     /// Whether a Gemini key is saved (the key itself stays out of the window).
     pub gemini_key_saved: bool,
     pub language: Language,
@@ -289,6 +291,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_timing_left: timing_left,
         video_features: settings.video_features,
         show_videos: settings.show_videos,
+        mpv: crate::mpv::available(),
         gemini_key_saved: !settings.gemini_key.is_empty(),
         language: settings.language,
         lyrics_checked: progress.checked,
@@ -1029,6 +1032,21 @@ pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
 #[tauri::command]
 pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
     backend::apply_aliases(&state, rows)
+}
+
+/// Show song `id`'s video in mpv's window, at `position_ms` in the song; no `id`
+/// closes the window.
+#[tauri::command]
+pub async fn mpv_video(
+    state: State<'_, AppState>,
+    mpv: State<'_, crate::mpv::MpvVideo>,
+    id: Option<TrackId>,
+    playing: bool,
+    position_ms: u64,
+) -> Result<(), String> {
+    let library = state.library.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    mpv.show(crate::mpv::want_for(&library, id, playing, position_ms));
+    Ok(())
 }
 
 /// Play songs' videos in place of their covers, or not. Saved at once.
