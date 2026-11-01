@@ -184,3 +184,31 @@ export function createCoverVideos(spots, urlOf) {
     },
   };
 }
+
+/**
+ * Videos in mpv's own window (Linux, where the backend finds mpv), with the same
+ * calls as createCoverVideos. The backend follows the song; a null id closes the
+ * window.
+ */
+export function createMpvVideo(invoke) {
+  const reduceMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let id = null;
+
+  function send(playing, positionMs) {
+    Promise.resolve(invoke("mpv_video", { id, playing, positionMs: Math.max(0, Math.round(positionMs)) })).catch(() => {});
+  }
+
+  return {
+    /** Show `track`'s video, or close the window; `enabled` is Show videos. */
+    show(track, playing, enabled) {
+      const next = track?.hasVideo && enabled && !reduceMotion?.matches ? track.id : null;
+      if (next === id) return;
+      id = next;
+      if (id === null) send(playing, 0);
+    },
+    /** The song's position changed (playing, or a seek). */
+    position(positionMs, playing) {
+      if (id !== null) send(playing, positionMs);
+    },
+  };
+}

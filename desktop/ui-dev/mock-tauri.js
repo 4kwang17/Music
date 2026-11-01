@@ -183,6 +183,7 @@
     lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
     videoFeatures,
     showVideos,
+    mpv: false,
     geminiKeySaved,
     language,
     lyricsChecked: 812,
@@ -579,6 +580,7 @@
       host = { ...host, code: "730264" };
       return host;
     },
+    mpv_video: () => null,
     set_show_videos: ({ on }) => {
       showVideos = on;
       return settingsDto();

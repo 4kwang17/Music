@@ -14,6 +14,8 @@ mod pictures;
 mod lyrics;
 mod media;
 mod model;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod mpv;
 mod photos;
 mod playlists;
 mod recognize;
@@ -69,6 +71,7 @@ fn main() {
             commands::retry_cutout,
             commands::set_video_features,
             commands::set_show_videos,
+            commands::mpv_video,
             commands::get_host,
             commands::set_hosting,
             commands::new_host_code,
@@ -130,6 +133,7 @@ fn main() {
             commands::jump_to_context,
         ])
         .setup(|app| {
+            app.manage(mpv::MpvVideo::default());
             backend::setup(app.handle())?;
             media::init(app.handle());
             Ok(())

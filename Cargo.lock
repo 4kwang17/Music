@@ -3086,6 +3086,7 @@ dependencies = [
  "crc32fast",
  "icu_normalizer",
  "image",
+ "libc",
  "lindera",
  "lzma-rust2",
  "music-core",

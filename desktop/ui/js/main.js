@@ -22,7 +22,7 @@ import { createSettings } from "./settings.js";
 import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
-import { createCoverVideos, showsVideoFilter, shownTab, videosPlay } from "./video.js";
+import { createCoverVideos, createMpvVideo, showsVideoFilter, shownTab, videosPlay } from "./video.js";
 import { createYouTube } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
@@ -282,11 +282,18 @@ const coverVideos = createCoverVideos(
   (id) => state.tracksById.get(id)?.videoUrl ?? videoUrl(id),
 );
 
+const mpvVideo = createMpvVideo(invoke);
+
+/** What plays songs' videos: mpv's window where there's mpv, or the covers' spots. */
+function songVideos() {
+  return state.mpv ? mpvVideo : coverVideos;
+}
+
 /** The playing song's video, or its cover. */
 function showVideo() {
   const current = state.player?.current ?? null;
-  coverVideos.show(state.tracksById.get(current), Boolean(state.player?.playing), videosPlay(state.videoFeatures ?? true, state.showVideos ?? true));
-  coverVideos.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
+  songVideos().show(state.tracksById.get(current), Boolean(state.player?.playing), videosPlay(state.videoFeatures ?? true, state.showVideos ?? true));
+  songVideos().position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
 }
 
 // The YouTube tab
@@ -767,6 +774,7 @@ async function loadSettings() {
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
   state.videoFeatures = loaded.videoFeatures ?? true;
+  state.mpv = loaded.mpv ?? false;
   showVideoFeatures();
   settings.showGeminiKey(loaded.geminiKeySaved);
   setLanguage(loaded.language);
@@ -1649,7 +1657,7 @@ async function start() {
       player.renderPosition(positionMs, durationMs);
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
-      coverVideos.position(positionMs, Boolean(state.player?.playing));
+      songVideos().position(positionMs, Boolean(state.player?.playing));
     }),
     listen("lyrics-files", ({ saved, failed }) => {
       state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
