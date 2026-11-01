@@ -62,7 +62,10 @@ export function createSettings(
     onLyricsRecognize,
     onLyricsTiming,
     onLookAgain,
+    onVideoFeatures,
     onShowVideos,
+    onHosting,
+    onNewHostCode,
     onGeminiKey,
     onFindGenres,
     onGallery,
@@ -86,6 +89,14 @@ export function createSettings(
   backdrop.addEventListener("change", (e) => {
     if (e.target.id === "lossless") {
       onLossless(e.target.checked);
+      return;
+    }
+    if (e.target.id === "video-features") {
+      onVideoFeatures(e.target.checked);
+      return;
+    }
+    if (e.target.id === "hosting") {
+      onHosting(e.target.checked);
       return;
     }
     if (e.target.id === "show-videos") {
@@ -185,6 +196,7 @@ export function createSettings(
   });
 
   $("lyrics-look-again").addEventListener("click", () => onLookAgain());
+  $("host-new-code").addEventListener("click", () => onNewHostCode());
 
   /** "Saved lyrics for 386 songs", with " · Couldn't save 3" when some failed. */
   function showLyricsFiles(saved, failed) {
@@ -362,6 +374,20 @@ export function createSettings(
     /** Check the Show videos switch. */
     showVideos(on) {
       $("show-videos").checked = on;
+    },
+    /** The video features switch; Show videos and the Gemini key only matter with it on. */
+    showVideoFeatures(on) {
+      $("video-features").checked = on;
+      $("show-videos-row").hidden = !on;
+      $("gemini-key-row").hidden = !on;
+    },
+    /** The Hosting row: `host` is { on, address, code, error }. */
+    showHost({ on, address, code, error }) {
+      $("hosting").checked = on;
+      $("host-details").hidden = !address;
+      $("host-address").textContent = address ?? "";
+      $("host-code").textContent = code ?? "";
+      $("host-error").textContent = error ?? "";
     },
     /** The Gemini key field: empty, saying whether a key is saved. */
     showGeminiKey(saved) {

@@ -381,6 +381,11 @@ impl Queue {
         self.shared.wake.notify_all();
     }
 
+    /// Start nothing more until opened again; a download under way finishes.
+    pub fn close(&self) {
+        self.shared.lock().opened = false;
+    }
+
     pub fn jobs(&self) -> Vec<JobDto> {
         self.shared.lock().jobs.clone()
     }
@@ -745,6 +750,26 @@ mod tests {
             Arc::clone(&s.identifier) as Arc<dyn Identifier>,
             Arc::clone(&s.heard) as Arc<dyn JobsNotify>,
         );
+        queue.add(vec![found("aaaaaaaaaaa", "Haru")], None);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(status_of(&queue.jobs(), "aaaaaaaaaaa"), "queued");
+        queue.open();
+        until(&queue, |jobs| status_of(jobs, "aaaaaaaaaaa") == "failed");
+    }
+
+    #[test]
+    fn a_closed_queue_keeps_its_songs_waiting_until_it_opens_again() {
+        let (s, _) = setup(&[]);
+        let queue = Queue::start(
+            s.state.clone(),
+            // A job that started now would fail with no music folder.
+            Box::new(|| None),
+            Arc::clone(&s.fake) as Arc<dyn Downloader>,
+            Arc::clone(&s.identifier) as Arc<dyn Identifier>,
+            Arc::clone(&s.heard) as Arc<dyn JobsNotify>,
+        );
+        queue.open();
+        queue.close();
         queue.add(vec![found("aaaaaaaaaaa", "Haru")], None);
         thread::sleep(Duration::from_millis(100));
         assert_eq!(status_of(&queue.jobs(), "aaaaaaaaaaa"), "queued");

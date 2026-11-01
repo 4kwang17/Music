@@ -22,7 +22,7 @@ import { createSettings } from "./settings.js";
 import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
-import { createCoverVideos } from "./video.js";
+import { createCoverVideos, showsVideoFilter, shownTab, videosPlay } from "./video.js";
 import { createYouTube } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
@@ -258,7 +258,10 @@ const settings = createSettings(document, {
   onLyricsRecognize: chooseLyricsRecognize,
   onLyricsTiming: chooseLyricsTiming,
   onLookAgain: lookAgainForLyrics,
+  onVideoFeatures: chooseVideoFeatures,
   onShowVideos: chooseShowVideos,
+  onHosting: chooseHosting,
+  onNewHostCode: replaceHostCode,
   onGeminiKey: chooseGeminiKey,
   onFindGenres: openFindGenres,
   onLanguage: chooseLanguage,
@@ -282,7 +285,7 @@ const coverVideos = createCoverVideos(
 /** The playing song's video, or its cover. */
 function showVideo() {
   const current = state.player?.current ?? null;
-  coverVideos.show(state.tracksById.get(current), Boolean(state.player?.playing), state.showVideos ?? true);
+  coverVideos.show(state.tracksById.get(current), Boolean(state.player?.playing), videosPlay(state.videoFeatures ?? true, state.showVideos ?? true));
   coverVideos.position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
 }
 
@@ -526,6 +529,47 @@ const aliasDialog = createAliasDialog(document, {
 });
 
 
+/**
+ * Video features on or off: the YouTube tab, the With video filter and songs'
+ * videos come and go together.
+ */
+function showVideoFeatures() {
+  const on = state.videoFeatures ?? true;
+  settings.showVideoFeatures(on);
+  document.querySelector('.tabs [data-tab="youtube"]').hidden = !on;
+  showVideoFilter(state.shownTracks);
+  showVideo();
+  if (shownTab(state.tab, on) !== state.tab && state.tab) setTab(shownTab(state.tab, on));
+}
+
+async function chooseVideoFeatures(on) {
+  state.videoFeatures = on;
+  showVideoFeatures();
+  try {
+    await invoke("set_video_features", { on });
+  } catch {
+    toast("Couldn't save the video setting");
+  }
+}
+
+// Hosting: the web page for phones and other devices on this network
+
+async function chooseHosting(on) {
+  try {
+    settings.showHost(await invoke("set_hosting", { on }));
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
+async function replaceHostCode() {
+  try {
+    settings.showHost(await invoke("new_host_code"));
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
 async function chooseShowVideos(on) {
   state.showVideos = on;
   showVideo();
@@ -722,6 +766,8 @@ async function loadSettings() {
   };
   state.showVideos = loaded.showVideos ?? true;
   settings.showVideos(state.showVideos);
+  state.videoFeatures = loaded.videoFeatures ?? true;
+  showVideoFeatures();
   settings.showGeminiKey(loaded.geminiKeySaved);
   setLanguage(loaded.language);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
@@ -1415,7 +1461,7 @@ function setVideoFilter(mode) {
 
 /** The filter shows only when some song has a video; without any, every song shows. */
 function showVideoFilter(tracks) {
-  const any = tracks.some((t) => t.hasVideo);
+  const any = showsVideoFilter(tracks, state.videoFeatures ?? true);
   $("video-filter").hidden = !any;
   if (!any && videoFilter !== "all") setVideoFilter("all");
 }
@@ -1430,6 +1476,8 @@ function openSettings() {
   settings.showLanguage(state.languageSetting);
   settings.showAliases(aliasesText(state.aliases.length));
   settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
+  // Asked each time: this PC's address changes with the network it's on.
+  invoke("get_host").then(settings.showHost).catch(() => {});
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -1462,7 +1510,7 @@ document.querySelector(".tabs").addEventListener("keydown", (e) => {
   if (!step || !tab || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault();
   e.stopPropagation();
-  const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]:not([hidden])")];
   const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
   setTab(next.dataset.tab);
   next.focus();
@@ -1642,8 +1690,12 @@ async function start() {
   ]);
   watchDrops();
   showView();
-  if (state.tab === "youtube") youtube.open();
-  state.namesReady = Promise.allSettled([loadSettings(), loadAliases()]);
+  const settingsLoaded = loadSettings();
+  // Opening the YouTube tab gets its tools: only once Settings says it's there.
+  settingsLoaded.finally(() => {
+    if (state.tab === "youtube") youtube.open();
+  });
+  state.namesReady = Promise.allSettled([settingsLoaded, loadAliases()]);
   loadPhotos();
   loadLibrary();
   loadPlaylists();

@@ -68,6 +68,24 @@ fill in change. Everything else in the files (covers, track numbers, other apps'
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
 saved. There's no undo, so to revert a change, edit the songs again.
 
+**Video features:** Settings → Appearance → Video features off leaves a lighter app that only plays
+music: no videos, no YouTube tab and nothing downloading. Your songs and downloaded videos stay where
+they are, and downloads still waiting carry on when it's turned back on.
+
+### Playing on your phone
+
+Settings → Phones & other devices → **Host on this network** lets a phone or any other device on the
+same Wi-Fi browse your library and playlists and play songs in its browser, with nothing to install.
+The sound plays on that device, and hosting lasts while the app is open.
+
+Open the address Settings shows (like `http://192.168.1.20:8734`) and enter the code shown beside it.
+Each device asks once; **New code** signs every device out. If a device can't connect, allow Music
+Player through the PC's firewall.
+
+Hosting is off until you turn it on, answers only devices on your home network, and can't change
+anything. The connection isn't encrypted, so use it on networks you trust. Songs play in the formats
+the device's browser supports; a song it can't play (OGG or Opus on older iPhones, say) is skipped.
+
 ### Playlists
 
 To make a playlist, select songs, right-click and choose **Add to playlist ▸ New playlist…**, or use
@@ -165,6 +183,7 @@ The project is a Cargo workspace:
 - `tui/`: the terminal player (ratatui).
 - `desktop/`: the Tauri app. The Rust backend is in `src/`; the interface is plain HTML, CSS and
   JavaScript in `ui/`.
+- `desktop/web/`: the page phones open when hosting is on, served by `desktop/src/host/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so
   `ui/` can be opened in a normal browser.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are

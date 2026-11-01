@@ -43,7 +43,7 @@ fn content_type(file: &Path) -> &'static str {
 /// The bytes `range` asks for in a file of `len` bytes (first and last,
 /// inclusive), or None when it can't be satisfied. Only the first range of a
 /// list is served.
-fn requested(range: &str, len: u64) -> Option<(u64, u64)> {
+pub(crate) fn requested(range: &str, len: u64) -> Option<(u64, u64)> {
     let spec = range.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
     let (start, end) = spec.split_once('-')?;
     let (start, end) = match (start.trim(), end.trim()) {

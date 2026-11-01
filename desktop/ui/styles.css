@@ -2752,6 +2752,44 @@ img:not([hidden]) + .cover-placeholder {
   line-height: 1.45;
 }
 
+/* Settings → Phones & other devices */
+.host-details {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.host-details dt {
+  color: var(--muted);
+}
+
+.host-details dd {
+  margin: 0;
+  font-weight: 600;
+  user-select: text;
+}
+
+.host-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.host-error:empty {
+  display: none;
+}
+
+.host-details[hidden] ~ .host-new-code,
+.host-details[hidden] ~ #host-new-code-help {
+  display: none;
+}
+
+.host-new-code {
+  justify-self: start;
+}
+
 /* A checkbox drawn as a switch */
 .switch {
   position: relative;

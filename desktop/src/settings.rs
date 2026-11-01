@@ -35,6 +35,9 @@ pub struct Settings {
     /// Time plain lyrics on this PC (off until the person turns it on: a large download).
     #[serde(default)]
     pub lyrics_timing: bool,
+    /// Everything about videos and YouTube; off leaves a music player only.
+    #[serde(deserialize_with = "or_true")]
+    pub video_features: bool,
     /// Play a song's video in place of its cover.
     #[serde(deserialize_with = "or_true")]
     pub show_videos: bool,
@@ -44,6 +47,12 @@ pub struct Settings {
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
+    /// Serve the web page for phones on the home network (host/).
+    #[serde(deserialize_with = "or_default")]
+    pub host_on: bool,
+    /// The page's code and its devices' secret; made the first time hosting starts.
+    #[serde(deserialize_with = "or_default")]
+    pub host_access: Option<crate::host::Access>,
 }
 
 impl Default for Settings {
@@ -61,9 +70,12 @@ impl Default for Settings {
             lyrics_files: true,
             lyrics_recognize: true,
             lyrics_timing: false,
+            video_features: true,
             show_videos: true,
             gemini_key: String::new(),
             language: Language::System,
+            host_on: false,
+            host_access: None,
         }
     }
 }
@@ -326,6 +338,27 @@ mod tests {
     }
 
     #[test]
+    fn video_features_stay_on_for_settings_saved_before_they_could_be_turned_off() {
+        assert!(Settings::default().video_features);
+        let saved_earlier: Settings = serde_json::from_str(r#"{"showVideos":false}"#).unwrap();
+        assert!(saved_earlier.video_features);
+        assert!(!saved_earlier.show_videos);
+        let broken: Settings = serde_json::from_str(r#"{"videoFeatures":"maybe"}"#).unwrap();
+        assert!(broken.video_features);
+    }
+
+    #[test]
+    fn hosting_stays_off_until_turned_on() {
+        assert!(!Settings::default().host_on);
+        let saved_earlier: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!saved_earlier.host_on);
+        assert_eq!(saved_earlier.host_access, None);
+        let broken: Settings = serde_json::from_str(r#"{"hostOn":"yes","hostAccess":7}"#).unwrap();
+        assert!(!broken.host_on);
+        assert_eq!(broken.host_access, None);
+    }
+
+    #[test]
     fn settings_show_videos_defaults_on() {
         assert!(Settings::default().show_videos);
         let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
@@ -470,9 +503,12 @@ mod tests {
             lyrics_files: false,
             lyrics_recognize: false,
             lyrics_timing: true,
+            video_features: false,
             show_videos: true,
             gemini_key: "a key".into(),
             language: Language::Jp,
+            host_on: true,
+            host_access: Some(crate::host::Access { code: "123456".into(), token: "secret".into() }),
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
