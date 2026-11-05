@@ -120,6 +120,13 @@ impl MusicApp {
         }
     }
 
+    /// Search for `text`; a new search starts at the top of the list (tracklist.js setQuery).
+    fn search(&mut self, text: &str) {
+        if self.model.set_query(text) && !self.model.visible().is_empty() {
+            self.scroll_to = Some(0);
+        }
+    }
+
     /// Do what the keyboard asks (keys.rs).
     fn apply_keys(&mut self, ctx: &egui::Context) {
         use crate::keys::{Action, action};
@@ -170,7 +177,7 @@ impl MusicApp {
                 Action::FocusSearch => self.focus_search = true,
                 Action::Escape => {
                     if !self.model.query().is_empty() {
-                        self.model.set_query("");
+                        self.search("");
                     } else if typing {
                         ctx.memory_mut(|m| {
                             if let Some(id) = m.focused() {
@@ -309,7 +316,7 @@ impl eframe::App for MusicApp {
             self.tab = tab;
         }
         if let Some(query) = bar.query {
-            self.model.set_query(&query);
+            self.search(&query);
         }
         let line = self.model.player_line(current, self.backend.audio_error.as_deref());
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
@@ -325,7 +332,7 @@ impl eframe::App for MusicApp {
             Some(empty) => {
                 if crate::ui::empty::show(ui, &empty, &tokens) {
                     match empty.action.as_deref() {
-                        Some("Clear search") => self.model.set_query(""),
+                        Some("Clear search") => self.search(""),
                         Some(_) => self.choose_folder(),
                         None => {}
                     }

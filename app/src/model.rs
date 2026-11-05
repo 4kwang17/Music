@@ -75,7 +75,12 @@ pub struct Model {
     search: SongSearch,
     query: String,
     sort: Option<(SortKey, bool)>,
+    /// Every song in the sort's order (library order when unsorted): made again only when the
+    /// sort or the songs change, so a keystroke only filters it.
+    order: Vec<usize>,
     visible: Vec<usize>,
+    /// The library's scan generation: ids name other songs after a new one.
+    generation: u64,
     selected: HashSet<TrackId>,
     focus: Option<usize>,
     anchor: Option<usize>,
@@ -96,7 +101,9 @@ impl Model {
             search: SongSearch::new::<ShownTrack>(&[]),
             query: String::new(),
             sort: None,
+            order: Vec::new(),
             visible: Vec::new(),
+            generation: 0,
             selected: HashSet::new(),
             focus: None,
             anchor: None,
@@ -105,6 +112,14 @@ impl Model {
     }
 
     pub fn set_library(&mut self, lib: LibraryDto) {
+        // A new scan numbers the songs anew: the selection follows the files, not the ids.
+        let renumbered = self.loaded && lib.generation != self.generation;
+        let kept = renumbered.then(|| self.selection_files());
+        if renumbered {
+            self.focus = None;
+            self.anchor = None;
+        }
+        self.generation = lib.generation;
         self.root = lib.root;
         self.root_name = lib.root_name;
         self.scanning = lib.scanning;
@@ -114,6 +129,28 @@ impl Model {
         self.tracks = lib.tracks;
         self.loaded = true;
         self.reshow();
+        if let Some((selected, focus, anchor)) = kept {
+            self.restore_selection(&selected, focus, anchor);
+        }
+    }
+
+    /// The selected songs, the focused one and the anchor, by file (folder and name).
+    fn selection_files(&self) -> (Vec<(String, String)>, Option<(String, String)>, Option<(String, String)>) {
+        let file_of = |id: TrackId| self.track(id).map(|t| (t.track.folder.clone(), t.track.file.clone()));
+        let selected = self.selected.iter().filter_map(|&id| file_of(id)).collect();
+        let at = |row: Option<usize>| row.and_then(|r| self.id_at(r)).and_then(file_of);
+        (selected, at(self.focus), at(self.anchor))
+    }
+
+    /// Select these files' songs again after a rescan.
+    fn restore_selection(&mut self, selected: &[(String, String)], focus: Option<(String, String)>, anchor: Option<(String, String)>) {
+        let by_file: std::collections::HashMap<(&str, &str), TrackId> =
+            self.shown.iter().map(|t| ((t.track.folder.as_str(), t.track.file.as_str()), t.track.id)).collect();
+        let id_of = |file: &(String, String)| by_file.get(&(file.0.as_str(), file.1.as_str())).copied();
+        let visible: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
+        self.selected = selected.iter().filter_map(id_of).filter(|id| visible.contains(id)).collect();
+        self.focus = focus.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
+        self.anchor = anchor.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
     }
 
     /// A scan's progress (`library-scan`).
@@ -136,6 +173,17 @@ impl Model {
     fn reshow(&mut self) {
         self.shown = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
         self.search = SongSearch::new(&self.shown);
+        self.resort();
+    }
+
+    /// The order every song sorts in, then the visible rows.
+    fn resort(&mut self) {
+        let mut order: Vec<usize> = (0..self.shown.len()).collect();
+        if let Some((key, ascending)) = self.sort {
+            let shown = &self.shown;
+            order.sort_by(|&a, &b| compare_songs(&shown[a], &shown[b], key, ascending));
+        }
+        self.order = order;
         self.rebuild();
     }
 
@@ -143,12 +191,12 @@ impl Model {
     fn rebuild(&mut self) {
         let focused = self.focus.and_then(|row| self.id_at(row));
         let anchored = self.anchor.and_then(|row| self.id_at(row));
-        let mut visible = self.search.filter(&self.query);
-        if let Some((key, ascending)) = self.sort {
-            let shown = &self.shown;
-            visible.sort_by(|&a, &b| compare_songs(&shown[a], &shown[b], key, ascending));
+        // Filtering keeps the sorted order, so a keystroke never sorts.
+        let mut matches = vec![false; self.shown.len()];
+        for i in self.search.filter(&self.query) {
+            matches[i] = true;
         }
-        self.visible = visible;
+        self.visible = self.order.iter().copied().filter(|&i| matches[i]).collect();
         let ids: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
         self.selected.retain(|id| ids.contains(id));
         self.focus = focused.and_then(|id| self.row_of(id));
@@ -163,13 +211,14 @@ impl Model {
         self.visible.iter().position(|&i| self.shown[i].track.id == id)
     }
 
-    pub fn set_query(&mut self, text: &str) {
-        if normalize_query(text) == normalize_query(&self.query) {
-            self.query = text.to_string();
-            return;
-        }
+    /// The search field's text; true when it changed the search (not just how it's written).
+    pub fn set_query(&mut self, text: &str) -> bool {
+        let changed = normalize_query(text) != normalize_query(&self.query);
         self.query = text.to_string();
-        self.rebuild();
+        if changed {
+            self.rebuild();
+        }
+        changed
     }
 
     pub fn query(&self) -> &str {
@@ -192,7 +241,7 @@ impl Model {
             Some((k, false)) if k == key => None,
             _ => Some((key, true)),
         };
-        self.rebuild();
+        self.resort();
     }
 
     pub fn sort(&self) -> Option<(SortKey, bool)> {
@@ -321,7 +370,6 @@ impl Model {
     }
 
     /// A song as shown, by its id.
-    #[allow(dead_code)] // the pages and menus (phase 4)
     pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
         self.shown.iter().find(|t| t.track.id == id)
     }
@@ -529,5 +577,39 @@ mod tests {
         assert_eq!(repeat_label(Repeat::Off), "Repeat: off");
         assert_eq!(repeat_label(Repeat::All), "Repeat: all");
         assert_eq!(repeat_label(Repeat::One), "Repeat: one");
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "timed in release: cargo test --release")]
+    fn typing_into_a_sorted_ten_thousand_song_list_is_quick() {
+        let mut m = model((0..10_000).map(|i| track(i, &format!("Song {i}"), Some(&format!("Artist {}", i % 300)))).collect());
+        m.click_header(SortKey::Title);
+        let start = std::time::Instant::now();
+        for query in ["s", "so", "son", "song", "song ", "song 9", "song 99", "song 9", "song", ""] {
+            m.set_query(query);
+        }
+        let each = start.elapsed() / 10;
+        assert!(each < std::time::Duration::from_millis(5), "{each:?} per keystroke");
+        assert_eq!(m.visible().len(), 10_000);
+    }
+
+    #[test]
+    fn after_a_rescan_the_selection_follows_the_files() {
+        let mut m = three();
+        m.click_row(1, false, false); // Lemon
+        assert_eq!(m.selected_ids(), vec![1]);
+        // A new song comes first: every id moves up by one.
+        let renumbered = vec![track(0, "Aaa", None), track(1, "Rain", Some("Yorushika")), track(2, "Lemon", Some("Kenshi Yonezu")), track(3, "Ame", None)];
+        m.set_library(LibraryDto { generation: 2, ..library(renumbered) });
+        assert_eq!(m.selected_ids(), vec![2], "still Lemon, now id 2");
+        assert_eq!(m.focus().map(|row| m.shown()[m.visible()[row]].title.clone()).as_deref(), Some("Lemon"));
+    }
+
+    #[test]
+    fn set_query_says_when_the_search_changed() {
+        let mut m = three();
+        assert!(m.set_query("rain"));
+        assert!(!m.set_query("  RAIN "), "the same search, written differently");
+        assert!(m.set_query(""));
     }
 }
