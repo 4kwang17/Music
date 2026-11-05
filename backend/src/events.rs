@@ -79,11 +79,11 @@ pub trait Events: Send + Sync + 'static {
 }
 
 /// Keeps every event sent (tests).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 #[derive(Default)]
 pub struct Recorder(std::sync::Mutex<Vec<Event>>);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 impl Recorder {
     /// The names of the events sent so far, in order.
     pub fn names(&self) -> Vec<&'static str> {
@@ -91,7 +91,7 @@ impl Recorder {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 impl Events for Recorder {
     fn send(&self, event: Event) {
         self.0.lock().unwrap().push(event);

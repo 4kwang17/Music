@@ -844,8 +844,8 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod testing;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 
 #[cfg(test)]
 mod tests {
@@ -873,20 +873,6 @@ mod tests {
         for gone in ["hasVideo", "videoUrl", "videoOffsetMs", "youtubeId"] {
             assert!(!json.contains(gone), "{gone}");
         }
-    }
-
-    #[test]
-    fn paths_match_tauris_folders() {
-        use tauri::Manager;
-        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
-        context.config_mut().identifier = "com.musicplayer.desktop".into();
-        let app = tauri::test::mock_builder().build(context).unwrap();
-        let paths = Paths::for_identifier(&app.config().identifier).unwrap();
-        assert_eq!(paths.config_dir, app.path().app_config_dir().unwrap());
-        assert_eq!(paths.cache_dir, app.path().app_cache_dir().unwrap());
-        assert_eq!(paths.settings_file, paths.config_dir.join("settings.json"));
-        assert_eq!(paths.cache_file, paths.cache_dir.join("library-cache.json"));
-        assert_eq!(paths.aliases_file, paths.config_dir.join("aliases.json"));
     }
 
     #[test]

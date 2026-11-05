@@ -1,0 +1,46 @@
+[package]
+name = "music-backend"
+description = "Music Player's backend: library, playback, lyrics, playlists, photos, hosting; no UI"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# A started backend and an event recorder, for other crates' tests (backend/testing.rs, events.rs)
+test-util = ["dep:tempfile", "music-core/test-util"]
+
+[dependencies]
+music-core = { path = "../core" }
+icu_normalizer = "2"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+souvlaki = "0.8"
+# The web page for phones on the home network (host/)
+tiny_http = "0.12"
+# Responses for the cover: and artwork: addresses (the type tauri::http re-exports)
+http = "1"
+# The app's folders, as Tauri finds them (backend.rs Paths)
+dirs = "7"
+ureq = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+sha2 = "0.11"
+ort = "2.0.0-rc.15"
+# Japanese readings for timing lyrics (timing/romanize.rs)
+lindera = { version = "6.2", default-features = false, features = ["embed-ipadic"] }
+rubato = "5"
+# Shazam's signature (recognize/)
+rustfft = "6"
+crc32fast = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+# The decoded song as samples (the same rodio as core)
+rodio = { version = "0.23", default-features = false }
+tempfile = { version = "3", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# SetThreadPriority: the timing pass runs below normal priority
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+music-core = { path = "../core", features = ["test-util"] }
+tempfile = "3"

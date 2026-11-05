@@ -5,9 +5,9 @@ use std::ffi::c_void;
 
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
-use crate::events::{Event, Events};
-use crate::media::MediaUi;
-use crate::settings::ColorMode;
+use music_backend::events::{Event, Events};
+use music_backend::media::MediaUi;
+use music_backend::settings::ColorMode;
 
 /// Sends each event to the page under its name, with its JSON.
 pub struct TauriEvents(pub AppHandle);
@@ -53,4 +53,24 @@ pub fn window_handle(app: &AppHandle) -> Option<*mut c_void> {
 #[cfg(not(windows))]
 pub fn window_handle(_app: &AppHandle) -> Option<*mut c_void> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use music_backend::Paths;
+
+    #[test]
+    fn paths_match_tauris_folders() {
+        use tauri::Manager;
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = "com.musicplayer.desktop".into();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let paths = Paths::for_identifier(&app.config().identifier).unwrap();
+        assert_eq!(paths.config_dir, app.path().app_config_dir().unwrap());
+        assert_eq!(paths.cache_dir, app.path().app_cache_dir().unwrap());
+        assert_eq!(paths.settings_file, paths.config_dir.join("settings.json"));
+        assert_eq!(paths.cache_file, paths.cache_dir.join("library-cache.json"));
+        assert_eq!(paths.aliases_file, paths.config_dir.join("aliases.json"));
+    }
 }

@@ -32,13 +32,13 @@ const COOKIE_AGE: u32 = 31_536_000;
 const MAX_WRONG_CODES: u32 = 5;
 const LOCK_TIME: Duration = Duration::from_secs(60);
 
-const PAGE: &str = include_str!("../../web/index.html");
-const APP_JS: &str = include_str!("../../web/app.js");
-const PAGE_JS: &str = include_str!("../../web/page.js");
-const STYLE: &str = include_str!("../../web/style.css");
+const PAGE: &str = include_str!("../../../desktop/web/index.html");
+const APP_JS: &str = include_str!("../../../desktop/web/app.js");
+const PAGE_JS: &str = include_str!("../../../desktop/web/page.js");
+const STYLE: &str = include_str!("../../../desktop/web/style.css");
 // The desktop app's own grouping and formats, so both show the same albums.
-const GROUPS_JS: &str = include_str!("../../ui/js/groups.js");
-const FORMAT_JS: &str = include_str!("../../ui/js/format.js");
+const GROUPS_JS: &str = include_str!("../../../desktop/ui/js/groups.js");
+const FORMAT_JS: &str = include_str!("../../../desktop/ui/js/format.js");
 
 /// The code a person types once on each device, and the secret its cookie then
 /// holds. Replacing them signs every device out.

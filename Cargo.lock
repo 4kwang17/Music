@@ -3056,6 +3056,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "music-backend"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
+ "dirs",
+ "http",
+ "icu_normalizer",
+ "image",
+ "lindera",
+ "music-core",
+ "ort",
+ "percent-encoding",
+ "rodio",
+ "rubato",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "souvlaki",
+ "tempfile",
+ "tiny_http",
+ "ureq",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "music-core"
 version = "0.1.0"
 dependencies = [
@@ -3079,33 +3107,13 @@ dependencies = [
 name = "music-desktop"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "crc32fast",
- "dirs",
- "http",
- "icu_normalizer",
- "image",
- "lindera",
+ "music-backend",
  "music-core",
- "ort",
- "percent-encoding",
- "rodio",
- "rubato",
- "rustfft",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "souvlaki",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
- "tempfile",
- "tiny_http",
- "ureq",
- "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

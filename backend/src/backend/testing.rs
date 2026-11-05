@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use music_core::testutil::{virtual_output, write_wav};
 use tempfile::TempDir;
 
-use super::{Backend, Paths, library_dto, start_with_output};
+use super::{Backend, Paths, start_with_output};
 use crate::events::{Events, Recorder};
 
 /// A backend started on a folder with one 1 s song, once its first scan has
 /// finished; the recorder has every event it sent.
-pub(crate) fn started() -> (TempDir, Arc<Backend>, Arc<Recorder>) {
+pub fn started() -> (TempDir, Arc<Backend>, Arc<Recorder>) {
     let dir = tempfile::tempdir().unwrap();
     let (config, cache, music) = (dir.path().join("config"), dir.path().join("cache"), dir.path().join("music"));
     fs::create_dir_all(&config).unwrap();
@@ -30,12 +30,18 @@ pub(crate) fn started() -> (TempDir, Arc<Backend>, Arc<Recorder>) {
     (dir, backend, recorder)
 }
 
-#[test]
-fn starting_scans_the_folder_and_says_so() {
-    let (_dir, backend, recorder) = started();
-    let names = recorder.names();
-    let scan = names.iter().position(|n| *n == "library-scan").expect("library-scan sent");
-    let changed = names.iter().position(|n| *n == "library-changed").expect("library-changed sent");
-    assert!(scan < changed);
-    assert_eq!(library_dto(&backend).tracks.len(), 1);
+#[cfg(test)]
+mod tests {
+    use super::started;
+    use crate::backend::library_dto;
+
+    #[test]
+    fn starting_scans_the_folder_and_says_so() {
+        let (_dir, backend, recorder) = started();
+        let names = recorder.names();
+        let scan = names.iter().position(|n| *n == "library-scan").expect("library-scan sent");
+        let changed = names.iter().position(|n| *n == "library-changed").expect("library-changed sent");
+        assert!(scan < changed);
+        assert_eq!(library_dto(&backend).tracks.len(), 1);
+    }
 }

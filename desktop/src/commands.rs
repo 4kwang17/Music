@@ -9,17 +9,17 @@ use music_core::{PlayerState, Repeat, TagEdit, TrackId};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::aliases;
-use crate::api::lyrics::{Choice, FoundDto, LyricsDto, QueryDto};
-use crate::api::settings::SettingsDto;
-use crate::backend::{Backend, EditReport, LibraryDto, lock};
-use crate::cutter::GalleryDto;
-use crate::genres::{GenreFound, GenreQuery};
-use crate::host::control::HostDto;
-use crate::lyrics;
-use crate::photos::{PhotoTarget, PhotosDto};
-use crate::playlists::{AddReport, PlaylistsDto};
-use crate::settings::{Language, View};
+use music_backend::aliases;
+use music_backend::api::lyrics::{Choice, FoundDto, LyricsDto, QueryDto};
+use music_backend::api::settings::SettingsDto;
+use music_backend::backend::{Backend, EditReport, LibraryDto, lock};
+use music_backend::cutter::GalleryDto;
+use music_backend::genres::{GenreFound, GenreQuery};
+use music_backend::host::control::HostDto;
+use music_backend::lyrics;
+use music_backend::photos::{PhotoTarget, PhotosDto};
+use music_backend::playlists::{AddReport, PlaylistsDto};
+use music_backend::settings::{Language, View};
 use crate::webview;
 
 type B<'a> = State<'a, Arc<Backend>>;

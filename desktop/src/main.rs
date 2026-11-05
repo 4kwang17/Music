@@ -1,27 +1,7 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod aliases;
-mod api;
-mod audio16k;
-mod backend;
 mod commands;
-mod events;
-mod cutout;
-mod cutter;
-mod genres;
-mod host;
-mod lobby;
-mod pictures;
-mod lyrics;
-mod media;
-mod model;
-mod photos;
-mod playlists;
-mod recognize;
-mod settings;
-mod textmatch;
-mod timing;
 mod webview;
 
 use std::path::PathBuf;
@@ -29,7 +9,8 @@ use std::sync::Arc;
 
 use tauri::{Manager, RunEvent};
 
-use crate::backend::Backend;
+use music_backend::backend::{self, Backend};
+use music_backend::{host, media, photos};
 
 fn main() {
     let app = tauri::Builder::default()
