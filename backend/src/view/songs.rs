@@ -11,35 +11,59 @@ pub fn normalize_query(text: &str) -> String {
     name_key(text.trim())
 }
 
+/// A row of a song list: a song, or a playlist entry whose song wasn't found.
+pub trait SongRow {
+    /// Everything search finds it by: shown names, the file name, the tags as in the file and alias words.
+    fn search_parts(&self) -> Vec<&str>;
+    /// Its value in a text column.
+    fn sort_text(&self, key: SortKey) -> Option<&str>;
+    fn duration_ms(&self) -> Option<u64>;
+}
+
+impl SongRow for ShownTrack {
+    fn search_parts(&self) -> Vec<&str> {
+        let tagged = &self.track;
+        let parts = [
+            Some(self.title.as_str()),
+            self.artist.as_deref(),
+            self.album.as_deref(),
+            self.genre.as_deref(),
+            Some(tagged.file.as_str()),
+            Some(tagged.title.as_str()),
+            tagged.artist.as_deref(),
+            tagged.album.as_deref(),
+            tagged.album_artist.as_deref(),
+            tagged.genre.as_deref(),
+            Some(self.alias_terms.as_str()),
+        ];
+        parts.into_iter().flatten().collect()
+    }
+
+    fn sort_text(&self, key: SortKey) -> Option<&str> {
+        match key {
+            SortKey::Title => Some(&self.title),
+            SortKey::Artist => self.artist.as_deref(),
+            SortKey::Album => self.album.as_deref(),
+            SortKey::Genre => self.genre.as_deref(),
+            SortKey::Duration => None,
+        }
+    }
+
+    fn duration_ms(&self) -> Option<u64> {
+        self.track.duration_ms
+    }
+}
+
 /// Every song's search text, built once per library or alias change.
 pub struct SongSearch {
     texts: Vec<String>,
 }
 
 impl SongSearch {
-    /// The shown names, the file name, the tags as in the file and the alias words of each song.
-    pub fn new(tracks: &[ShownTrack]) -> SongSearch {
-        let texts = tracks
-            .iter()
-            .map(|t| {
-                let tagged = &t.track;
-                let parts = [
-                    Some(t.title.as_str()),
-                    t.artist.as_deref(),
-                    t.album.as_deref(),
-                    t.genre.as_deref(),
-                    Some(tagged.file.as_str()),
-                    Some(tagged.title.as_str()),
-                    tagged.artist.as_deref(),
-                    tagged.album.as_deref(),
-                    tagged.album_artist.as_deref(),
-                    tagged.genre.as_deref(),
-                    Some(t.alias_terms.as_str()),
-                ];
-                name_key(&parts.into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n"))
-            })
-            .collect();
-        SongSearch { texts }
+    /// Each row's [`SongRow::search_parts`], joined and keyed.
+    pub fn new<T: SongRow>(rows: &[T]) -> SongSearch {
+        let text = |row: &T| name_key(&row.search_parts().into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n"));
+        SongSearch { texts: rows.iter().map(text).collect() }
     }
 
     /// The songs matching `query` (as typed), as indexes into the tracks it was built from, in order.
@@ -60,26 +84,17 @@ pub enum SortKey {
 }
 
 /// Ascending or descending by `key`; a missing or empty value always goes last.
-pub fn compare_songs(a: &ShownTrack, b: &ShownTrack, key: SortKey, ascending: bool) -> Ordering {
+pub fn compare_songs<T: SongRow + ?Sized>(a: &T, b: &T, key: SortKey, ascending: bool) -> Ordering {
     let order = |o: Ordering| if ascending { o } else { o.reverse() };
     if key == SortKey::Duration {
-        return match (a.track.duration_ms, b.track.duration_ms) {
+        return match (a.duration_ms(), b.duration_ms()) {
             (Some(x), Some(y)) => order(x.cmp(&y)),
             (x, y) => x.is_none().cmp(&y.is_none()),
         };
     }
-    let text = |t: &ShownTrack| -> Option<String> {
-        let value = match key {
-            SortKey::Title => Some(t.title.clone()),
-            SortKey::Artist => t.artist.clone(),
-            SortKey::Album => t.album.clone(),
-            SortKey::Genre => t.genre.clone(),
-            SortKey::Duration => unreachable!("sorted above"),
-        };
-        value.filter(|v| !v.is_empty())
-    };
-    match (text(a), text(b)) {
-        (Some(x), Some(y)) => order(compare_names(&x, &y)),
+    let (x, y) = (a.sort_text(key).filter(|v| !v.is_empty()), b.sort_text(key).filter(|v| !v.is_empty()));
+    match (x, y) {
+        (Some(x), Some(y)) => order(compare_names(x, y)),
         (x, y) => x.is_none().cmp(&y.is_none()),
     }
 }
@@ -197,7 +212,7 @@ mod tests {
         ]);
         let order = |key, ascending| {
             let mut ids: Vec<&ShownTrack> = songs.iter().collect();
-            ids.sort_by(|a, b| compare_songs(a, b, key, ascending));
+            ids.sort_by(|a, b| compare_songs(*a, *b, key, ascending));
             ids.iter().map(|t| t.track.id).collect::<Vec<_>>()
         };
         assert_eq!(order(SortKey::Artist, true), vec![2, 0, 1, 3]);
@@ -210,7 +225,7 @@ mod tests {
     fn titles_sort_by_name_with_numbers_as_numbers() {
         let songs = shown(&[track(0, "Track 10"), track(1, "track 2"), track(2, "Track 1")]);
         let mut sorted: Vec<&ShownTrack> = songs.iter().collect();
-        sorted.sort_by(|a, b| compare_songs(a, b, SortKey::Title, true));
+        sorted.sort_by(|a, b| compare_songs(*a, *b, SortKey::Title, true));
         assert_eq!(sorted.iter().map(|t| t.track.id).collect::<Vec<_>>(), vec![2, 1, 0]);
     }
 

@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use music_core::TrackId;
 
-use crate::backend::TrackDto;
-use crate::view::groups::{AlbumGroup, ArtistGroup, GenreGroup, GroupKind, Grouping, Plain, album_key_of};
+use crate::view::groups::{AlbumGroup, ArtistGroup, GenreGroup, GroupKind, Grouping, non_blank};
+use crate::view::naming::ShownTrack;
 use crate::view::playlists::PlaylistGroup;
 use crate::view::text::name_key;
 
@@ -91,19 +91,22 @@ pub fn picture_of<G: Pictured>(group: &G, photos: &PhotoKeys) -> Picture {
 }
 
 /// Covers for a playlist without a photo: the first song of each of four
-/// different albums; with fewer albums, the first song; with none, nothing.
-pub fn mosaic_ids(tracks: &[TrackDto]) -> Vec<TrackId> {
+/// different albums (by their shown names); with fewer albums, the first
+/// song; with none, nothing.
+pub fn mosaic_ids(tracks: &[ShownTrack]) -> Vec<TrackId> {
     let mut albums = HashSet::new();
     let mut firsts = Vec::new();
     for t in tracks {
-        if albums.insert(album_key_of(t, &Plain)) {
-            firsts.push(t.id);
+        let album_artist = non_blank(t.album_artist.as_deref()).or(non_blank(t.artist.as_deref()));
+        let album = (name_key(non_blank(t.album.as_deref()).unwrap_or("")), name_key(album_artist.unwrap_or("")));
+        if albums.insert(album) {
+            firsts.push(t.track.id);
             if firsts.len() == 4 {
                 return firsts;
             }
         }
     }
-    tracks.first().map(|t| vec![t.id]).unwrap_or_default()
+    tracks.first().map(|t| vec![t.track.id]).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -162,7 +165,8 @@ mod tests {
 
     #[test]
     fn mosaic_ids_take_the_first_song_of_four_different_albums() {
-        let song = |id, album: &str| TrackDto {
+        let plain = crate::view::naming::AliasIndex::new(&[]);
+        let song = |id, album: &str| crate::view::naming::shown_track(&plain, crate::view::naming::Lang::En, &crate::backend::TrackDto {
             id,
             title: String::new(),
             artist: Some("Yorushika".into()),
@@ -174,7 +178,7 @@ mod tests {
             genre: None,
             file: String::new(),
             folder: String::new(),
-        };
+        });
         let five = [song(1, "Elma"), song(2, "Elma"), song(3, "Plagiarism"), song(4, "Magic"), song(5, "Sunny")];
         assert_eq!(mosaic_ids(&five), vec![1, 3, 4, 5]);
         assert_eq!(mosaic_ids(&[song(1, "Elma"), song(2, "Magic"), song(3, "Elma")]), vec![1]);

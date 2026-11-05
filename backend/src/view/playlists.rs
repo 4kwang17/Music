@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use music_core::TrackId;
 
-use crate::backend::TrackDto;
 use crate::playlists::PlaylistsDto;
+use crate::view::naming::ShownTrack;
+use crate::view::songs::{SongRow, SortKey};
 use crate::view::groups::Grouping;
 use crate::view::pictures::mosaic_ids;
 use crate::view::text::{format_count, name_key};
@@ -16,10 +17,32 @@ use crate::view::text::{format_count, name_key};
 pub struct PlaylistRow {
     /// Its place in the playlist.
     pub key: usize,
-    pub track: Option<TrackDto>,
-    /// The song's title, or for a song not found its `#EXTINF` title or file name.
+    pub track: Option<ShownTrack>,
+    /// The song's shown title, or for a song not found its `#EXTINF` title or file name.
     pub label: String,
     pub duration_ms: Option<u64>,
+}
+
+/// A song not found is searched and sorted by its label, as its title and its file name.
+impl SongRow for PlaylistRow {
+    fn search_parts(&self) -> Vec<&str> {
+        match &self.track {
+            Some(track) => track.search_parts(),
+            None => vec![&self.label, &self.label],
+        }
+    }
+
+    fn sort_text(&self, key: SortKey) -> Option<&str> {
+        match (&self.track, key) {
+            (Some(track), _) => track.sort_text(key),
+            (None, SortKey::Title) => Some(&self.label),
+            (None, _) => None,
+        }
+    }
+
+    fn duration_ms(&self) -> Option<u64> {
+        self.duration_ms
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -52,8 +75,8 @@ impl Grouping for PlaylistGroup {
     }
 }
 
-/// The playlists with their songs looked up in `tracks`, in the order of the files.
-pub fn playlist_groups(dto: &PlaylistsDto, tracks: &HashMap<TrackId, TrackDto>) -> Vec<PlaylistGroup> {
+/// The playlists with their songs looked up in `tracks` (as shown), in the order of the files.
+pub fn playlist_groups(dto: &PlaylistsDto, tracks: &HashMap<TrackId, ShownTrack>) -> Vec<PlaylistGroup> {
     dto.playlists
         .iter()
         .map(|playlist| {
@@ -62,16 +85,16 @@ pub fn playlist_groups(dto: &PlaylistsDto, tracks: &HashMap<TrackId, TrackDto>) 
                 .iter()
                 .enumerate()
                 .map(|(key, entry)| match entry.track_id.and_then(|id| tracks.get(&id)) {
-                    Some(track) => PlaylistRow { key, label: track.title.clone(), duration_ms: track.duration_ms, track: Some(track.clone()) },
+                    Some(track) => PlaylistRow { key, label: track.title.clone(), duration_ms: track.track.duration_ms, track: Some(track.clone()) },
                     None => PlaylistRow { key, track: None, label: entry.label.clone(), duration_ms: entry.duration_ms },
                 })
                 .collect();
-            let songs: Vec<TrackDto> = rows.iter().filter_map(|row| row.track.clone()).collect();
+            let songs: Vec<ShownTrack> = rows.iter().filter_map(|row| row.track.clone()).collect();
             PlaylistGroup {
                 name: playlist.name.clone(),
                 key: name_key(&playlist.name),
                 revision: playlist.revision,
-                track_ids: songs.iter().map(|t| t.id).collect(),
+                track_ids: songs.iter().map(|t| t.track.id).collect(),
                 song_count: rows.len(),
                 cover_ids: mosaic_ids(&songs),
                 duration_ms: rows.iter().map(|row| row.duration_ms.unwrap_or(0)).sum(),
@@ -113,7 +136,9 @@ pub fn keeps_order(positions: &[usize], to: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::TrackDto;
     use crate::playlists::{EntryDto, PlaylistDto};
+    use crate::view::naming::{AliasIndex, Lang, shown_track};
 
     fn song(id: TrackId, album: &str, duration_ms: u64) -> TrackDto {
         TrackDto {
@@ -133,7 +158,8 @@ mod tests {
 
     #[test]
     fn playlist_groups_keep_order_mark_songs_not_found_and_add_up_the_length() {
-        let tracks = HashMap::from([(1, song(1, "Elma", 200_000)), (2, song(2, "Magic", 100_000))]);
+        let plain = AliasIndex::new(&[]);
+        let tracks = HashMap::from([(1, shown_track(&plain, Lang::En, &song(1, "Elma", 200_000))), (2, shown_track(&plain, Lang::En, &song(2, "Magic", 100_000)))]);
         let entry = |track_id, label: &str, duration_ms| EntryDto { track_id, label: label.into(), duration_ms };
         let dto = PlaylistsDto {
             playlists: vec![PlaylistDto {
@@ -148,7 +174,7 @@ mod tests {
         let group = &groups[0];
 
         assert_eq!((group.name.as_str(), group.key.as_str(), group.revision), ("Rainy days", "rainy days", 7));
-        let rows: Vec<_> = group.rows.iter().map(|r| (r.key, r.track.as_ref().map(|t| t.id))).collect();
+        let rows: Vec<_> = group.rows.iter().map(|r| (r.key, r.track.as_ref().map(|t| t.track.id))).collect();
         assert_eq!(rows, vec![(0, Some(2)), (1, None), (2, Some(1))]);
         assert_eq!(group.rows[1].label, "Gone");
         assert_eq!(group.track_ids, vec![2, 1]);
@@ -188,5 +214,42 @@ mod tests {
         assert!(keeps_order(&[0], 0));
         assert!(!keeps_order(&[1, 2], 2));
         assert!(!keeps_order(&[1, 3], 1), "gathering rows apart changes the order");
+    }
+
+    fn shown_songs(lang: crate::view::naming::Lang) -> HashMap<TrackId, ShownTrack> {
+        let index = crate::view::naming::AliasIndex::new(&[crate::aliases::Alias { en: Some("Forget it".into()), kr: Some("잊어주세요".into()), jp: None }]);
+        let forget = TrackDto { title: "Forget it".into(), ..song(1, "Elma", 200_000) };
+        HashMap::from([(1, crate::view::naming::shown_track(&index, lang, &forget))])
+    }
+
+    fn rainy(entries: Vec<EntryDto>) -> PlaylistsDto {
+        PlaylistsDto { playlists: vec![PlaylistDto { name: "Rainy days".into(), revision: 1, entries }], unreadable: vec![] }
+    }
+
+    #[test]
+    fn playlist_rows_show_the_names_in_the_language() {
+        let entries = vec![EntryDto { track_id: Some(1), label: "Forget it".into(), duration_ms: None }];
+        let groups = playlist_groups(&rainy(entries), &shown_songs(crate::view::naming::Lang::Kr));
+        assert_eq!(groups[0].rows[0].label, "잊어주세요");
+    }
+
+    #[test]
+    fn a_playlists_rows_are_searched_and_sorted_even_when_a_song_is_not_found() {
+        use crate::view::songs::{SongSearch, SortKey, compare_songs};
+        let entries = vec![
+            EntryDto { track_id: Some(1), label: "Forget it".into(), duration_ms: None },
+            EntryDto { track_id: None, label: "Gone.flac".into(), duration_ms: Some(1000) },
+        ];
+        let groups = playlist_groups(&rainy(entries), &shown_songs(crate::view::naming::Lang::Kr));
+        let rows = &groups[0].rows;
+        let search = SongSearch::new(rows);
+        assert_eq!(search.filter("gone"), vec![1], "a song not found, by its label");
+        assert_eq!(search.filter("forget"), vec![0], "a song by its name as tagged");
+        let mut by_title: Vec<&PlaylistRow> = rows.iter().collect();
+        by_title.sort_by(|a, b| compare_songs(*a, *b, SortKey::Title, true));
+        assert_eq!(by_title.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Gone.flac", "잊어주세요"]);
+        let mut by_length: Vec<&PlaylistRow> = rows.iter().collect();
+        by_length.sort_by(|a, b| compare_songs(*a, *b, SortKey::Duration, true));
+        assert_eq!(by_length[0].key, 1, "1 s before 200 s");
     }
 }
