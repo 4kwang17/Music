@@ -10,6 +10,8 @@ pub struct Stats {
     last: Option<Instant>,
     /// Each frame's time since the one before, in ms.
     times: Vec<f64>,
+    /// When each frame was drawn.
+    stamps: Vec<Instant>,
     cpu_at_start: Option<f64>,
 }
 
@@ -23,17 +25,20 @@ pub struct Summary {
     pub hitches: usize,
     /// Frames per second of the whole run, idle time included: 0 when nothing redraws.
     pub redraws_per_s: f64,
+    /// The same over the run's second half, after start-up has settled.
+    pub late_redraws_per_s: f64,
     /// Of one core, as `top` counts it (Linux only).
     pub cpu: Option<f64>,
 }
 
 impl Stats {
     pub fn new(started: Instant) -> Stats {
-        Stats { started, last: None, times: Vec::new(), cpu_at_start: cpu_seconds() }
+        Stats { started, last: None, times: Vec::new(), stamps: Vec::new(), cpu_at_start: cpu_seconds() }
     }
 
     /// A frame was drawn at `at`.
     pub fn frame(&mut self, at: Instant) {
+        self.stamps.push(at);
         if let Some(last) = self.last.replace(at) {
             self.times.push(at.duration_since(last).as_secs_f64() * 1000.0);
         }
@@ -57,6 +62,11 @@ impl Stats {
             worst_ms: times.last().copied().unwrap_or(0.0),
             hitches: times.iter().filter(|&&ms| ms > 1.5 * median_ms).count(),
             redraws_per_s: if elapsed > 0.0 { drawn as f64 / elapsed } else { 0.0 },
+            late_redraws_per_s: {
+                let half = Duration::from_secs_f64(elapsed / 2.0);
+                let late = self.stamps.iter().filter(|&&at| at >= self.started + half).count();
+                if elapsed > 0.0 { late as f64 / (elapsed / 2.0) } else { 0.0 }
+            },
             cpu,
         }
     }
@@ -66,8 +76,8 @@ impl std::fmt::Display for Summary {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(
             f,
-            "frames {} fps {:.1} median {:.1} ms worst {:.1} ms hitches {} redraws/s {:.2}",
-            self.frames, self.fps, self.median_ms, self.worst_ms, self.hitches, self.redraws_per_s
+            "frames {} fps {:.1} median {:.1} ms worst {:.1} ms hitches {} redraws/s {:.2} (second half {:.2})",
+            self.frames, self.fps, self.median_ms, self.worst_ms, self.hitches, self.redraws_per_s, self.late_redraws_per_s
         )?;
         match self.cpu {
             Some(cpu) => write!(f, " cpu {cpu:.1}%"),
@@ -127,6 +137,26 @@ mod tests {
         assert!((s.median_ms - 7.0).abs() < 0.01, "{s:?}");
         assert!((s.worst_ms - 20.0).abs() < 0.01, "{s:?}");
         assert_eq!(s.hitches, 1);
+    }
+
+    #[test]
+    fn late_redraws_leave_out_the_start() {
+        let start = Instant::now();
+        let mut stats = Stats::new(start);
+        // A busy start (50 frames in the first second), then quiet until 10 s.
+        for i in 0..50 {
+            stats.frame(start + Duration::from_millis(i * 20));
+        }
+        stats.frame(start + Duration::from_secs(8));
+        let s = stats.summary(start + Duration::from_secs(10));
+        assert!(s.redraws_per_s > 5.0, "{s:?}");
+        assert!(s.late_redraws_per_s < 0.5, "only one frame in the second half: {s:?}");
+        // A busy second half counts: 100 frames from 6 s to 8 s.
+        for i in 0..100 {
+            stats.frame(start + Duration::from_secs(6) + Duration::from_millis(i * 20));
+        }
+        let busy = stats.summary(start + Duration::from_secs(10));
+        assert!(busy.late_redraws_per_s > 15.0, "{busy:?}");
     }
 
     #[test]

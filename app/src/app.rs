@@ -39,6 +39,8 @@ pub struct MusicApp {
     /// The window's size and place as last drawn, saved on exit.
     place: Option<music_backend::settings::WindowPlace>,
     covers: crate::covers::Covers,
+    /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
+    frost: Option<crate::frost::Frost>,
     drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
     autoscroll: f32,
@@ -104,7 +106,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -283,7 +285,18 @@ impl eframe::App for MusicApp {
             ui.ctx().request_repaint();
             self.autoscroll
         });
-        let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(10, 0)));
+        // Frosted: the blurred cover fills the window and the panels let it show through.
+        let mut fills = (tokens.bg, tokens.surface);
+        if let Some(frost) = &mut self.frost {
+            let rect = ui.ctx().viewport_rect();
+            let size = [rect.width() as u32, rect.height() as u32];
+            if let Some(texture) = frost.backdrop(ui.ctx(), &self.backend, current, size) {
+                let uv = cover_uv(texture.size_vec2(), rect.size());
+                ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
+                fills = (tokens.bg.gamma_multiply(0.55), tokens.surface.gamma_multiply(0.6));
+            }
+        }
+        let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(10, 0)));
         let bar = top.show(ui, |ui| {
             let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
             crate::ui::topbar::show(ui, &tokens, self.folder.as_deref(), self.tab, self.model.query(), &status, std::mem::take(&mut self.focus_search))
@@ -300,7 +313,7 @@ impl eframe::App for MusicApp {
         }
         let line = self.model.player_line(current, self.backend.audio_error.as_deref());
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
-        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(tokens.surface).inner_margin(egui::Margin::symmetric(16, 8)));
+        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
         let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover, &mut self.drag)).inner;
         self.apply_player(player);
         let empty = match self.tab {
@@ -308,7 +321,7 @@ impl eframe::App for MusicApp {
             // Albums, Artists, Genres and Playlists come in a later phase.
             _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
         };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| match empty {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| match empty {
             Some(empty) => {
                 if crate::ui::empty::show(ui, &empty, &tokens) {
                     match empty.action.as_deref() {
@@ -381,5 +394,17 @@ pub fn paths(args: &Args) -> Paths {
     match &args.data {
         Some(dir) => Paths::in_dirs(dir.join("config"), dir.join("cache")),
         None => Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders"),
+    }
+}
+
+/// The part of a picture of `image` size that covers `area` (CSS `object-fit: cover`), as UVs.
+fn cover_uv(image: egui::Vec2, area: egui::Vec2) -> egui::Rect {
+    let (image_aspect, area_aspect) = (image.x / image.y.max(1.0), area.x / area.y.max(1.0));
+    if image_aspect > area_aspect {
+        let w = area_aspect / image_aspect;
+        egui::Rect::from_min_max(egui::pos2(0.5 - w / 2.0, 0.0), egui::pos2(0.5 + w / 2.0, 1.0))
+    } else {
+        let h = image_aspect / area_aspect;
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.5 - h / 2.0), egui::pos2(1.0, 0.5 + h / 2.0))
     }
 }

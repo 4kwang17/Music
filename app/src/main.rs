@@ -9,6 +9,7 @@ mod app;
 mod covers;
 mod events;
 mod fonts;
+mod frost;
 mod instance;
 mod keys;
 mod model;
