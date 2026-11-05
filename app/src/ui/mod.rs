@@ -2,8 +2,10 @@
 
 pub mod browse;
 pub mod dialogs;
+pub mod edit;
 pub mod empty;
 pub mod icons;
+pub mod kit;
 pub mod lyrics;
 pub mod menu;
 pub mod page;

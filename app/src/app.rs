@@ -16,6 +16,8 @@ use crate::Args;
 use crate::events::{self, MainQueue, MainRunner};
 use crate::perf::{self, Stats};
 
+mod tools;
+
 pub struct MusicApp {
     backend: Arc<Backend>,
     events: Receiver<Event>,
@@ -84,6 +86,12 @@ pub struct MusicApp {
     autoscroll: f32,
     /// The tokens drawn with, and whether they're dark (redone when either changes).
     theme: Option<(crate::theme::Tokens, bool)>,
+    /// Writes of music files on their way (edits, genres, album photos): no folder change meanwhile.
+    writes: usize,
+    /// The open Edit dialog.
+    edit: Option<crate::edit::EditForm>,
+    /// The open report dialog.
+    report: Option<crate::ui::edit::Report>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -155,7 +163,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -217,7 +225,7 @@ impl MusicApp {
         use crate::keys::{Action, action};
         // A dialog or an open menu has the keyboard (main.js; menu.js stops the keys it handles):
         // Esc closes the menu, the arrows move in it, not in the list behind it.
-        if !crate::keys::keys_free(ctx, self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some()) {
+        if !crate::keys::keys_free(ctx, self.dialog_open()) {
             return;
         }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
@@ -356,7 +364,7 @@ impl MusicApp {
             }),
             Choice::NewPlaylist => self.name_dialog = Some(crate::ui::dialogs::NameDialog::new(crate::ui::dialogs::NameFor::New { ids, generation })),
             Choice::AddTo(name) => self.add_to_playlist(ctx, name, ids, generation),
-            Choice::Edit => self.show_toast(ctx, "Coming in a later version"),
+            Choice::Edit => self.open_edit(ctx, ids, generation),
             Choice::RemoveFromPlaylist => self.remove_from_playlist(ctx),
             _ => {}
         }
@@ -385,17 +393,22 @@ impl MusicApp {
                 let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
                 if album {
                     self.show_toast(ctx, &format!("Removing the photo from {songs}…"));
+                    self.writes += 1;
                 }
                 self.jobs.run_free(ctx, move |b| {
                     let mut last = None;
                     for target in targets {
                         last = Some(b.remove_photo(target));
                     }
-                    match last {
+                    let mut done = match last {
                         Some(Err(error)) => crate::jobs::Done::toast(error),
-                        Some(Ok(report)) if album => crate::jobs::Done::toast(album_photo_message(&report, "Removed the photo from")),
+                        Some(Ok(report)) if album => album_photo_done(&report, "Removed the photo from"),
                         _ => crate::jobs::Done::default(),
+                    };
+                    if album {
+                        done.writing = Some(false);
                     }
+                    done
                 });
             }
             Choice::Rename => {
@@ -434,13 +447,17 @@ impl MusicApp {
             let picked = path.or_else(|| rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file());
             let Some(path) = picked else { return crate::jobs::Done::default() };
             if album {
-                notify.send(crate::jobs::Done::toast(format!("Saving the photo into {songs}…")));
+                notify.send(crate::jobs::Done { writing: Some(true), ..crate::jobs::Done::toast(format!("Saving the photo into {songs}…")) });
             }
-            match b.set_photo(target, path.display().to_string()) {
+            let mut done = match b.set_photo(target, path.display().to_string()) {
                 Err(error) => crate::jobs::Done::toast(error),
-                Ok(report) if album => crate::jobs::Done::toast(album_photo_message(&report, "Saved the photo in")),
+                Ok(report) if album => album_photo_done(&report, "Saved the photo in"),
                 Ok(_) => crate::jobs::Done::default(),
+            };
+            if album {
+                done.writing = Some(false);
             }
+            done
         });
     }
 
@@ -665,8 +682,16 @@ impl MusicApp {
             if let (Some(count), Some(prefs)) = (done.look_again, &mut self.settings) {
                 prefs.look_again = Some(crate::prefs::look_again_text(Some(count)));
             }
+            match done.writing {
+                Some(true) => self.writes += 1,
+                Some(false) => self.writes = self.writes.saturating_sub(1),
+                None => {}
+            }
             if let Some(text) = done.toast {
                 self.show_toast(ctx, &text);
+            }
+            if let Some(reply) = done.reply {
+                self.apply_reply(ctx, reply);
             }
         }
     }
@@ -773,6 +798,9 @@ impl MusicApp {
 
     /// Pick a music folder (the picker waits on its own thread), then scan it.
     fn choose_folder(&self) {
+        if self.writes > 0 {
+            return;
+        }
         let backend = self.backend.clone();
         std::thread::spawn(move || {
             if let Some(folder) = rfd::FileDialog::new().set_title("Choose music folder").pick_folder() {
@@ -845,7 +873,7 @@ impl MusicApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
         let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs };
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs, writing: self.writes > 0 };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
@@ -1171,9 +1199,14 @@ impl eframe::App for MusicApp {
                 ("new", _) => self.name_dialog = Some(NameDialog::new(NameFor::New { ids: Vec::new(), generation })),
                 ("rename", Some(name)) => self.name_dialog = Some(NameDialog::new(NameFor::Rename(name))),
                 ("delete", Some(name)) => self.confirm = Some(ConfirmDialog::delete(&name)),
+                ("edit" | "edit2", _) if !self.model.visible().is_empty() => {
+                    let count = if which == "edit2" { 2 } else { 1 };
+                    let ids = self.model.tracks().iter().take(count).map(|t| t.id).collect();
+                    self.open_edit(ctx, ids, generation);
+                }
                 _ => {}
             }
-            if self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || which == "new" {
+            if self.dialog_open() || which == "new" {
                 self.args.dialog = None;
             }
         }
@@ -1265,6 +1298,7 @@ impl eframe::App for MusicApp {
         self.wake_for_next_line(ui.ctx());
         self.dialogs(ui.ctx(), &tokens);
         self.settings_dialog(ui.ctx(), &tokens);
+        self.more_dialogs(ui.ctx(), &tokens);
         self.draw_overlays(ui, &tokens);
     }
 
@@ -1321,17 +1355,20 @@ pub fn paths(args: &Args) -> Paths {
     }
 }
 
-/// What an album photo change says (main.js savePhoto, removePhoto); failures get the report
-/// dialog in a later version, a toast for now.
-fn album_photo_message(report: &music_backend::backend::EditReport, done: &str) -> String {
+/// What an album photo change says (main.js savePhoto, removePhoto): a toast, or the report
+/// dialog when songs couldn't be saved. The write is over either way.
+fn album_photo_done(report: &music_backend::backend::EditReport, done: &str) -> crate::jobs::Done {
     use music_backend::view::text::format_count;
-    if !report.failed.is_empty() {
-        "Some songs couldn't be saved".into()
+    let mut answer = if !report.failed.is_empty() {
+        let lines = music_backend::view::messages::problem_lines(report);
+        crate::jobs::Done::reply(crate::jobs::Reply::Report { title: "Some songs couldn't be saved".into(), lines })
     } else if report.updated == 0 && done.starts_with("Removed") {
-        "These songs have no photo of their own".into()
+        crate::jobs::Done::toast("These songs have no photo of their own")
     } else {
-        format!("{done} {}", format_count(report.updated, "song", "songs"))
-    }
+        crate::jobs::Done::toast(format!("{done} {}", format_count(report.updated, "song", "songs")))
+    };
+    answer.writing = Some(false);
+    answer
 }
 
 /// Where a browse tab's pictures come from: covers, and the tab's kind of photo.

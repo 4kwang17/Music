@@ -29,11 +29,27 @@ pub struct Done {
     pub language_back: Option<(music_backend::settings::Language, music_backend::settings::Language)>,
     /// Ask for the playing song's lyrics again (lookups were turned on).
     pub relookup: bool,
+    /// A write of music files started (true) or ended (false): no folder change meanwhile.
+    pub writing: Option<bool>,
+    /// An answer for a dialog.
+    pub reply: Option<Reply>,
+}
+
+/// An answer for one of the dialogs.
+pub enum Reply {
+    /// Edit's save: the aliases as saved (when they were), then the files' report, or why not.
+    Edited { aliases: Option<Vec<music_backend::aliases::Alias>>, result: Result<Option<music_backend::backend::EditReport>, String> },
+    /// What couldn't be done, for the report dialog: a title, a summary and a line per problem.
+    Report { title: String, lines: Vec<String> },
 }
 
 impl Done {
     pub fn toast(text: impl Into<String>) -> Done {
         Done { toast: Some(text.into()), ..Done::default() }
+    }
+
+    pub fn reply(reply: Reply) -> Done {
+        Done { reply: Some(reply), ..Done::default() }
     }
 
     /// A playlist change's answer: the playlists, or the error shown and the saved ones read again.

@@ -33,7 +33,7 @@ impl Lang {
         non_blank(name.as_deref())
     }
 
-    fn set(self, alias: &mut Alias, name: Option<String>) {
+    pub fn set(self, alias: &mut Alias, name: Option<String>) {
         match self {
             Lang::En => alias.en = name,
             Lang::Kr => alias.kr = name,
