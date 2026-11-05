@@ -35,6 +35,9 @@ pub struct Settings {
     /// The window's size and place, as the egui app left it (its own; the Tauri app keeps its own).
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
+    /// The now-playing panel's tab: Up next or Lyrics (the web UI kept it in the window's storage).
+    #[serde(deserialize_with = "or_default")]
+    pub panel_tab: PanelTab,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             lyrics_files: true,
             language: Language::System,
             window: None,
+            panel_tab: PanelTab::UpNext,
         }
     }
 }
@@ -65,6 +69,15 @@ pub struct WindowPlace {
     pub x: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<f32>,
+}
+
+/// The now-playing panel's tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelTab {
+    #[default]
+    UpNext,
+    Lyrics,
 }
 
 /// The language names show in: Windows' own, or one chosen.
@@ -472,6 +485,7 @@ mod tests {
             lyrics_files: false,
             language: Language::Jp,
             window: Some(WindowPlace { width: 1000.0, height: 640.0, x: Some(5.0), y: None }),
+            panel_tab: PanelTab::Lyrics,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
@@ -566,5 +580,19 @@ mod tests {
         assert!(!serde_json::to_string(&Settings::default()).unwrap().contains("window"), "left out until set");
         let broken: Settings = serde_json::from_str(r#"{"window":"big","volume":0.4}"#).unwrap();
         assert_eq!((broken.window, broken.volume), (None, 0.4), "a broken value doesn't lose the rest");
+    }
+
+    #[test]
+    fn the_panel_tab_round_trips_and_old_files_open() {
+        assert_eq!(Settings::default().panel_tab, PanelTab::UpNext);
+        let old: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert_eq!(old.panel_tab, PanelTab::UpNext);
+        let lyrics = Settings { panel_tab: PanelTab::Lyrics, ..Settings::default() };
+        let json = serde_json::to_string(&lyrics).unwrap();
+        assert!(json.contains(r#""panelTab":"lyrics""#), "{json}");
+        let again: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.panel_tab, PanelTab::Lyrics);
+        let broken: Settings = serde_json::from_str(r#"{"panelTab":"queue"}"#).unwrap();
+        assert_eq!(broken.panel_tab, PanelTab::UpNext);
     }
 }

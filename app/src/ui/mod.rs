@@ -2,6 +2,8 @@
 
 pub mod empty;
 pub mod icons;
+pub mod lyrics;
+pub mod panel;
 pub mod player;
 pub mod songs;
 pub mod topbar;

@@ -41,6 +41,20 @@ pub struct MusicApp {
     /// Whether the window's kept position was checked against the monitor (first frame).
     placed: bool,
     covers: crate::covers::Covers,
+    lyrics: crate::nowplaying::LyricsLoader,
+    /// The song whose lyrics were asked for (`None` inside: nothing playing).
+    lyrics_for: Option<Option<music_core::TrackId>>,
+    panel_lines: crate::ui::lyrics::Lines,
+    view_lines: crate::ui::lyrics::Lines,
+    /// The full-window lyrics view is open.
+    view_open: bool,
+    panel_tab: music_backend::settings::PanelTab,
+    /// Up next's heading for the list playback continues through.
+    context_label: String,
+    /// When the player's position last arrived, to tell where the song is between updates.
+    position_at: std::time::Instant,
+    /// A short note at the bottom of the window, and until when it shows.
+    toast: Option<(String, std::time::Instant)>,
     /// Playback calls, off the UI thread (they open files and the sound device).
     playback: crate::worker::Worker<Arc<Backend>>,
     /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
@@ -83,9 +97,9 @@ impl MusicApp {
             perf::shoot_later(ctx, path.clone());
         }
         let stats = Stats::new(std::time::Instant::now());
-        let (appearance, language) = {
+        let (appearance, language, panel_tab) = {
             let settings = backend::lock(&backend.settings);
-            (settings.appearance, settings.language)
+            (settings.appearance, settings.language, settings.panel_tab)
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -111,7 +125,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open: false, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -184,7 +198,7 @@ impl MusicApp {
                     let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
                     if let Some(row) = row {
                         let (ids, start) = self.model.play_request(row);
-                        self.playback.run(move |b| { let _ = b.play_context(ids, start); });
+                        self.play_list(ids, start);
                     }
                 }
                 Action::Move(step) => self.model.move_focus(step, false),
@@ -222,6 +236,77 @@ impl MusicApp {
             if matches!(act, Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last) {
                 self.scroll_to = self.model.focus();
             }
+        }
+    }
+
+    /// Play `ids` from `start`, the list as shown; Up next is headed by the search that made it.
+    fn play_list(&mut self, ids: Vec<music_core::TrackId>, start: usize) {
+        self.context_label = crate::nowplaying::context_label(self.model.query());
+        self.playback.run(move |b| drop(b.play_context(ids, start)));
+    }
+
+    /// Where the song is now: the last position heard, moved on by the time since while playing.
+    fn position_now(&self) -> u64 {
+        let Some(player) = &self.player else { return 0 };
+        if !player.playing {
+            return player.position_ms;
+        }
+        let at = player.position_ms + self.position_at.elapsed().as_millis() as u64;
+        player.duration_ms.map_or(at, |d| at.min(d))
+    }
+
+    /// Show `text` at the bottom of the window for a few seconds.
+    fn show_toast(&mut self, ctx: &egui::Context, text: &str) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        self.toast = Some((text.to_string(), until));
+        ctx.request_repaint_after(std::time::Duration::from_secs(4));
+    }
+
+    /// Do what was clicked in the lyrics.
+    fn apply_lyrics(&mut self, ctx: &egui::Context, out: crate::ui::lyrics::Output) {
+        if let Some(ms) = out.seek {
+            self.playback.run(move |b| drop(b.seek(ms)));
+        }
+        if out.retry {
+            self.lyrics_for = None;
+        }
+        if out.find || out.settings {
+            self.show_toast(ctx, "Coming in a later version");
+        }
+    }
+
+    /// Wake the window when the next lyric line starts (once per line; nothing moves in between).
+    fn wake_for_next_line(&self, ctx: &egui::Context) {
+        let Some(player) = &self.player else { return };
+        if !player.playing {
+            return;
+        }
+        let now = self.position_now();
+        if let Some(next) = crate::nowplaying::next_line_at(self.lyrics.shown.lines(), now) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(next - now));
+        }
+    }
+
+    /// The panel's chosen tab, kept in the settings (saved within a second).
+    fn set_panel_tab(&mut self, tab: music_backend::settings::PanelTab) {
+        self.panel_tab = tab;
+        backend::lock(&self.backend.settings).panel_tab = tab;
+        self.backend.settings_dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Do what was clicked in Up next.
+    fn apply_up_next(&mut self, out: crate::ui::upnext::Output) {
+        if let Some(index) = out.jump_queue {
+            self.playback.run(move |b| drop(b.jump_to_queue(index)));
+        }
+        if let Some(index) = out.jump_context {
+            self.playback.run(move |b| drop(b.jump_to_context(index)));
+        }
+        if let Some(index) = out.remove {
+            self.playback.run(move |b| drop(b.remove_from_queue(index)));
+        }
+        if out.clear {
+            self.playback.run(|b| drop(b.clear_queue()));
         }
     }
 
@@ -273,30 +358,76 @@ impl MusicApp {
                     }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
-                Event::PlayerState(state) => self.player = Some(state),
+                Event::PlayerState(state) => {
+                    self.player = Some(state);
+                    self.position_at = std::time::Instant::now();
+                }
                 Event::PlayerPosition(p) => {
                     if let Some(player) = &mut self.player {
                         player.position_ms = p.position_ms;
                         player.duration_ms = p.duration_ms.or(player.duration_ms);
+                        self.position_at = std::time::Instant::now();
                     }
                 }
+                // The song's lyrics were found or chosen: ask again.
+                Event::LyricsChanged(changed) if Some(Some(changed.track_id)) == self.lyrics_for => self.lyrics_for = None,
                 _ => {}
             }
         }
     }
 }
 
+impl MusicApp {
+    /// The now-playing panel: the cover and names, then Up next or the lyrics.
+    fn panel(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>) {
+        use music_backend::settings::PanelTab;
+        let song = current.and_then(|id| self.model.track(id));
+        let (title, artist, album) = song.map_or((String::new(), String::new(), String::new()), |s| {
+            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
+        });
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
+        let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab);
+        if top.open_view {
+            self.view_open = true;
+        }
+        if let Some(tab) = top.tab {
+            self.set_panel_tab(tab);
+        }
+        let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4));
+        inner.show(ui, |ui| match self.panel_tab {
+            PanelTab::UpNext => {
+                let rows = crate::nowplaying::up_next_rows(self.player.as_ref(), &self.context_label);
+                let out = crate::ui::upnext::show(ui, t, &self.model, &rows);
+                self.apply_up_next(out);
+            }
+            PanelTab::Lyrics => {
+                let position = self.position_now();
+                let out = crate::ui::lyrics::show(ui, t, &self.lyrics.shown, position, &mut self.panel_lines, &crate::ui::lyrics::PANEL, "panel-lyrics");
+                self.apply_lyrics(ui.ctx(), out);
+            }
+        });
+    }
+}
+
 impl eframe::App for MusicApp {
     /// Runs before each frame, and also while the window is hidden whenever something asks for a
     /// repaint: the OS's media controls and the backend's events are kept up there, not in `ui`.
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.main.run_pending();
         self.take_events();
         if self.args.play && !self.model.visible().is_empty() {
             self.args.play = false;
             let (ids, start) = self.model.play_request(0);
-            self.playback.run(move |b| { let _ = b.play_context(ids, start); });
+            self.play_list(ids, start);
         }
+        // The playing song's lyrics, asked for when the song changes.
+        let current = self.player.as_ref().and_then(|p| p.current);
+        if self.lyrics_for != Some(current) {
+            self.lyrics_for = Some(current);
+            self.lyrics.request(current, &self.backend, ctx);
+        }
+        self.lyrics.take();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -357,6 +488,11 @@ impl eframe::App for MusicApp {
         let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
         let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover, &mut self.drag)).inner;
         self.apply_player(player);
+        // The now-playing panel, on windows wide enough for it (styles.css: 980 points).
+        if ui.ctx().viewport_rect().width() >= 980.0 {
+            let right = egui::Panel::right("panel").exact_size(320.0).resizable(false).frame(egui::Frame::new().fill(fills.1));
+            right.show(ui, |ui| self.panel(ui, &tokens, current));
+        }
         let empty = match self.tab {
             Tab::Songs => self.model.empty(),
             // Albums, Artists, Genres and Playlists come in a later phase.
@@ -376,10 +512,23 @@ impl eframe::App for MusicApp {
                 self.page_rows = ((ui.available_height() / tokens.row_height) as usize).saturating_sub(2).max(1);
                 let out = crate::ui::songs::show(ui, &mut self.model, &tokens, current, self.scroll_to.take(), offset);
                 if let Some((ids, start)) = out.play {
-                    self.playback.run(move |b| { let _ = b.play_context(ids, start); });
+                    self.play_list(ids, start);
                 }
             }
         });
+        self.wake_for_next_line(ui.ctx());
+        if let Some((text, until)) = &self.toast {
+            if std::time::Instant::now() < *until {
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast")));
+                let at = ui.ctx().viewport_rect().center_bottom() - egui::vec2(0.0, 110.0);
+                let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
+                let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(28.0, 16.0));
+                painter.rect_filled(rect, 999.0, tokens.accent);
+                painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
+            } else {
+                self.toast = None;
+            }
+        }
         if self.overlay {
             let summary = self.stats.summary(std::time::Instant::now());
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("perf")));
@@ -390,6 +539,7 @@ impl eframe::App for MusicApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        backend::lock(&self.backend.settings).panel_tab = self.panel_tab;
         if self.args.seconds.is_some() {
             println!("{}", self.stats.summary(std::time::Instant::now()));
         }
