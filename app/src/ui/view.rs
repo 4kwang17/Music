@@ -26,7 +26,21 @@ pub struct Song<'a> {
 pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::TextureHandle>, shown: &LyricsShown, position_ms: u64, lines: &mut Lines) -> Output {
     let mut out = Output::default();
     let area = ui.max_rect();
-    match backdrop {
+    // Studio: a teleprompter in a dark room, at every width (studio.css .lyrics-view).
+    let prompter = t.look == music_backend::settings::Look::Studio;
+    let prompter_tokens = crate::looks::studio::prompter_tokens(t);
+    let t = if prompter { &prompter_tokens } else { t };
+    if prompter {
+        // The prompter's own accent for its link and buttons (studio.css .lyrics-view --accent).
+        let visuals = ui.visuals_mut();
+        visuals.hyperlink_color = t.accent;
+        visuals.override_text_color = Some(t.text);
+        for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+            w.bg_fill = t.raised;
+            w.weak_bg_fill = t.raised;
+        }
+    }
+    match backdrop.filter(|_| !prompter) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
@@ -65,8 +79,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     left_ui.add(egui::Label::new(RichText::new(song.artist).color(t.muted).size(15.0)).truncate());
     // Clear of the close button above it.
     let pane = egui::Rect::from_min_max(egui::pos2(left.right() + 40.0, close.bottom() + 12.0), inner.max);
-    ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
+    if prompter {
+        crate::looks::studio::paint_prompter_glass(ui.painter(), pane);
+    } else {
+        ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
+    }
     let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(28.0)));
-    out.lyrics = lyrics::show(&mut pane_ui, t, shown, position_ms, lines, &lyrics::VIEW, "view-lyrics");
+    let size = if prompter { &lyrics::PROMPTER } else { &lyrics::VIEW };
+    out.lyrics = lyrics::show(&mut pane_ui, t, shown, position_ms, lines, size, "view-lyrics");
     out
 }

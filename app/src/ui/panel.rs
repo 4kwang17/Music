@@ -31,6 +31,7 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         match cover {
             Some(texture) => {
                 egui::Image::new(texture).corner_radius(t.radius_large).paint_at(ui, rect);
+                crate::ui::browse::ring(ui, t, rect, false, t.radius_large);
             }
             None => {
                 ui.painter().rect_filled(rect, t.radius_large, t.raised);
@@ -52,6 +53,15 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         }
         ui.add_space(12.0);
     });
+    let tabs = tabs(ui, t, tab);
+    out.tab = tabs.tab;
+    out.open_view |= tabs.open_view;
+    out
+}
+
+/// Up next | Lyrics (and, on Lyrics, the button for the full-window lyrics).
+pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
+    let mut out = Output::default();
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {

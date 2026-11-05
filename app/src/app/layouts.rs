@@ -15,6 +15,7 @@ impl MusicApp {
         let width = ui.ctx().viewport_rect().width();
         match (t.look, t.glass) {
             (Look::Glass, Some(glass)) if width >= 981.0 => self.floating(ui, t, &glass, current, offset),
+            (Look::Studio, _) if crate::looks::studio::on_desk_at(t, width) => self.desk(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -24,8 +25,7 @@ impl MusicApp {
     pub(super) fn standard(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, fills: (egui::Color32, egui::Color32), current: Option<music_core::TrackId>, offset: Option<f32>) {
         let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(10, 0)));
         top.show(ui, |ui| self.top_bar(ui, t, true));
-        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
-        bottom.show(ui, |ui| self.player_bar(ui, t, current));
+        self.console(ui, t, fills.1, current);
         // The now-playing panel, on windows wide enough for it (styles.css: 980 points).
         if ui.ctx().viewport_rect().width() >= 980.0 {
             let right = egui::Panel::right("panel").exact_size(320.0).resizable(false).frame(egui::Frame::new().fill(fills.1));
@@ -33,6 +33,78 @@ impl MusicApp {
         }
         let central = egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(12, 4)));
         central.show(ui, |ui| self.library(ui, t, current, offset));
+    }
+
+    /// The player along the bottom, as a panel: Studio's console on a wide window, else the
+    /// shared bar filled with `fill`.
+    pub(super) fn console(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, fill: egui::Color32, current: Option<music_core::TrackId>) {
+        use crate::looks::studio;
+        if studio::on_desk(t, ui.ctx()) {
+            let g = studio::gear(t.dark);
+            let bottom = egui::Panel::bottom("player").exact_size(studio::CONSOLE).frame(egui::Frame::new());
+            bottom.show(ui, |ui| {
+                studio::paint_console(ui.painter(), ui.max_rect(), &g);
+                let inner = ui.max_rect().shrink2(egui::vec2(16.0, 8.0));
+                let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                self.player_bar(&mut player_ui, &studio::console_tokens(t, &g), current);
+            });
+            return;
+        }
+        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(16, 8)));
+        bottom.show(ui, |ui| self.player_bar(ui, t, current));
+    }
+
+    /// Studio on a wide window (studio.css, min-width 981px): the meter bridge along the top,
+    /// monitors at both edges, the arrangement in the middle, the rack on the right and the
+    /// console along the bottom.
+    fn desk(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::studio;
+        let g = studio::gear(t.dark);
+        let playing = self.player.as_ref().is_some_and(|p| p.playing);
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
+            let mut area = ui.max_rect();
+            area.max.y += studio::CONSOLE;
+            let d = studio::desk(area);
+            studio::paint_bridge(ui.painter(), d.top, &g, playing);
+            let bar = egui::Rect::from_min_max(d.top.min + egui::vec2(studio::BRIDGE, 0.0), d.top.max - egui::vec2(10.0, 1.0));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            self.top_bar(&mut bar_ui, t, true);
+            studio::paint_monitor(ui.painter(), d.left_monitor, &g);
+            studio::paint_monitor(ui.painter(), d.right_monitor, &g);
+            // The DAW screen, between the gear's edges.
+            let edge = egui::Stroke::new(1.0, g.gear_edge);
+            ui.painter().vline(d.library.left() + 0.5, d.library.y_range(), edge);
+            ui.painter().vline(d.library.right() - 0.5, d.library.y_range(), edge);
+            let list = d.library.shrink2(egui::vec2(12.0, 4.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
+            self.rack(ui, t, &g, d.panel, current);
+        });
+    }
+
+    /// Studio's rack: now playing and Up next (or the lyrics) as two units.
+    fn rack(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, g: &crate::looks::studio::Gear, panel: egui::Rect, current: Option<music_core::TrackId>) {
+        use crate::looks::studio;
+        studio::paint_rack(ui.painter(), panel, g);
+        let inner = panel.shrink(10.0);
+        let np = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), 148.0));
+        let (title, artist, album) = self.panel_names(current);
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
+        if studio::np_unit(ui, t, g, np, cover.as_ref(), &names) {
+            self.open_view();
+        }
+        let unit = egui::Rect::from_min_max(egui::pos2(inner.left(), np.bottom() + 10.0), inner.max);
+        studio::paint_unit(ui.painter(), unit, g);
+        let content = egui::Rect::from_min_max(unit.min + egui::vec2(0.0, 8.0), unit.max - egui::vec2(0.0, 8.0));
+        let mut unit_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+        unit_ui.set_clip_rect(content);
+        unit_ui.add_space(4.0);
+        let tabs = crate::ui::panel::tabs(&mut unit_ui, t, self.panel_tab);
+        self.apply_panel_top(tabs);
+        self.panel_body(&mut unit_ui, t);
     }
 
     /// Glass on a wide window (glass.css, min-width 981px): a tab pill on the left, the library and

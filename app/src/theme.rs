@@ -33,6 +33,8 @@ pub struct Tokens {
     pub radius_dialog: f32,
     /// The look these are.
     pub look: Look,
+    /// The window is dark (the look's night palette).
+    pub dark: bool,
 }
 
 impl Tokens {
@@ -80,6 +82,7 @@ pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
         look => from_palette(palette(look, a.character, dark), dark, a.accent),
     };
     t.look = a.look;
+    t.dark = dark;
     t.radius_dialog = match a.look {
         Look::Material => 28.0,
         Look::Glass => 16.0,
@@ -158,6 +161,7 @@ fn from_palette(p: Palette, dark: bool, accent: Accent) -> Tokens {
         pills: false,
         radius_dialog: 0.0,
         look: Look::Material,
+        dark,
     }
 }
 
@@ -196,6 +200,7 @@ fn glass(dark: bool, accent: Accent) -> Tokens {
         pills: true,
         radius_dialog: 0.0,
         look: Look::Material,
+        dark,
     }
 }
 
@@ -226,15 +231,16 @@ fn material(dark: bool, accent: Accent) -> Tokens {
         pills: true,
         radius_dialog: 0.0,
         look: Look::Material,
+        dark,
     }
 }
 
-fn hex(rgb: u32) -> Color32 {
+pub(crate) fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 /// CSS `color-mix(in srgb, a share, b)`.
-fn mix(a: Color32, share: f32, b: Color32) -> Color32 {
+pub(crate) fn mix(a: Color32, share: f32, b: Color32) -> Color32 {
     let channel = |x: u8, y: u8| (x as f32 * share + y as f32 * (1.0 - share)).round() as u8;
     Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
 }

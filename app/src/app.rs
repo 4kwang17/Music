@@ -731,6 +731,14 @@ impl MusicApp {
         }
     }
 
+    /// How far the playing song is, 0–1 (0 when its length isn't known), from the position last
+    /// heard: it moves with the player's position events and with nothing else.
+    fn progress(&self) -> f32 {
+        let Some(player) = &self.player else { return 0.0 };
+        let duration = player.duration_ms.unwrap_or(0);
+        if duration == 0 { 0.0 } else { (player.position_ms as f32 / duration as f32).clamp(0.0, 1.0) }
+    }
+
     /// Where the song is now: the last position heard, moved on by the time since while playing.
     fn position_now(&self) -> u64 {
         let Some(player) = &self.player else { return 0 };
@@ -954,6 +962,7 @@ impl MusicApp {
             }
             None => {
                 self.page_rows = ((ui.available_height() / t.row_height) as usize).saturating_sub(2).max(1);
+                let progress = self.progress();
                 let song_menu = self.song_menu();
                 let mut chosen = None;
                 let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
@@ -961,7 +970,7 @@ impl MusicApp {
                         chosen = Some((choice, row));
                     }
                 };
-                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, self.scroll_to.take(), offset, "songs", &mut menu);
+                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, self.scroll_to.take(), offset, "songs", &mut menu);
                 if let Some((ids, start)) = out.play {
                     self.play_list(ids, start);
                 }
@@ -1066,10 +1075,11 @@ impl MusicApp {
                 chosen = Some((choice, row));
             }
         };
+        let progress = self.progress();
         let Some(page) = self.model.page() else { return };
         let out = match &mut page.songs {
-            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page", &mut menu),
-            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page", &mut menu),
+            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu),
+            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu),
         };
         if let Some((ids, start)) = out.play {
             self.play_list(ids, start);
@@ -1104,14 +1114,23 @@ impl MusicApp {
 
     /// The now-playing panel: the cover and names, then Up next or the lyrics.
     fn panel(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>) {
-        use music_backend::settings::PanelTab;
-        let song = current.and_then(|id| self.model.track(id));
-        let (title, artist, album) = song.map_or((String::new(), String::new(), String::new()), |s| {
-            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
-        });
+        let (title, artist, album) = self.panel_names(current);
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
         let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
         let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab);
+        self.apply_panel_top(top);
+        self.panel_body(ui, t);
+    }
+
+    /// The playing song's title, artist and album (all empty when nothing plays).
+    fn panel_names(&self, current: Option<music_core::TrackId>) -> (String, String, String) {
+        let song = current.and_then(|id| self.model.track(id));
+        song.map_or((String::new(), String::new(), String::new()), |s| {
+            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
+        })
+    }
+
+    fn apply_panel_top(&mut self, top: crate::ui::panel::Output) {
         if top.open_view {
             self.open_view();
         }
@@ -1119,6 +1138,11 @@ impl MusicApp {
             self.set_panel_tab(tab);
             self.panel_lines.recenter();
         }
+    }
+
+    /// The panel's chosen tab: Up next or the lyrics.
+    fn panel_body(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
+        use music_backend::settings::PanelTab;
         let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4));
         inner.show(ui, |ui| match self.panel_tab {
             PanelTab::UpNext => {
@@ -1234,7 +1258,8 @@ impl eframe::App for MusicApp {
         let viewport = ui.ctx().viewport_rect();
         // Behind everything: Glass's gradient and the playing cover, blurred, under its veil (also
         // the lyrics view's background).
-        let wants_cover = tokens.glass.is_some() || self.view_open;
+        // Studio's teleprompter stands in a dark room: no cover behind it.
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if let Some(glass) = tokens.glass {
@@ -1246,8 +1271,7 @@ impl eframe::App for MusicApp {
             fills = (egui::Color32::TRANSPARENT, glass.pane);
         }
         if self.view_open {
-            let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
-            bottom.show(ui, |ui| self.player_bar(ui, &tokens, current));
+            self.console(ui, &tokens, fills.1, current);
             let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
             let song = current.and_then(|id| self.model.track(id));
             let (title, artist) = song.map_or((String::new(), String::new()), |s| (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into())));
@@ -1276,7 +1300,8 @@ impl eframe::App for MusicApp {
         if self.args.seconds.is_some() {
             println!("{}", self.stats.summary(std::time::Instant::now()));
         }
-        if let Some(place) = self.place {
+        // A window opened at a size asked for (--size) doesn't keep it.
+        if let Some(place) = self.place.filter(|_| self.args.size.is_none()) {
             backend::lock(&self.backend.settings).window = Some(place);
             let _ = backend::save_settings_now(&self.backend);
         } else {

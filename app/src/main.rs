@@ -1,7 +1,7 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
-//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres|aliases] [--look NAME] [--character NAME] [--dark])
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres|aliases] [--look NAME] [--character NAME] [--dark] [--size WxH])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -64,6 +64,8 @@ pub struct Args {
     pub look: Option<String>,
     pub character: Option<String>,
     pub dark: bool,
+    /// Open the window this size in points, instead of the saved size (checking how it looks).
+    pub size: Option<[f32; 2]>,
 }
 
 fn args() -> Args {
@@ -83,6 +85,7 @@ fn args() -> Args {
             "--look" => args.look = it.next(),
             "--character" => args.character = it.next(),
             "--dark" => args.dark = true,
+            "--size" => args.size = it.next().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))),
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }
@@ -104,6 +107,7 @@ fn main() -> eframe::Result {
     };
     let paths = app::paths(&args);
     let (size, position) = place::opening(music_backend::settings::load(&paths.settings_file).window);
+    let size = args.size.unwrap_or(size);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Music Player")
         .with_app_id(APP_ID)

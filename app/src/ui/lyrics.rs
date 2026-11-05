@@ -50,10 +50,17 @@ pub struct Output {
 pub struct Size {
     pub text: f32,
     pub gap: f32,
+    /// How much of the text colour lines not sung keep, and the line after the sung one.
+    pub rest: f32,
+    pub after: f32,
+    /// The sung line's own colour (else the text colour).
+    pub sung: Option<egui::Color32>,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0 };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0 };
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None };
+/// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE) };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -96,7 +103,12 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
             let target = state.scroll_target(key, sung).filter(|_| state.follow.follows(now));
             for (i, line) in lines.iter().enumerate() {
                 let is_sung = Some(i) == sung;
-                let color = if is_sung { t.text } else { t.text.gamma_multiply(0.4) };
+                let after = sung.is_some_and(|s| i == s + 1);
+                let color = match (is_sung, after) {
+                    (true, _) => size.sung.unwrap_or(t.text),
+                    (false, true) => t.text.gamma_multiply(size.after),
+                    (false, false) => t.text.gamma_multiply(size.rest),
+                };
                 let text = RichText::new(if line.text.is_empty() { "♪" } else { &line.text }).color(color).size(size.text);
                 let text = if is_sung { text.strong() } else { text };
                 let response = ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
