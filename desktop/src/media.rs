@@ -1,14 +1,15 @@
 //! OS media controls: media keys, headset buttons, the Windows media flyout
 //! and macOS Now Playing, through souvlaki.
 //!
-//! The controls are created in `setup` and only ever touched on the main
-//! thread; updates from other threads are sent there with `run_on_main_thread`.
+//! The controls are created by [`init`] on the main thread and only ever
+//! touched there; updates from other threads are sent there through the
+//! window's [`MediaUi::run_on_main`].
 
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use music_core::{Engine, PlayerState, TrackId, find_cover};
@@ -16,9 +17,7 @@ use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
-use tauri::{AppHandle, Manager};
-
-use crate::backend::{self, AppState, lock};
+use crate::backend::{self, Backend, lock};
 
 /// How far the OS's plain "seek forward/backward" buttons jump.
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -33,6 +32,8 @@ pub struct MediaState {
     shown_track: Mutex<Option<Option<TrackId>>>,
     /// The names the interface shows for a song (its aliases in the chosen language).
     shown_names: Mutex<Option<ShownNames>>,
+    /// The window's part, once [`init`] made the controls.
+    ui: OnceLock<MediaUi>,
 }
 
 /// A song's names as the interface shows them; `None` keeps the tag.
@@ -60,12 +61,10 @@ pub fn names_for(
 }
 
 /// The interface shows song `track_id` with these names: tell the OS them.
-pub fn set_shown_names(app: &AppHandle, names: ShownNames) {
-    if let Some(media) = app.try_state::<MediaState>() {
-        *lock(&media.shown_names) = Some(names);
-        media.refresh();
-    }
-    backend::emit_state(app);
+pub fn set_shown_names(backend: &Backend, names: ShownNames) {
+    *lock(&backend.media.shown_names) = Some(names);
+    backend.media.refresh();
+    backend::emit_state(backend);
 }
 
 impl MediaState {
@@ -81,11 +80,9 @@ impl MediaState {
 }
 
 /// The playing song's cover may have changed: tell the OS about it again.
-pub fn cover_changed(app: &AppHandle) {
-    if let Some(media) = app.try_state::<MediaState>() {
-        media.refresh();
-    }
-    backend::emit_state(app);
+pub fn cover_changed(backend: &Backend) {
+    backend.media.refresh();
+    backend::emit_state(backend);
 }
 
 struct NowPlaying {
@@ -96,16 +93,26 @@ struct NowPlaying {
     duration: Option<Duration>,
 }
 
-/// Create the controls on the main thread. Without them the app works as
-/// before, so failures are only logged.
-pub fn init(app: &AppHandle) {
-    app.manage(MediaState::default());
-    let controls = create(app);
+/// What only the window can do for the media controls.
+pub struct MediaUi {
+    /// Run this on the thread [`init`] was called on (the controls live there).
+    pub run_on_main: Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>,
+    /// The OS asked to show the window.
+    pub raise: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Create the controls, on the main thread; `hwnd` is the window's on Windows
+/// (they need it there). Without them the app works as before, so failures
+/// are only logged.
+pub fn init(backend: &Backend, hwnd: Option<*mut c_void>, ui: MediaUi) {
+    if backend.media.ui.set(ui).is_err() {
+        return; // already made
+    }
+    let controls = create(backend, hwnd);
     CONTROLS.with(|cell| *cell.borrow_mut() = controls);
 }
 
-fn create(app: &AppHandle) -> Option<MediaControls> {
-    let hwnd = window_handle(app);
+fn create(backend: &Backend, hwnd: Option<*mut c_void>) -> Option<MediaControls> {
     if cfg!(windows) && hwnd.is_none() {
         eprintln!("Media controls unavailable: no window handle");
         return None;
@@ -118,34 +125,23 @@ fn create(app: &AppHandle) -> Option<MediaControls> {
     let mut controls = MediaControls::new(config)
         .map_err(|e| eprintln!("Media controls unavailable: {e:?}"))
         .ok()?;
-    let handle = app.clone();
+    let backend = backend.arc();
     controls
-        .attach(move |event| on_event(&handle, event))
+        .attach(move |event| on_event(&backend, event))
         .map_err(|e| eprintln!("Media controls unavailable: {e:?}"))
         .ok()?;
     Some(controls)
 }
 
-#[cfg(windows)]
-fn window_handle(app: &AppHandle) -> Option<*mut c_void> {
-    Some(app.get_webview_window("main")?.hwnd().ok()?.0)
-}
-
-#[cfg(not(windows))]
-fn window_handle(_app: &AppHandle) -> Option<*mut c_void> {
-    None
-}
-
 /// A media key or OS control was used.
-fn on_event(app: &AppHandle, event: MediaControlEvent) {
+fn on_event(backend: &Backend, event: MediaControlEvent) {
     if let MediaControlEvent::Raise = event {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+        if let Some(ui) = backend.media.ui.get() {
+            (ui.raise)();
         }
         return;
     }
-    let _ = backend::with_engine(app, |engine| match event {
+    let _ = backend::with_engine(backend, |engine| match event {
         MediaControlEvent::Play if engine.is_paused() => {
             engine.toggle_play();
         }
@@ -176,13 +172,14 @@ fn seek_by(engine: &mut Engine, direction: SeekDirection, amount: Duration) {
 }
 
 /// Tell the OS what is playing. Call without holding the engine lock.
-pub fn update(app: &AppHandle, state: &PlayerState) {
-    let Some(media) = app.try_state::<MediaState>() else {
-        return;
+pub fn update(backend: &Backend, state: &PlayerState) {
+    let media = &backend.media;
+    let Some(ui) = media.ui.get() else {
+        return; // no controls yet
     };
     let track_changed = media.track_changed(state.current);
     let now_playing = match state.current {
-        Some(id) if track_changed => now_playing(app, id),
+        Some(id) if track_changed => now_playing(backend, id),
         _ => None,
     };
 
@@ -193,7 +190,7 @@ pub fn update(app: &AppHandle, state: &PlayerState) {
         (Some(_), false) => MediaPlayback::Paused { progress },
     };
 
-    let _ = app.run_on_main_thread(move || {
+    (ui.run_on_main)(Box::new(move || {
         CONTROLS.with(|cell| {
             let mut cell = cell.borrow_mut();
             let Some(controls) = cell.as_mut() else {
@@ -215,12 +212,12 @@ pub fn update(app: &AppHandle, state: &PlayerState) {
                 eprintln!("Couldn't update media controls: {e:?}");
             }
         });
-    });
+    }));
 }
 
-fn now_playing(app: &AppHandle, id: TrackId) -> Option<NowPlaying> {
-    let state = app.state::<AppState>();
-    let library = backend::loaded_library(&state);
+fn now_playing(backend: &Backend, id: TrackId) -> Option<NowPlaying> {
+    let state = backend;
+    let library = backend::loaded_library(state);
     let track = library.get(id)?;
     let cover_url = find_cover(&track.path).and_then(|cover| {
         let ext = if cover.mime == "image/png" { "png" } else { "jpg" };
@@ -229,7 +226,7 @@ fn now_playing(app: &AppHandle, id: TrackId) -> Option<NowPlaying> {
         fs::write(&path, &cover.data).ok()?;
         Some(cover_file_url(&path))
     });
-    let shown = app.try_state::<MediaState>().and_then(|media| lock(&media.shown_names).clone());
+    let shown = lock(&backend.media.shown_names).clone();
     let (title, artist, album) =
         names_for(id, track.meta.title.clone(), track.meta.artist.clone(), track.meta.album.clone(), shown.as_ref());
     Some(NowPlaying {

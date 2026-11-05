@@ -1,8 +1,9 @@
 //! App state shared by the commands, the scan thread and the ticker thread.
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,11 +13,10 @@ use music_core::{
 use serde::Serialize;
 use http::Response;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::events::{
-    CutoutModel, LyricsChanged, LyricsFiles, LyricsProgress, LyricsRecognized, PictureChanged, PlayerError, Position,
+    CutoutModel, Event, Events, LyricsChanged, LyricsFiles, LyricsProgress, LyricsRecognized, PictureChanged, PlayerError, Position,
     ScanProgress, TimingModel, TimingProgress,
 };
 use crate::cutter::{Cutter, MakeSegmenter, Notify};
@@ -28,7 +28,8 @@ use crate::lyrics::names::uses_names;
 use crate::lyrics::{self, Lyricist, Progress, SystemClock, TrackInfo};
 use crate::playlists::Playlists;
 pub use crate::settings::Settings;
-use crate::settings::{self, ColorMode};
+use crate::media::MediaState;
+use crate::settings;
 
 const TICK: Duration = Duration::from_millis(200);
 /// At most 10 `library-scan` events per second.
@@ -96,6 +97,40 @@ pub struct AppState {
     pub cutter: Cutter,
     /// The web page for phones (host/): None while off, Err when it couldn't start.
     pub host: Mutex<Option<Result<crate::host::Server, String>>>,
+    /// What the OS media controls show (media.rs).
+    pub media: MediaState,
+}
+
+/// The app's backend: its state, where its events go, and a way back to itself
+/// for the threads and callbacks it starts. Reads as its [`AppState`].
+pub struct Backend {
+    state: AppState,
+    pub events: Arc<dyn Events>,
+    me: Weak<Backend>,
+}
+
+impl Deref for Backend {
+    type Target = AppState;
+
+    fn deref(&self) -> &AppState {
+        &self.state
+    }
+}
+
+impl Backend {
+    /// This backend as an `Arc`, for a thread or callback that outlives the call.
+    pub fn arc(&self) -> Arc<Backend> {
+        self.me.upgrade().expect("a backend in use is alive")
+    }
+
+    /// This backend for something it holds itself (no cycle of `Arc`s).
+    pub fn weak(&self) -> Weak<Backend> {
+        self.me.clone()
+    }
+
+    pub fn send(&self, event: Event) {
+        self.events.send(event);
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -204,14 +239,14 @@ pub fn apply_edits(
 /// Save tag edits and show them without interrupting playback. `generation`
 /// is the library generation the track ids come from.
 pub fn edit_tracks(
-    app: &AppHandle,
+    backend: &Backend,
     ids: &[TrackId],
     edit: &TagEdit,
     generation: u64,
 ) -> Result<EditReport, String> {
-    let report = edit_library(&app.state::<AppState>(), ids, edit, generation)?;
-    let _ = app.emit("library-changed", ());
-    emit_state(app);
+    let report = edit_library(backend, ids, edit, generation)?;
+    backend.send(Event::LibraryChanged);
+    emit_state(backend);
     Ok(report)
 }
 
@@ -289,19 +324,20 @@ pub fn loaded_library(state: &AppState) -> Arc<Library> {
         .clone()
 }
 
-/// Load settings, open the audio device, then start the ticker and the first scan.
-/// The window's light or dark (or the system's, followed live). The web view
-/// reports it to the page as `prefers-color-scheme`.
-pub fn apply_color_mode(app: &AppHandle, mode: ColorMode) {
-    app.set_theme(match mode {
-        ColorMode::System => None,
-        ColorMode::Light => Some(Theme::Light),
-        ColorMode::Dark => Some(Theme::Dark),
-    });
+/// Open the default sound output, then [`start_with_output`].
+pub fn start(paths: Paths, events: Arc<dyn Events>, root_arg: Option<PathBuf>) -> Arc<Backend> {
+    start_with_output(paths, events, root_arg, AudioOutput::open_default().map_err(|e| format!("{e:#}")))
 }
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let paths = Paths::for_identifier(&app.config().identifier).ok_or(tauri::Error::UnknownPath)?;
+/// Load the settings, open the engine on `output`, then start the lyrics pass,
+/// the cutout worker, the ticker, the first scan (of `root_arg`, else the saved
+/// folder, else the project's) and hosting if it's on.
+pub fn start_with_output(
+    paths: Paths,
+    events: Arc<dyn Events>,
+    root_arg: Option<PathBuf>,
+    output: Result<AudioOutput, String>,
+) -> Arc<Backend> {
     let settings = settings::load(&paths.settings_file);
     let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
     let paths_models = paths.cache_dir.join("models");
@@ -312,14 +348,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     pictures.tidy();
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     let aliases = crate::aliases::load(&paths.aliases_file);
-    apply_color_mode(app, settings.appearance.color_mode);
-    let root = settings::resolve_library_dir(
-        std::env::args().nth(1).map(PathBuf::from),
-        settings.library_dir.clone(),
-        Some(music_core::project_music_dir()),
-    );
+    let root = settings::resolve_library_dir(root_arg, settings.library_dir.clone(), Some(music_core::project_music_dir()));
 
-    let (engine, audio_error) = match AudioOutput::open_default() {
+    let (engine, audio_error) = match output {
         Ok(output) => {
             let mut engine = with_exclusive(Engine::new(Arc::new(Library::default()), output));
             engine.set_lossless(settings.lossless);
@@ -328,81 +359,86 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             engine.set_repeat(settings.repeat);
             (Some(engine), None)
         }
-        Err(e) => (None, Some(format!("{e:#}"))),
+        Err(e) => (None, Some(e)),
     };
 
-    app.manage(AppState {
-        engine: Mutex::new(engine),
-        library: RwLock::new(Arc::new(Library::default())),
-        library_generation: AtomicU64::new(0),
-        root: Mutex::new(None),
-        scanning: AtomicBool::new(false),
-        scan_generation: AtomicU64::new(0),
-        settings: Mutex::new(settings),
-        settings_dirty: AtomicBool::new(false),
-        audio_error,
-        paths,
-        photo_version: AtomicU64::new(crate::photos::start_version()),
-        file_writes: Mutex::new(()),
-        playlists: RwLock::new(Playlists::default()),
-        lyrics: start_lyrics(app, &lyrics_cache, &paths_models, aliases),
-        genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
-        cutter: start_cutter(app, &pictures, paths_models),
-        pictures,
-        host: Mutex::new(None),
+    let backend = Arc::new_cyclic(|me: &Weak<Backend>| Backend {
+        state: AppState {
+            engine: Mutex::new(engine),
+            library: RwLock::new(Arc::new(Library::default())),
+            library_generation: AtomicU64::new(0),
+            root: Mutex::new(None),
+            scanning: AtomicBool::new(false),
+            scan_generation: AtomicU64::new(0),
+            settings: Mutex::new(settings),
+            settings_dirty: AtomicBool::new(false),
+            audio_error,
+            paths,
+            photo_version: AtomicU64::new(crate::photos::start_version()),
+            file_writes: Mutex::new(()),
+            playlists: RwLock::new(Playlists::default()),
+            lyrics: start_lyrics(me, &events, &lyrics_cache, &paths_models, aliases),
+            genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
+            cutter: start_cutter(me, &events, &pictures, paths_models),
+            pictures,
+            host: Mutex::new(None),
+            media: MediaState::default(),
+        },
+        events: Arc::clone(&events),
+        me: me.clone(),
     });
-    let state = app.state::<AppState>();
-    let netease = lock(&state.settings).lyrics_netease;
-    state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
-    lock(&state.lyrics.cache).set_netease(netease);
-    state.lyrics.sidecars.set_enabled(lock(&state.settings).lyrics_files);
-    state.lyrics.pass.set_enabled(lock(&state.settings).lyrics_online);
-    let recognize = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_recognize };
-    state.lyrics.recognizer.set_enabled(recognize);
-    let timing = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_timing };
+    let netease = lock(&backend.settings).lyrics_netease;
+    backend.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
+    lock(&backend.lyrics.cache).set_netease(netease);
+    backend.lyrics.sidecars.set_enabled(lock(&backend.settings).lyrics_files);
+    backend.lyrics.pass.set_enabled(lock(&backend.settings).lyrics_online);
+    let recognize = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_recognize };
+    backend.lyrics.recognizer.set_enabled(recognize);
+    let timing = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_timing };
     if timing {
-        start_timing(app);
+        start_timing(&backend);
     }
-    start_ticker(app.clone());
+    start_ticker(&backend);
     if let Some(root) = root {
-        start_scan(app, root, ScanOrigin::Startup);
+        start_scan(&backend, root, ScanOrigin::Startup);
     }
-    crate::host::control::start_if_on(app);
-    Ok(())
+    crate::host::control::start_if_on(&backend);
+    backend
 }
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<Alias>) -> Lyricist {
-    let (progress_app, found_app) = (app.clone(), app.clone());
+fn start_lyrics(me: &Weak<Backend>, events: &Arc<dyn Events>, cache_file: &Path, models: &Path, aliases: Vec<Alias>) -> Lyricist {
+    let progress_events = Arc::clone(events);
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
         let mut last = lock(&last);
         if p.checked == p.total || last.is_none_or(|at| at.elapsed() >= LYRICS_EVENT_INTERVAL) {
             *last = Some(Instant::now());
             let progress = LyricsProgress { checked: p.checked, total: p.total };
-            let _ = progress_app.emit("lyrics-progress", progress);
+            progress_events.send(Event::LyricsProgress(progress));
         }
     });
+    // Found before the backend is up: nothing shows lyrics yet, so nothing to tell.
+    let found = me.clone();
     let on_found = Arc::new(move |path: &Path| {
-        let state = found_app.state::<AppState>();
-        let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let Some(backend) = found.upgrade() else { return };
+        let library = loaded_library(&backend);
         if let Some(track) = library.tracks.iter().find(|t| t.path == path) {
-            let changed = LyricsChanged { track_id: track.id };
-            let _ = found_app.emit("lyrics-changed", changed);
+            backend.send(Event::LyricsChanged(LyricsChanged { track_id: track.id }));
         }
     });
-    let files_app = app.clone();
+    let files_events = Arc::clone(events);
     let on_files = Box::new(move |saved: usize, failed: usize| {
-        let _ = files_app.emit("lyrics-files", LyricsFiles { saved, failed });
+        files_events.send(Event::LyricsFiles(LyricsFiles { saved, failed }));
     });
-    let recognized_app = app.clone();
+    let recognized_events = Arc::clone(events);
     let on_recognized = Box::new(move |named: usize, asked: usize| {
-        let _ = recognized_app.emit("lyrics-recognized", LyricsRecognized { named, asked });
+        recognized_events.send(Event::LyricsRecognized(LyricsRecognized { named, asked }));
     });
-    let timing_app = app.clone();
+    let timing_events = Arc::clone(events);
     let on_timing = Box::new(move |timed: usize, total: usize, left: usize| {
-        let _ = timing_app.emit("timing-progress", TimingProgress { timed, total, left });
+        timing_events.send(Event::TimingProgress(TimingProgress { timed, total, left }));
     });
     Lyricist::start(
         cache_file,
@@ -421,27 +457,26 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<
 
 /// The timing models, downloaded if needed (with `timing-model` events);
 /// then the timing pass runs. In the background.
-pub fn start_timing(app: &AppHandle) {
-    let app = app.clone();
+pub fn start_timing(backend: &Backend) {
+    let backend = backend.arc();
     thread::spawn(move || {
-        let state = app.state::<AppState>();
         let mut last = -1i64;
         let mut progress = |done: u64, total: u64| {
             let percent = (done * 100 / total.max(1)) as i64;
             if percent != last {
                 last = percent;
                 let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
-                let _ = app.emit("timing-model", event);
+                backend.send(Event::TimingModel(event));
             }
         };
-        match state.lyrics.engine.ensure(&mut progress) {
+        match backend.lyrics.engine.ensure(&mut progress) {
             Ok(_) => {
-                let _ = app.emit("timing-model", TimingModel { state: "ready", progress: 1.0, error: None });
-                let on = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_timing };
-                state.lyrics.timer.set_enabled(on);
+                backend.send(Event::TimingModel(TimingModel { state: "ready", progress: 1.0, error: None }));
+                let on = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_timing };
+                backend.lyrics.timer.set_enabled(on);
             }
             Err(e) => {
-                let _ = app.emit("timing-model", TimingModel { state: "failed", progress: 0.0, error: Some(e) });
+                backend.send(Event::TimingModel(TimingModel { state: "failed", progress: 0.0, error: Some(e) }));
             }
         }
     });
@@ -498,22 +533,21 @@ pub enum ScanOrigin {
 }
 
 /// Scan `root` on a background thread, then swap in the new library.
-pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
-    let state = app.state::<AppState>();
-    let generation = state.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
-    *lock(&state.root) = Some(root.clone());
-    state.scanning.store(true, Ordering::SeqCst);
-    let _ = app.emit("library-scan", ScanProgress { done: 0, total: 0 });
+pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
+    let generation = backend.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    *lock(&backend.root) = Some(root.clone());
+    backend.scanning.store(true, Ordering::SeqCst);
+    backend.send(Event::LibraryScan(ScanProgress { done: 0, total: 0 }));
 
-    let app = app.clone();
+    let backend = backend.arc();
     thread::spawn(move || {
-        let state = app.state::<AppState>();
+        let state: &AppState = &backend;
         let mut last_event = Instant::now();
         let cache = Some(state.paths.cache_file.as_path());
-        let library = scan_after_writes(&state, &root, cache, |done, total| {
+        let library = scan_after_writes(state, &root, cache, |done, total| {
             if done == total || last_event.elapsed() >= SCAN_EVENT_INTERVAL {
                 last_event = Instant::now();
-                let _ = app.emit("library-scan", ScanProgress { done, total });
+                backend.send(Event::LibraryScan(ScanProgress { done, total }));
             }
         });
         if state.scan_generation.load(Ordering::SeqCst) != generation {
@@ -535,7 +569,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
             state.settings_dirty.store(true, Ordering::SeqCst);
         }
         // A scan numbers the songs anew; match the playlists to them again.
-        crate::playlists::reload(&state);
+        crate::playlists::reload(state);
         let tracks = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
         let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
         state.lyrics.sidecars.set_names(&infos);
@@ -545,11 +579,11 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
         state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
-        let _ = app.emit("library-changed", ());
-        let _ = app.emit("playlists-changed", ());
+        backend.send(Event::LibraryChanged);
+        backend.send(Event::PlaylistsChanged);
         // Photos are kept in the library's folder, and the scan may have tidied them.
-        let _ = app.emit("photos-changed", ());
-        emit_state(&app);
+        backend.send(Event::PhotosChanged);
+        emit_state(&backend);
     });
 }
 
@@ -569,9 +603,10 @@ fn scan_after_writes(
 /// Every [`TICK`]: advance finished tracks, report the position and save
 /// changed settings. Runs independently of the window, so playback keeps
 /// moving on while it is minimized.
-pub fn start_ticker(app: AppHandle) {
+pub fn start_ticker(backend: &Backend) {
+    let backend = backend.arc();
     thread::spawn(move || {
-        let state = app.state::<AppState>();
+        let state: &AppState = &backend;
         let mut last_save = Instant::now();
         loop {
             thread::sleep(TICK);
@@ -588,14 +623,14 @@ pub fn start_ticker(app: AppHandle) {
                 None => (false, None),
             };
             if changed {
-                emit_state(&app);
+                emit_state(&backend);
             }
             if let Some(position) = position {
-                let _ = app.emit("player-position", position);
+                backend.send(Event::PlayerPosition(position));
             }
             if last_save.elapsed() >= SETTINGS_SAVE_INTERVAL {
                 last_save = Instant::now();
-                save_settings_if_dirty(&state);
+                save_settings_if_dirty(state);
             }
         }
     });
@@ -635,18 +670,17 @@ pub fn save_settings_now(state: &AppState) -> std::io::Result<()> {
 }
 
 /// Send the player state (and any playback error) to the UI and the OS media controls.
-pub fn emit_state(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let (snapshot, error) = match lock(&state.engine).as_mut() {
+pub fn emit_state(backend: &Backend) {
+    let (snapshot, error) = match lock(&backend.engine).as_mut() {
         Some(engine) => (engine.state(), engine.take_error()),
         None => return,
     };
     if let Some(message) = error {
-        let _ = app.emit("player-error", PlayerError { message });
+        backend.send(Event::PlayerError(PlayerError { message }));
     }
-    let _ = app.emit("player-state", &snapshot);
-    crate::media::update(app, &snapshot);
-    prioritize_lyrics(&state, &snapshot);
+    backend.send(Event::PlayerState(snapshot.clone()));
+    crate::media::update(backend, &snapshot);
+    prioritize_lyrics(backend, &snapshot);
 }
 
 /// Look up the playing song's lyrics and the next ten's first.
@@ -665,13 +699,12 @@ fn prioritize_lyrics(state: &AppState, snapshot: &PlayerState) {
 
 /// Run `f` on the engine, then report the new state. The engine lock is
 /// released before anything is emitted.
-pub fn with_engine<T>(app: &AppHandle, f: impl FnOnce(&mut Engine) -> T) -> Result<T, String> {
-    let state = app.state::<AppState>();
-    let result = match lock(&state.engine).as_mut() {
+pub fn with_engine<T>(backend: &Backend, f: impl FnOnce(&mut Engine) -> T) -> Result<T, String> {
+    let result = match lock(&backend.engine).as_mut() {
         Some(engine) => f(engine),
-        None => return Err(no_audio_message(&state)),
+        None => return Err(no_audio_message(backend)),
     };
-    emit_state(app);
+    emit_state(backend);
     Ok(result)
 }
 
@@ -699,8 +732,8 @@ pub fn library_dto(state: &AppState) -> LibraryDto {
 }
 
 /// Serve `cover://localhost/<track id>` from the loaded library.
-pub fn cover_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
-    cover_response(&loaded_library(&app.state::<AppState>()), request_path)
+pub fn cover_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
+    cover_response(&loaded_library(backend), request_path)
 }
 
 /// The cover of the track whose id is the request path (`/<id>`), or 404.
@@ -722,30 +755,36 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
     response.expect("static response parts are valid")
 }
 
-/// What the cutout worker says, sent to the window as events.
-struct WindowNotify(AppHandle);
+/// What the cutout worker says, sent to the window as events. A picture
+/// changed before the backend is up has nothing to show it yet.
+struct WindowNotify {
+    backend: Weak<Backend>,
+    events: Arc<dyn Events>,
+}
 
 impl Notify for WindowNotify {
     fn picture_changed(&self, slot: &str) {
-        let Some(state) = self.0.try_state::<AppState>() else { return };
-        if let Ok(gallery) = state.cutter.gallery(slot) {
-            let _ = self.0.emit("picture-changed", PictureChanged { slot: slot.to_string(), gallery });
+        let Some(backend) = self.backend.upgrade() else { return };
+        if let Ok(gallery) = backend.cutter.gallery(slot) {
+            backend.send(Event::PictureChanged(PictureChanged { slot: slot.to_string(), gallery }));
         }
     }
 
     fn model(&self, state: &str, progress: f64, error: Option<&str>) {
-        let _ = self.0.emit("cutout-model", CutoutModel { state: state.into(), progress, error: error.map(Into::into) });
+        let model = CutoutModel { state: state.into(), progress, error: error.map(Into::into) };
+        self.events.send(Event::CutoutModel(model));
     }
 }
 
 /// Start the cutout worker; the model downloads into `models` the first time
 /// a picture needs cutting.
-fn start_cutter(app: &AppHandle, pictures: &Arc<Pictures>, models: PathBuf) -> Cutter {
+fn start_cutter(me: &Weak<Backend>, events: &Arc<dyn Events>, pictures: &Arc<Pictures>, models: PathBuf) -> Cutter {
     let make: MakeSegmenter = Box::new(move |progress| {
         let file = model::ensure_model(&models, MODEL_URL, MODEL_SIZE, MODEL_SHA256, progress)?;
         Ok(Box::new(OrtSegmenter::load(&file)?) as Box<dyn Segmenter>)
     });
-    Cutter::start(Arc::clone(pictures), make, Arc::new(WindowNotify(app.clone())))
+    let notify = WindowNotify { backend: me.clone(), events: Arc::clone(events) };
+    Cutter::start(Arc::clone(pictures), make, Arc::new(notify))
 }
 
 /// Tells nobody (tests).
@@ -794,6 +833,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         pictures: Arc::clone(&pictures),
         cutter: Cutter::start(pictures, Box::new(|_| Err("no model in tests".into())), Arc::new(Silent)),
         host: Mutex::new(None),
+        media: MediaState::default(),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
@@ -803,6 +843,9 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         },
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;
 
 #[cfg(test)]
 mod tests {
@@ -834,6 +877,7 @@ mod tests {
 
     #[test]
     fn paths_match_tauris_folders() {
+        use tauri::Manager;
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().identifier = "com.musicplayer.desktop".into();
         let app = tauri::test::mock_builder().build(context).unwrap();

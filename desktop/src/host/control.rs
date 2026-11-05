@@ -7,10 +7,10 @@ use std::sync::atomic::Ordering;
 
 use music_core::{Library, TrackId};
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use std::sync::Weak;
 
 use super::{Access, PORTS, Server, Source, address, local_ip};
-use crate::backend::{AppState, loaded_library, lock};
+use crate::backend::{AppState, Backend, loaded_library, lock};
 use crate::playlists::playlists_dto;
 
 /// The Settings row: whether hosting is on, where the page is, and its code.
@@ -24,51 +24,46 @@ pub struct HostDto {
     pub error: Option<String>,
 }
 
-/// The app's library and settings, as the web page reads them.
-struct AppSource(AppHandle);
-
-impl AppSource {
-    fn state(&self) -> tauri::State<'_, AppState> {
-        self.0.state::<AppState>()
-    }
-}
+/// The app's library and settings, as the web page reads them. The server
+/// lives in the backend, so it holds the backend weakly; once that's gone (the
+/// app is closing) the page sees an empty library and lets nobody in.
+struct AppSource(Weak<Backend>);
 
 impl Source for AppSource {
     fn library(&self) -> Arc<Library> {
-        loaded_library(&self.state())
+        self.0.upgrade().map(|b| loaded_library(&b)).unwrap_or_default()
     }
 
     fn scanning(&self) -> bool {
-        self.state().scanning.load(Ordering::SeqCst)
+        self.0.upgrade().is_some_and(|b| b.scanning.load(Ordering::SeqCst))
     }
 
     fn playlists(&self) -> Vec<(String, Vec<TrackId>)> {
-        let playlists = playlists_dto(&self.state()).playlists;
+        let Some(backend) = self.0.upgrade() else { return Vec::new() };
+        let playlists = playlists_dto(&backend).playlists;
         let songs = |entries: Vec<crate::playlists::EntryDto>| entries.into_iter().filter_map(|e| e.track_id).collect();
         playlists.into_iter().map(|p| (p.name, songs(p.entries))).collect()
     }
 
     fn access(&self) -> Access {
         // Made before the server starts; failing that, a new one lets nobody in.
-        let access = lock(&self.state().settings).host_access.clone();
+        let access = self.0.upgrade().and_then(|b| lock(&b.settings).host_access.clone());
         access.unwrap_or_else(Access::new)
     }
 }
 
 /// Start hosting if Settings has it on (at launch).
-pub fn start_if_on(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let on = lock(&state.settings).host_on;
+pub fn start_if_on(backend: &Backend) {
+    let on = lock(&backend.settings).host_on;
     if on {
-        apply(&state, true, PORTS, || Arc::new(AppSource(app.clone())));
+        apply(backend, true, PORTS, || Arc::new(AppSource(backend.weak())));
     }
 }
 
 /// Turn hosting on or off from Settings.
-pub fn set_hosting(app: &AppHandle, on: bool) -> HostDto {
-    let state = app.state::<AppState>();
-    apply(&state, on, PORTS, || Arc::new(AppSource(app.clone())));
-    dto(&state)
+pub fn set_hosting(backend: &Backend, on: bool) -> HostDto {
+    apply(backend, on, PORTS, || Arc::new(AppSource(backend.weak())));
+    dto(backend)
 }
 
 /// Stop serving (the app is closing, or the switch went off); the setting stays as it is.

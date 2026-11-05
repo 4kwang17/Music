@@ -14,10 +14,9 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use http::Response;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use tauri::{AppHandle, Manager};
 
 use crate::backend::{
-    AppState, EditFailure, EditReport, loaded_library, lock, path_in, write_track,
+    AppState, Backend, EditFailure, EditReport, loaded_library, lock, path_in, write_track,
 };
 
 /// Whose photo: an album (its songs, picked from library `generation`), or an
@@ -164,12 +163,12 @@ fn named_photo(
     })
 }
 
-pub fn artwork_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
+pub fn artwork_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
     // The looks' pictures live in the config folder, not the music folder.
-    if let Some(response) = crate::pictures::picture_response(&app.state::<AppState>().pictures, request_path) {
+    if let Some(response) = crate::pictures::picture_response(&backend.pictures, request_path) {
         return response;
     }
-    let root = music_root(&app.state::<AppState>());
+    let root = music_root(backend);
     artwork_response(root.as_deref(), request_path)
 }
 

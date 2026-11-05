@@ -11,18 +11,17 @@ use std::time::Duration;
 use music_core::artwork::photo_key;
 use music_core::lyrics::{LyricLine, Lyrics, parse_lrc};
 use music_core::{Jump, PlayerState, Repeat, TagEdit, TrackId};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager};
 
 use crate::aliases;
 use crate::host::control::{self, HostDto};
-use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
+use crate::backend::{self, AppState, Backend, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
-use crate::events::{LyricsChanged, TimingModel};
+use crate::events::{Event, LyricsChanged, TimingModel};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
 use crate::lyrics::names::Names;
@@ -34,8 +33,13 @@ use crate::photos::{self, PhotoTarget, PhotosDto};
 use crate::playlists::{self, AddReport, PlaylistsDto};
 use crate::settings::{self, Appearance, Language, View, Views};
 
+/// The backend Tauri keeps for the window.
+fn the_backend(app: &AppHandle) -> Arc<Backend> {
+    app.state::<Arc<Backend>>().inner().clone()
+}
+
 #[tauri::command]
-pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryDto, String> {
+pub async fn get_library(state: State<'_, Arc<Backend>>) -> Result<LibraryDto, String> {
     Ok(backend::library_dto(&state))
 }
 
@@ -46,16 +50,16 @@ pub async fn choose_folder(app: AppHandle) -> Result<bool, String> {
         return Ok(false);
     };
     let folder = picked.into_path().map_err(|e| e.to_string())?;
-    backend::start_scan(&app, folder, ScanOrigin::Chosen);
+    backend::start_scan(&the_backend(&app), folder, ScanOrigin::Chosen);
     Ok(true)
 }
 
 #[tauri::command]
-pub async fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn rescan(app: AppHandle, state: State<'_, Arc<Backend>>) -> Result<(), String> {
     let root = lock(&state.root).clone();
     match root {
         Some(root) => {
-            backend::start_scan(&app, root, ScanOrigin::Rescan);
+            backend::start_scan(&the_backend(&app), root, ScanOrigin::Rescan);
             Ok(())
         }
         None => Err("Choose a music folder first".into()),
@@ -71,7 +75,7 @@ pub async fn edit_tracks(
     edit: TagEdit,
     generation: u64,
 ) -> Result<EditReport, String> {
-    backend::edit_tracks(&app, &track_ids, &edit, generation)
+    backend::edit_tracks(&the_backend(&app), &track_ids, &edit, generation)
 }
 
 /// Ask for an image file. Returns its path, or `None` if the dialog was cancelled.
@@ -88,7 +92,7 @@ pub async fn pick_image(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub async fn get_photos(state: State<'_, AppState>) -> Result<PhotosDto, String> {
+pub async fn get_photos(state: State<'_, Arc<Backend>>) -> Result<PhotosDto, String> {
     Ok(photos::photos_dto(&state))
 }
 
@@ -100,28 +104,28 @@ pub async fn set_photo(
     image_path: String,
 ) -> Result<EditReport, String> {
     let image = Path::new(&image_path);
-    let report = photos::change_photo(&app.state::<AppState>(), &target, Some(image))?;
+    let report = photos::change_photo(&the_backend(&app), &target, Some(image))?;
     photo_changed(&app, &target);
     Ok(report)
 }
 
 #[tauri::command]
 pub async fn remove_photo(app: AppHandle, target: PhotoTarget) -> Result<EditReport, String> {
-    let report = photos::change_photo(&app.state::<AppState>(), &target, None)?;
+    let report = photos::change_photo(&the_backend(&app), &target, None)?;
     photo_changed(&app, &target);
     Ok(report)
 }
 
 fn photo_changed(app: &AppHandle, target: &PhotoTarget) {
-    let _ = app.emit("photos-changed", ());
+    the_backend(&app).send(Event::PhotosChanged);
     // An album's photo is its songs' cover, which the OS media controls show.
     if matches!(target, PhotoTarget::Album { .. }) {
-        media::cover_changed(app);
+        media::cover_changed(&the_backend(app));
     }
 }
 
 #[tauri::command]
-pub async fn get_playlists(state: State<'_, AppState>) -> Result<PlaylistsDto, String> {
+pub async fn get_playlists(state: State<'_, Arc<Backend>>) -> Result<PlaylistsDto, String> {
     Ok(playlists::playlists_dto(&state))
 }
 
@@ -133,9 +137,9 @@ pub async fn create_playlist(
     track_ids: Vec<TrackId>,
     generation: u64,
 ) -> Result<PlaylistsDto, String> {
-    let result = playlists::create(&app.state::<AppState>(), &name, &track_ids, generation);
+    let result = playlists::create(&the_backend(&app), &name, &track_ids, generation);
     // Even a refusal can have found another app's playlist to show.
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     result
 }
 
@@ -147,9 +151,9 @@ pub async fn add_to_playlist(
     track_ids: Vec<TrackId>,
     generation: u64,
 ) -> Result<AddReport, String> {
-    let result = playlists::add(&app.state::<AppState>(), &name, &track_ids, generation);
+    let result = playlists::add(&the_backend(&app), &name, &track_ids, generation);
     // Even a refusal can have read another app's change to show.
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     result
 }
 
@@ -161,9 +165,9 @@ pub async fn remove_from_playlist(
     positions: Vec<usize>,
     revision: u64,
 ) -> Result<PlaylistsDto, String> {
-    let result = playlists::remove(&app.state::<AppState>(), &name, &positions, revision);
+    let result = playlists::remove(&the_backend(&app), &name, &positions, revision);
     // Even a refusal can have read another app's change to show.
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     result
 }
 
@@ -176,9 +180,9 @@ pub async fn move_in_playlist(
     to: usize,
     revision: u64,
 ) -> Result<PlaylistsDto, String> {
-    let result = playlists::move_in(&app.state::<AppState>(), &name, &positions, to, revision);
+    let result = playlists::move_in(&the_backend(&app), &name, &positions, to, revision);
     // Even a refusal can have read another app's change to show.
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     result
 }
 
@@ -188,13 +192,13 @@ pub async fn rename_playlist(
     name: String,
     new_name: String,
 ) -> Result<PlaylistsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     let had_photo = has_photo(&state, &name);
     let result = playlists::rename(&state, &name, &new_name);
     // Even a refusal can have found another app's playlist to show.
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     if had_photo {
-        let _ = app.emit("photos-changed", ());
+        the_backend(&app).send(Event::PhotosChanged);
     }
     result
 }
@@ -202,13 +206,13 @@ pub async fn rename_playlist(
 /// Delete a playlist and its photo; its songs stay.
 #[tauri::command]
 pub async fn delete_playlist(app: AppHandle, name: String) -> Result<PlaylistsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     let had_photo = has_photo(&state, &name);
     let result = playlists::delete(&state, &name);
-    let _ = app.emit("playlists-changed", ());
+    the_backend(&app).send(Event::PlaylistsChanged);
     // The photo goes first, so it may be gone even if the playlist couldn't go.
     if had_photo {
-        let _ = app.emit("photos-changed", ());
+        the_backend(&app).send(Event::PhotosChanged);
     }
     result
 }
@@ -221,7 +225,7 @@ fn has_photo(state: &AppState, playlist: &str) -> bool {
 /// `renaming`), else why not.
 #[tauri::command]
 pub async fn check_playlist_name(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     name: String,
     renaming: Option<String>,
 ) -> Result<String, String> {
@@ -292,7 +296,7 @@ fn settings_dto(state: &AppState) -> SettingsDto {
 }
 
 #[tauri::command]
-pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsDto, String> {
+pub async fn get_settings(state: State<'_, Arc<Backend>>) -> Result<SettingsDto, String> {
     Ok(settings_dto(&state))
 }
 
@@ -306,9 +310,9 @@ pub async fn set_appearance(
     character: String,
 ) -> Result<SettingsDto, String> {
     let appearance = settings::parse_appearance(&color_mode, &accent, &look, &character)?;
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.appearance = appearance);
-    backend::apply_color_mode(&app, appearance.color_mode);
+    crate::webview::apply_color_mode(&app, appearance.color_mode);
     backend::save_settings_now(&state).map_err(|e| format!("Couldn't save the appearance: {e}"))?;
     Ok(settings_dto(&state))
 }
@@ -316,10 +320,10 @@ pub async fn set_appearance(
 /// Play exclusively and bit-perfect, or through the system mixer. Saved at once.
 #[tauri::command]
 pub async fn set_lossless(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lossless = on);
     // Without a sound output there is nothing to switch, but the choice is kept.
-    let _ = with_engine(&app, |e| e.set_lossless(on));
+    let _ = with_engine(&the_backend(&app), |e| e.set_lossless(on));
     let saved = backend::save_settings_now(&state);
     saved.map_err(|_| "Couldn't save the Lossless setting".to_string())?;
     Ok(settings_dto(&state))
@@ -483,7 +487,7 @@ pub fn chosen_lyrics(lrclib: &Lrclib, netease: &Netease, choice: Option<Choice>)
 
 /// The first lines of a Find lyrics… result whose lyrics weren't in the search.
 #[tauri::command]
-pub async fn lyrics_preview(state: State<'_, AppState>, source: String, id: u64) -> Result<Vec<String>, String> {
+pub async fn lyrics_preview(state: State<'_, Arc<Backend>>, source: String, id: u64) -> Result<Vec<String>, String> {
     let (lrclib, netease) = (Arc::clone(&state.lyrics.client), Arc::clone(&state.lyrics.netease));
     let choice = Choice { source, id };
     let chosen = tauri::async_runtime::spawn_blocking(move || chosen_lyrics(&lrclib, &netease, Some(choice)));
@@ -499,7 +503,7 @@ pub fn closest_first(results: &mut [FoundDto], duration_ms: Option<u64>) {
 /// The song's lyrics: from the cache, else looked up now (unless lookups are off).
 #[tauri::command]
 pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     let track = backend::track_info(&state, track_id).ok_or(GONE)?;
     let stamp = file_stamp(&track.path);
     let (cached, needs_check) = {
@@ -558,14 +562,14 @@ pub async fn get_lyrics(app: AppHandle, track_id: TrackId) -> Result<LyricsDto, 
 
 /// Start a run of Find genres lookups; lookups of earlier runs stop asking.
 #[tauri::command]
-pub fn new_genre_run(state: State<'_, AppState>) -> u64 {
+pub fn new_genre_run(state: State<'_, Arc<Backend>>) -> u64 {
     state.genres.new_run()
 }
 
 /// Look up the genre of one album or song for Find genres run `run`.
 #[tauri::command]
 pub async fn find_genre(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     query: GenreQuery,
     run: u64,
 ) -> Result<Option<GenreFound>, String> {
@@ -596,7 +600,7 @@ pub async fn pick_images(app: AppHandle) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn add_pictures(app: AppHandle, slot: String, paths: Vec<String>) -> Result<GalleryDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
+        let state = the_backend(&app);
         let mut skipped = Vec::new();
         let mut added = 0;
         for path in &paths {
@@ -634,7 +638,7 @@ pub async fn add_pictures(app: AppHandle, slot: String, paths: Vec<String>) -> R
 
 /// Remove picture `id` from `slot`'s gallery.
 #[tauri::command]
-pub async fn remove_picture(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+pub async fn remove_picture(state: State<'_, Arc<Backend>>, slot: String, id: String) -> Result<GalleryDto, String> {
     state.pictures.remove(&slot, &id)?;
     state.cutter.forget(&slot, &id);
     state.cutter.gallery(&slot)
@@ -642,21 +646,21 @@ pub async fn remove_picture(state: State<'_, AppState>, slot: String, id: String
 
 /// Show picture `id` of `slot`'s gallery.
 #[tauri::command]
-pub async fn choose_picture(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+pub async fn choose_picture(state: State<'_, Arc<Backend>>, slot: String, id: String) -> Result<GalleryDto, String> {
     state.pictures.choose(&slot, &id)?;
     state.cutter.gallery(&slot)
 }
 
 /// Show picture `id`'s cutout (`on`) or its original.
 #[tauri::command]
-pub async fn set_cutout(state: State<'_, AppState>, slot: String, id: String, on: bool) -> Result<GalleryDto, String> {
+pub async fn set_cutout(state: State<'_, Arc<Backend>>, slot: String, id: String, on: bool) -> Result<GalleryDto, String> {
     state.pictures.set_cutout(&slot, &id, on)?;
     state.cutter.gallery(&slot)
 }
 
 /// Cut picture `id` out again (after a failed or interrupted cut).
 #[tauri::command]
-pub async fn retry_cutout(state: State<'_, AppState>, slot: String, id: String) -> Result<GalleryDto, String> {
+pub async fn retry_cutout(state: State<'_, Arc<Backend>>, slot: String, id: String) -> Result<GalleryDto, String> {
     if !state.pictures.load(&slot)?.items.iter().any(|item| item.id == id) {
         return Err("That picture is gone".into());
     }
@@ -667,7 +671,7 @@ pub async fn retry_cutout(state: State<'_, AppState>, slot: String, id: String) 
 /// Search LRCLIB for Find lyrics, closest to `duration_ms` first.
 #[tauri::command]
 pub async fn search_lyrics(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     title: String,
     artist: Option<String>,
     duration_ms: Option<u64>,
@@ -705,7 +709,7 @@ pub struct QueryDto {
 
 /// The song's other names to search Find lyrics… with (names.rs).
 #[tauri::command]
-pub fn lyrics_queries(state: State<'_, AppState>, track_id: TrackId) -> Result<Vec<QueryDto>, String> {
+pub fn lyrics_queries(state: State<'_, Arc<Backend>>, track_id: TrackId) -> Result<Vec<QueryDto>, String> {
     let track = backend::track_info(&state, track_id).ok_or(GONE)?;
     let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let names = Names::of(&track.title, track.artist.as_deref(), &book);
@@ -716,8 +720,8 @@ pub fn lyrics_queries(state: State<'_, AppState>, track_id: TrackId) -> Result<V
 /// Keep the person's own lyrics (pasted, or from a .lrc file) for the song.
 #[tauri::command]
 pub fn own_lyrics(app: AppHandle, track_id: TrackId, text: String) -> Result<LyricsDto, String> {
-    let dto = backend::keep_own_lyrics(&app.state::<AppState>(), track_id, &text)?;
-    let _ = app.emit("lyrics-changed", LyricsChanged { track_id });
+    let dto = backend::keep_own_lyrics(&the_backend(&app), track_id, &text)?;
+    the_backend(&app).send(Event::LyricsChanged(LyricsChanged { track_id }));
     Ok(dto)
 }
 
@@ -738,7 +742,7 @@ pub async fn pick_lyrics_file(app: AppHandle) -> Result<Option<String>, String> 
 /// replaced by automatic lookups.
 #[tauri::command]
 pub async fn choose_lyrics(app: AppHandle, track_id: TrackId, choice: Option<Choice>) -> Result<LyricsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     let track = backend::track_info(&state, track_id).ok_or(GONE)?;
     let (lrclib, netease) = (Arc::clone(&state.lyrics.client), Arc::clone(&state.lyrics.netease));
     let (chosen, source) = tauri::async_runtime::spawn_blocking(move || chosen_lyrics(&lrclib, &netease, choice))
@@ -750,19 +754,19 @@ pub async fn choose_lyrics(app: AppHandle, track_id: TrackId, choice: Option<Cho
         cache.record(&track.path, chosen, source, SystemClock.now_ms(), true);
         let _ = cache.save();
     }
-    let _ = app.emit("lyrics-changed", LyricsChanged { track_id });
+    the_backend(&app).send(Event::LyricsChanged(LyricsChanged { track_id }));
     Ok(dto)
 }
 
 /// Look lyrics up online, or not. Saved at once.
 #[tauri::command]
 pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lyrics_online = on);
     state.lyrics.pass.set_enabled(on);
     state.lyrics.recognizer.set_enabled(on && lock(&state.settings).lyrics_recognize);
     if on && lock(&state.settings).lyrics_timing {
-        backend::start_timing(&app);
+        backend::start_timing(&the_backend(&app));
     } else {
         state.lyrics.timer.set_enabled(false);
     }
@@ -776,7 +780,7 @@ pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, 
 #[tauri::command]
 pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
+        let state = the_backend(&app);
         let paths = backend::loaded_library(&state).tracks.iter().map(|t| t.path.clone()).collect();
         state.lyrics.pass.recheck(paths)
     })
@@ -788,7 +792,7 @@ pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
 /// turning it on writes the missing files in the background.
 #[tauri::command]
 pub async fn set_lyrics_files(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lyrics_files = on);
     state.lyrics.sidecars.set_enabled(on);
     if on {
@@ -803,10 +807,10 @@ pub async fn set_lyrics_files(app: AppHandle, on: bool) -> Result<SettingsDto, S
 /// downloads the models first (`timing-model` events).
 #[tauri::command]
 pub async fn set_lyrics_timing(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lyrics_timing = on);
     if on && lock(&state.settings).lyrics_online {
-        backend::start_timing(&app);
+        backend::start_timing(&the_backend(&app));
     } else {
         state.lyrics.timer.set_enabled(false);
     }
@@ -819,7 +823,7 @@ pub async fn set_lyrics_timing(app: AppHandle, on: bool) -> Result<SettingsDto, 
 /// (ms), timed now (the models downloaded first if needed).
 #[tauri::command]
 pub async fn time_lyrics(app: AppHandle, track_id: TrackId, lines: Vec<String>) -> Result<Vec<u64>, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     let track = backend::track_info(&state, track_id).ok_or(GONE)?;
     let engine = Arc::clone(&state.lyrics.engine);
     let events = app.clone();
@@ -829,14 +833,14 @@ pub async fn time_lyrics(app: AppHandle, track_id: TrackId, lines: Vec<String>) 
         let models = engine.ensure(&mut |done, total| {
             let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
             if done == total || done % (8 << 20) < 65_536 {
-                let _ = events.emit("timing-model", event);
+                the_backend(&events).send(Event::TimingModel(event));
             }
         });
         let (state, error) = match &models {
             Ok(_) => ("ready", None),
             Err(e) => ("failed", Some(e.clone())),
         };
-        let _ = events.emit("timing-model", TimingModel { state, progress: 1.0, error });
+        the_backend(&events).send(Event::TimingModel(TimingModel { state, progress: 1.0, error }));
         models?;
         engine.time(&track.path, &lines)
     });
@@ -852,7 +856,7 @@ pub const UNSURE_TIMING: &str = "Couldn't time these lyrics confidently";
 /// Recognize songs still without lyrics with Shazam, or not. Saved at once.
 #[tauri::command]
 pub async fn set_lyrics_recognize(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lyrics_recognize = on);
     state.lyrics.recognizer.set_enabled(on && lock(&state.settings).lyrics_online);
     let saved = backend::save_settings_now(&state);
@@ -863,7 +867,7 @@ pub async fn set_lyrics_recognize(app: AppHandle, on: bool) -> Result<SettingsDt
 /// Look synced lyrics up on NetEase too, or not. Saved at once.
 #[tauri::command]
 pub async fn set_lyrics_netease(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
-    let state = app.state::<AppState>();
+    let state = the_backend(&app);
     update_settings(&state, |settings| settings.lyrics_netease = on);
     state.lyrics.netease_on.store(on, std::sync::atomic::Ordering::Relaxed);
     lock(&state.lyrics.cache).set_netease(on);
@@ -879,39 +883,39 @@ pub async fn set_lyrics_netease(app: AppHandle, on: bool) -> Result<SettingsDto,
 /// The names the interface shows for song `track_id`, for the OS media controls.
 #[tauri::command]
 pub fn set_shown_names(app: AppHandle, track_id: TrackId, title: String, artist: Option<String>, album: Option<String>) {
-    media::set_shown_names(&app, media::ShownNames { track_id, title, artist, album });
+    media::set_shown_names(&the_backend(&app), media::ShownNames { track_id, title, artist, album });
 }
 
 /// Other-language names for search and display.
 #[tauri::command]
-pub fn get_aliases(state: State<'_, AppState>) -> Vec<aliases::Alias> {
+pub fn get_aliases(state: State<'_, Arc<Backend>>) -> Vec<aliases::Alias> {
     aliases::load(&state.paths.aliases_file)
 }
 
 /// Save every alias (the Edit aliases dialog's rows): checked, then saved and
 /// used for lyrics lookups; what was saved comes back.
 #[tauri::command]
-pub fn save_aliases(state: State<'_, AppState>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
+pub fn save_aliases(state: State<'_, Arc<Backend>>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
     backend::apply_aliases(&state, rows)
 }
 
 /// Where the web page for phones is, as of now (the network can change).
 #[tauri::command]
-pub async fn get_host(state: State<'_, AppState>) -> Result<HostDto, String> {
+pub async fn get_host(state: State<'_, Arc<Backend>>) -> Result<HostDto, String> {
     Ok(control::dto(&state))
 }
 
 /// Serve the web page for phones, or stop. Saved at once.
 #[tauri::command]
-pub async fn set_hosting(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<HostDto, String> {
-    let host = control::set_hosting(&app, on);
+pub async fn set_hosting(app: AppHandle, state: State<'_, Arc<Backend>>, on: bool) -> Result<HostDto, String> {
+    let host = control::set_hosting(&the_backend(&app), on);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the hosting setting".to_string())?;
     Ok(host)
 }
 
 /// Replace the web page's code, signing every device out. Saved at once.
 #[tauri::command]
-pub async fn new_host_code(state: State<'_, AppState>) -> Result<HostDto, String> {
+pub async fn new_host_code(state: State<'_, Arc<Backend>>) -> Result<HostDto, String> {
     let host = control::new_code(&state);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the new code".to_string())?;
     Ok(host)
@@ -919,7 +923,7 @@ pub async fn new_host_code(state: State<'_, AppState>) -> Result<HostDto, String
 
 /// The language names show in. Saved at once.
 #[tauri::command]
-pub async fn set_language(state: State<'_, AppState>, language: Language) -> Result<SettingsDto, String> {
+pub async fn set_language(state: State<'_, Arc<Backend>>, language: Language) -> Result<SettingsDto, String> {
     update_settings(&state, |settings| settings.language = language);
     backend::save_settings_now(&state).map_err(|_| "Couldn't save the Language setting".to_string())?;
     Ok(settings_dto(&state))
@@ -928,7 +932,7 @@ pub async fn set_language(state: State<'_, AppState>, language: Language) -> Res
 /// Show `tab` ("albums", "artists", "genres" or "playlists") as cards or a list.
 #[tauri::command]
 pub async fn set_view(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     tab: String,
     view: View,
 ) -> Result<SettingsDto, String> {
@@ -939,7 +943,7 @@ pub async fn set_view(
 }
 
 #[tauri::command]
-pub async fn get_state(state: State<'_, AppState>) -> Result<PlayerState, String> {
+pub async fn get_state(state: State<'_, Arc<Backend>>) -> Result<PlayerState, String> {
     match lock(&state.engine).as_ref() {
         Some(engine) => Ok(engine.state()),
         None => Err(backend::no_audio_message(&state)),
@@ -952,43 +956,43 @@ pub async fn play_context(
     track_ids: Vec<TrackId>,
     start_index: usize,
 ) -> Result<(), String> {
-    with_engine(&app, |e| e.play_context(track_ids, start_index))
+    with_engine(&the_backend(&app), |e| e.play_context(track_ids, start_index))
 }
 
 #[tauri::command]
 pub async fn toggle_play(app: AppHandle) -> Result<(), String> {
-    with_engine(&app, |e| {
+    with_engine(&the_backend(&app), |e| {
         e.toggle_play();
     })
 }
 
 #[tauri::command]
 pub async fn next_track(app: AppHandle) -> Result<(), String> {
-    with_engine(&app, |e| e.next())
+    with_engine(&the_backend(&app), |e| e.next())
 }
 
 #[tauri::command]
 pub async fn previous_track(app: AppHandle) -> Result<(), String> {
-    with_engine(&app, |e| e.previous())
+    with_engine(&the_backend(&app), |e| e.previous())
 }
 
 #[tauri::command]
 pub async fn stop(app: AppHandle) -> Result<(), String> {
-    with_engine(&app, |e| e.stop())
+    with_engine(&the_backend(&app), |e| e.stop())
 }
 
 #[tauri::command]
 pub async fn seek(app: AppHandle, position_ms: u64) -> Result<(), String> {
-    with_engine(&app, |e| e.seek(Duration::from_millis(position_ms)))
+    with_engine(&the_backend(&app), |e| e.seek(Duration::from_millis(position_ms)))
 }
 
 #[tauri::command]
 pub async fn set_volume(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     volume: f32,
 ) -> Result<(), String> {
-    let volume = with_engine(&app, |e| {
+    let volume = with_engine(&the_backend(&app), |e| {
         e.set_volume(volume);
         e.volume()
     })?;
@@ -997,8 +1001,8 @@ pub async fn set_volume(
 }
 
 #[tauri::command]
-pub async fn set_shuffle(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
-    with_engine(&app, |e| e.set_shuffle(on))?;
+pub async fn set_shuffle(app: AppHandle, state: State<'_, Arc<Backend>>, on: bool) -> Result<(), String> {
+    with_engine(&the_backend(&app), |e| e.set_shuffle(on))?;
     update_settings(&state, |s| s.shuffle = on);
     Ok(())
 }
@@ -1006,42 +1010,42 @@ pub async fn set_shuffle(app: AppHandle, state: State<'_, AppState>, on: bool) -
 #[tauri::command]
 pub async fn set_repeat(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<Backend>>,
     mode: Repeat,
 ) -> Result<(), String> {
-    with_engine(&app, |e| e.set_repeat(mode))?;
+    with_engine(&the_backend(&app), |e| e.set_repeat(mode))?;
     update_settings(&state, |s| s.repeat = mode);
     Ok(())
 }
 
 #[tauri::command]
 pub async fn play_next(app: AppHandle, track_ids: Vec<TrackId>) -> Result<(), String> {
-    with_engine(&app, |e| e.play_next(&track_ids))
+    with_engine(&the_backend(&app), |e| e.play_next(&track_ids))
 }
 
 #[tauri::command]
 pub async fn add_to_queue(app: AppHandle, track_ids: Vec<TrackId>) -> Result<(), String> {
-    with_engine(&app, |e| e.add_to_queue(&track_ids))
+    with_engine(&the_backend(&app), |e| e.add_to_queue(&track_ids))
 }
 
 #[tauri::command]
 pub async fn remove_from_queue(app: AppHandle, index: usize) -> Result<(), String> {
-    with_engine(&app, |e| e.remove_from_queue(index))
+    with_engine(&the_backend(&app), |e| e.remove_from_queue(index))
 }
 
 #[tauri::command]
 pub async fn clear_queue(app: AppHandle) -> Result<(), String> {
-    with_engine(&app, |e| e.clear_queue())
+    with_engine(&the_backend(&app), |e| e.clear_queue())
 }
 
 #[tauri::command]
 pub async fn jump_to_queue(app: AppHandle, index: usize) -> Result<(), String> {
-    with_engine(&app, |e| e.jump(Jump::Queue(index)))
+    with_engine(&the_backend(&app), |e| e.jump(Jump::Queue(index)))
 }
 
 #[tauri::command]
 pub async fn jump_to_context(app: AppHandle, order_index: usize) -> Result<(), String> {
-    with_engine(&app, |e| e.jump(Jump::Context(order_index)))
+    with_engine(&the_backend(&app), |e| e.jump(Jump::Context(order_index)))
 }
 
 fn update_settings(state: &AppState, change: impl FnOnce(&mut backend::Settings)) {

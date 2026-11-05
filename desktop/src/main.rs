@@ -21,8 +21,14 @@ mod recognize;
 mod settings;
 mod textmatch;
 mod timing;
+mod webview;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use tauri::{Manager, RunEvent};
+
+use crate::backend::Backend;
 
 fn main() {
     let app = tauri::Builder::default()
@@ -37,15 +43,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
+            let backend = ctx.app_handle().state::<Arc<Backend>>().inner().clone();
             let path = request.uri().path().to_string();
             // Reading tags can take a moment; keep it off the webview's thread.
-            std::thread::spawn(move || responder.respond(backend::cover_response_for(&app, &path)));
+            std::thread::spawn(move || responder.respond(backend::cover_response_for(&backend, &path)));
         })
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
+            let backend = ctx.app_handle().state::<Arc<Backend>>().inner().clone();
             let path = request.uri().path().to_string();
-            std::thread::spawn(move || responder.respond(photos::artwork_response_for(&app, &path)));
+            std::thread::spawn(move || responder.respond(photos::artwork_response_for(&backend, &path)));
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
@@ -115,8 +121,13 @@ fn main() {
             commands::jump_to_context,
         ])
         .setup(|app| {
-            backend::setup(app.handle())?;
-            media::init(app.handle());
+            let handle = app.handle().clone();
+            let paths = backend::Paths::for_identifier(&app.config().identifier).ok_or(tauri::Error::UnknownPath)?;
+            let events = Arc::new(webview::TauriEvents(handle.clone()));
+            let backend = backend::start(paths, events, std::env::args().nth(1).map(PathBuf::from));
+            webview::apply_color_mode(&handle, backend::lock(&backend.settings).appearance.color_mode);
+            app.manage(Arc::clone(&backend));
+            media::init(&backend, webview::window_handle(&handle), webview::media_ui(&handle));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -124,7 +135,7 @@ fn main() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            let state = app.state::<backend::AppState>();
+            let state = app.state::<Arc<Backend>>();
             backend::save_settings_if_dirty(&state);
             host::control::stop(&state);
         }
