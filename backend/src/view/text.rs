@@ -43,11 +43,11 @@ pub fn format_duration(ms: u64) -> String {
 
 /// "1 song", "5,031 songs".
 pub fn format_count(n: usize, one: &str, many: &str) -> String {
-    format!("{} {}", grouped(n), if n == 1 { one } else { many })
+    format!("{} {}", format_number(n), if n == 1 { one } else { many })
 }
 
-/// `n` with a comma between each group of three digits.
-fn grouped(n: usize) -> String {
+/// `n` with a comma between each group of three digits: "5,031".
+pub fn format_number(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {

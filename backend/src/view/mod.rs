@@ -3,9 +3,13 @@
 //! UI says. Pure functions, ported from the web UI's JavaScript
 //! (`desktop/ui/js/`) for the egui app.
 
+pub mod genres;
 pub mod groups;
 pub mod lyrics;
+pub mod messages;
 pub mod naming;
+pub mod pictures;
+pub mod playlists;
 pub mod songs;
 pub mod sync;
 pub mod text;
