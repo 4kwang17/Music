@@ -123,11 +123,22 @@ impl MusicApp {
     }
 
     /// A window kept on a monitor that's gone comes back where it can be seen (once, at start).
-    fn bring_on_screen(&mut self, ctx: &egui::Context) {
-        let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
-        let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
+    /// Checked against every monitor there is now; Wayland gives no positions, so nothing to check.
+    fn bring_on_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.placed = true;
-        if !crate::place::reachable(outer.min.into(), outer.size().into(), monitor.into()) {
+        let Some(window) = frame.winit_window() else { return };
+        let Ok(position) = window.outer_position() else { return };
+        let size = window.outer_size();
+        let monitors: Vec<crate::place::Area> = window
+            .available_monitors()
+            .map(|m| {
+                let (p, s) = (m.position(), m.size());
+                [p.x as f32, p.y as f32, s.width as f32, s.height as f32]
+            })
+            .collect();
+        let scale = window.scale_factor() as f32;
+        let area = [position.x as f32, position.y as f32, size.width as f32, size.height as f32];
+        if !crate::place::reachable(area, &monitors, 120.0 * scale, 40.0 * scale) {
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(40.0, 40.0)));
         }
     }
@@ -285,10 +296,10 @@ impl eframe::App for MusicApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.stats.frame(std::time::Instant::now());
         if !self.placed {
-            self.bring_on_screen(ui.ctx());
+            self.bring_on_screen(ui.ctx(), frame);
         }
         // The size from the window's area in points (Wayland gives no inner rect); the position
         // only where the system tells it.

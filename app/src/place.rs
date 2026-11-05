@@ -18,11 +18,15 @@ pub fn opening(place: Option<WindowPlace>) -> ([f32; 2], Option<[f32; 2]>) {
     }
 }
 
-/// Whether a window at `position` with `size` shows enough of itself on a monitor of
-/// `monitor` size (its top-left at 0,0) to be found and dragged: 120 × 40 points of it.
-pub fn reachable(position: [f32; 2], size: [f32; 2], monitor: [f32; 2]) -> bool {
-    let overlap = |start: f32, length: f32, screen: f32| (start + length).min(screen) - start.max(0.0);
-    overlap(position[0], size[0], monitor[0]) >= 120.0 && overlap(position[1], size[1], monitor[1]) >= 40.0
+/// A rectangle in physical pixels: x, y, width, height.
+pub type Area = [f32; 4];
+
+/// Whether a window covering `window` shows enough of itself on one of `monitors` to be found and
+/// dragged: `min_w` × `min_h` pixels of it on the same monitor.
+pub fn reachable(window: Area, monitors: &[Area], min_w: f32, min_h: f32) -> bool {
+    let overlap = |start: f32, length: f32, screen_start: f32, screen: f32| (start + length).min(screen_start + screen) - start.max(screen_start);
+    monitors.is_empty()
+        || monitors.iter().any(|m| overlap(window[0], window[2], m[0], m[2]) >= min_w && overlap(window[1], window[3], m[1], m[3]) >= min_h)
 }
 
 #[cfg(test)]
@@ -42,11 +46,18 @@ mod tests {
 
     #[test]
     fn a_window_left_on_a_monitor_now_gone_is_out_of_reach() {
-        let monitor = [1920.0, 1080.0];
-        assert!(reachable([100.0, 100.0], [1000.0, 700.0], monitor));
-        assert!(reachable([-800.0, 100.0], [1000.0, 700.0], monitor), "mostly off the left edge, 200 points still showing");
-        assert!(!reachable([2500.0, 100.0], [1000.0, 700.0], monitor), "on a second monitor that's gone");
-        assert!(!reachable([100.0, 1070.0], [1000.0, 700.0], monitor), "only 10 points showing at the bottom");
-        assert!(!reachable([-1200.0, 100.0], [1000.0, 700.0], monitor), "a monitor on the left that's gone");
+        let primary = [0.0, 0.0, 1920.0, 1080.0];
+        let second = [1920.0, 0.0, 2560.0, 1440.0];
+        let left = [-1920.0, 0.0, 1920.0, 1080.0];
+        let window = |x: f32, y: f32| [x, y, 1000.0, 700.0];
+        let ok = |area, monitors: &[Area]| reachable(area, monitors, 120.0, 40.0);
+        assert!(ok(window(100.0, 100.0), &[primary]));
+        assert!(ok(window(-800.0, 100.0), &[primary]), "mostly off the left edge, 200 px still showing");
+        assert!(ok(window(2500.0, 100.0), &[primary, second]), "on a second monitor that's there");
+        assert!(!ok(window(2500.0, 100.0), &[primary]), "on a second monitor that's gone");
+        assert!(ok(window(-1500.0, 100.0), &[left, primary]), "on a monitor to the left that's there");
+        assert!(!ok(window(-1500.0, 100.0), &[primary]), "on a monitor to the left that's gone");
+        assert!(!ok(window(100.0, 1070.0), &[primary]), "only 10 px showing at the bottom");
+        assert!(ok(window(100.0, 100.0), &[]), "no monitors known: leave it");
     }
 }
