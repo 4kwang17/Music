@@ -68,14 +68,6 @@ fill in change. Everything else in the files (covers, track numbers, other apps'
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
 saved. There's no undo, so to revert a change, edit the songs again.
 
-**Video features:** Settings → Appearance → Video features off leaves a lighter app that only plays
-music: no videos, no YouTube tab and nothing downloading. Your songs and downloaded videos stay where
-they are, and downloads still waiting carry on when it's turned back on.
-
-**Videos on Linux:** with [mpv](https://mpv.io) installed, a song's video plays in mpv's own window,
-following the song, instead of over its cover. Closing the window leaves that video closed until
-another one comes up; Show videos turns them off. Without mpv, videos play over the cover.
-
 ### Playing on your phone
 
 Settings → Phones & other devices → **Host on this network** lets a phone or any other device on the
@@ -185,9 +177,12 @@ The project is a Cargo workspace:
 
 - `core/`: library scanning, tags, cover art, the play queue and the audio engine (rodio).
 - `tui/`: the terminal player (ratatui).
-- `desktop/`: the Tauri app. The Rust backend is in `src/`; the interface is plain HTML, CSS and
-  JavaScript in `ui/`.
-- `desktop/web/`: the page phones open when hosting is on, served by `desktop/src/host/`.
+- `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists, photos,
+  the looks' pictures and hosting. It doesn't depend on Tauri: a UI starts it, calls its methods
+  (`src/api/`) and listens to its events (`src/events.rs`).
+- `desktop/`: the Tauri app: `src/` wraps the backend's methods as commands and sends its events to
+  the window; the interface is plain HTML, CSS and JavaScript in `ui/`.
+- `desktop/web/`: the page phones open when hosting is on, served by `backend/src/host/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so
   `ui/` can be opened in a normal browser.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are

@@ -1,7 +1,7 @@
 //! Plays tracks through rodio in the order a [`PlayQueue`] decides.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -227,36 +227,17 @@ impl Engine {
     /// Up next carry on under their new ids. Stops only when the playing
     /// song's file is gone.
     pub fn refresh_library(&mut self, library: Arc<Library>) {
-        self.refresh_library_moving(library, &HashMap::new());
-    }
-
-    /// [`Engine::refresh_library`], where the songs in `moved` (old file →
-    /// new file, and the new file's video offset in ms) carry on as their new
-    /// file: Match videos replaces a YouTube copy with the person's own. A
-    /// moved playing song goes on from the new file at its position minus the
-    /// offset, paused or playing as it was.
-    pub fn refresh_library_moving(&mut self, library: Arc<Library>, moved: &HashMap<PathBuf, (PathBuf, i64)>) {
         let by_path: HashMap<&Path, TrackId> = library.tracks.iter().map(|t| (t.path.as_path(), t.id)).collect();
         let old = Arc::clone(&self.library);
-        let map = |id: TrackId| {
-            let path = old.get(id)?.path.as_path();
-            by_path.get(path).or_else(|| by_path.get(moved.get(path)?.0.as_path())).copied()
-        };
+        let map = |id: TrackId| by_path.get(old.get(id)?.path.as_path()).copied();
         if self.queue.current().is_some_and(|current| map(current).is_none()) {
             drop(by_path);
             self.set_library(library);
             return;
         }
-        // The playing song's new file, and where to go on in it.
-        let current_move = self.queue.current().and_then(|id| old.get(id)).and_then(|t| moved.get(&t.path)).map(|&(_, offset)| {
-            let position = self.position().as_millis() as i64 - offset;
-            (Duration::from_millis(position.max(0) as u64), self.deck.is_paused())
-        });
         self.queue.remap(&map);
         if let Some(preloaded) = self.preloaded.as_mut() {
-            // The device has the old file queued: a moved song is preloaded anew.
-            let was_moved = old.get(preloaded.id).is_some_and(|t| moved.contains_key(&t.path));
-            match map(preloaded.id).filter(|_| !was_moved) {
+            match map(preloaded.id) {
                 Some(id) => preloaded.id = id,
                 None => {
                     if preloaded.queued
@@ -270,9 +251,6 @@ impl Engine {
         }
         drop(by_path);
         self.library = library;
-        if let (Some((position, paused)), Some(id)) = (current_move, self.queue.current()) {
-            self.reopen(id, position, paused);
-        }
     }
 
     /// Use updated metadata for the same tracks (same ids, same order)
@@ -737,58 +715,6 @@ mod tests {
         assert_eq!(e.current(), Some(2), "c.wav follows");
     }
 
-    /// a.wav moved to b.wav (Match videos), with the video 2 s ahead of b.
-    fn moved_a_to_b(dir: &Path) -> HashMap<PathBuf, (PathBuf, i64)> {
-        HashMap::from([(dir.join("a.wav"), (dir.join("b.wav"), 2000))])
-    }
-
-    #[test]
-    fn a_moved_song_keeps_playing_from_its_new_file_at_position_minus_offset() {
-        for paused in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut e = engine(library(dir.path(), &[("a.wav", 10.0), ("b.wav", 10.0)]));
-            e.play_context(vec![0], 0);
-            e.seek(Duration::from_secs(6));
-            if paused {
-                e.toggle_play();
-            }
-            fs::remove_file(dir.path().join("a.wav")).unwrap();
-            let after = Arc::new(scan(dir.path(), None, |_, _| {}));
-            e.refresh_library_moving(after, &moved_a_to_b(dir.path()));
-            assert_eq!(e.current(), Some(0), "b.wav is id 0 now");
-            let at = e.position().as_secs_f32();
-            assert!((at - 4.0).abs() < 0.3, "{at}");
-            assert_eq!(e.is_paused(), paused);
-        }
-    }
-
-    #[test]
-    fn queued_copies_of_a_moved_song_point_at_its_new_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut e = engine(library(dir.path(), &[("a.wav", 10.0), ("b.wav", 10.0), ("c.wav", 10.0)]));
-        e.play_context(vec![2], 0);
-        e.add_to_queue(&[0]);
-        fs::remove_file(dir.path().join("a.wav")).unwrap();
-        let after = Arc::new(scan(dir.path(), None, |_, _| {}));
-        e.refresh_library_moving(after, &moved_a_to_b(dir.path()));
-        assert_eq!(e.current(), Some(1), "c.wav is id 1 now");
-        e.next();
-        assert_eq!(e.current(), Some(0), "the queued a.wav plays as b.wav");
-    }
-
-    #[test]
-    fn an_offset_larger_than_the_position_starts_the_new_file_at_zero() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut e = engine(library(dir.path(), &[("a.wav", 10.0), ("b.wav", 10.0)]));
-        e.play_context(vec![0], 0);
-        e.seek(Duration::from_secs(1));
-        fs::remove_file(dir.path().join("a.wav")).unwrap();
-        let after = Arc::new(scan(dir.path(), None, |_, _| {}));
-        e.refresh_library_moving(after, &moved_a_to_b(dir.path()));
-        assert_eq!(e.current(), Some(0));
-        assert!(e.position() < Duration::from_millis(300), "{:?}", e.position());
-    }
-
     #[test]
     fn a_refresh_without_the_playing_song_stops() {
         let dir = tempfile::tempdir().unwrap();
@@ -882,33 +808,6 @@ mod tests {
         let bytes = log.bytes();
         let first = bytes.iter().position(|&b| b != 0).unwrap() & !1;
         assert!(bytes[first..].starts_with(&order));
-    }
-
-    #[test]
-    fn a_preloaded_song_that_moved_plays_from_its_new_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let (library, samples) = ramps(
-            dir.path(),
-            &[(44_100, 16, 3000, 1), (44_100, 16, 3000, 10_000), (44_100, 16, 3000, 20_000)],
-        );
-        let (mut e, log) = lossless_engine(library, every_format);
-        log.hold(true);
-        e.play_context(vec![0, 1], 0);
-        e.tick(); // B is preloaded on the device
-        // Match videos replaces B (a YouTube copy) with C.
-        fs::remove_file(dir.path().join("b.wav")).unwrap();
-        let moved = HashMap::from([(dir.path().join("b.wav"), (dir.path().join("c.wav"), 0))]);
-        e.refresh_library_moving(Arc::new(scan(dir.path(), None, |_, _| {})), &moved);
-        e.tick();
-        log.hold(false);
-        wait(&mut e, |e| e.current() == Some(1)); // c.wav, after a.wav
-        let in_16 =
-            |s: &[i32]| s.iter().flat_map(|&v| (v as i16).to_le_bytes()).collect::<Vec<u8>>();
-        let mut order = in_16(&samples[0]);
-        order.extend(in_16(&samples[2]));
-        let bytes = log.bytes();
-        let first = bytes.iter().position(|&b| b != 0).unwrap() & !1;
-        assert!(bytes[first..].starts_with(&order), "C, not the moved B, follows A");
     }
 
     #[test]

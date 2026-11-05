@@ -62,11 +62,8 @@ export function createSettings(
     onLyricsRecognize,
     onLyricsTiming,
     onLookAgain,
-    onVideoFeatures,
-    onShowVideos,
     onHosting,
     onNewHostCode,
-    onGeminiKey,
     onFindGenres,
     onGallery,
     onLanguage,
@@ -91,20 +88,8 @@ export function createSettings(
       onLossless(e.target.checked);
       return;
     }
-    if (e.target.id === "video-features") {
-      onVideoFeatures(e.target.checked);
-      return;
-    }
     if (e.target.id === "hosting") {
       onHosting(e.target.checked);
-      return;
-    }
-    if (e.target.id === "show-videos") {
-      onShowVideos(e.target.checked);
-      return;
-    }
-    if (e.target.id === "gemini-key") {
-      onGeminiKey(e.target.value);
       return;
     }
     if (e.target.id === "language") {
@@ -371,16 +356,6 @@ export function createSettings(
     showAliases(text) {
       $("aliases-count").textContent = text;
     },
-    /** Check the Show videos switch. */
-    showVideos(on) {
-      $("show-videos").checked = on;
-    },
-    /** The video features switch; Show videos and the Gemini key only matter with it on. */
-    showVideoFeatures(on) {
-      $("video-features").checked = on;
-      $("show-videos-row").hidden = !on;
-      $("gemini-key-row").hidden = !on;
-    },
     /** The Hosting row: `host` is { on, address, code, error }. */
     showHost({ on, address, code, error }) {
       $("hosting").checked = on;
@@ -388,11 +363,6 @@ export function createSettings(
       $("host-address").textContent = address ?? "";
       $("host-code").textContent = code ?? "";
       $("host-error").textContent = error ?? "";
-    },
-    /** The Gemini key field: empty, saying whether a key is saved. */
-    showGeminiKey(saved) {
-      $("gemini-key").value = "";
-      $("gemini-key").placeholder = saved ? "Key saved; paste to replace" : "Paste a key";
     },
     showGalleryBusy,
     showGalleryStatus,

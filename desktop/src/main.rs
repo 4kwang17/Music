@@ -1,32 +1,16 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod aliases;
-mod audio16k;
-mod backend;
 mod commands;
-mod cutout;
-mod cutter;
-mod genres;
-mod host;
-mod lobby;
-mod pictures;
-mod lyrics;
-mod media;
-mod model;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod mpv;
-mod photos;
-mod playlists;
-mod recognize;
-mod settings;
-mod textmatch;
-mod timing;
-mod youtube;
-mod video;
-mod videolinks;
+mod webview;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use tauri::{Manager, RunEvent};
+
+use music_backend::backend::{self, Backend};
+use music_backend::{host, media, photos};
 
 fn main() {
     let app = tauri::Builder::default()
@@ -41,18 +25,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
+            let backend = ctx.app_handle().state::<Arc<Backend>>().inner().clone();
             let path = request.uri().path().to_string();
             // Reading tags can take a moment; keep it off the webview's thread.
-            std::thread::spawn(move || responder.respond(backend::cover_response_for(&app, &path)));
+            std::thread::spawn(move || responder.respond(backend::cover_response_for(&backend, &path)));
         })
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
+            let backend = ctx.app_handle().state::<Arc<Backend>>().inner().clone();
             let path = request.uri().path().to_string();
-            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
-            std::thread::spawn(move || {
-                responder.respond(photos::artwork_response_for(&app, &path, range.as_deref()));
-            });
+            std::thread::spawn(move || responder.respond(photos::artwork_response_for(&backend, &path)));
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
@@ -69,24 +50,13 @@ fn main() {
             commands::choose_picture,
             commands::set_cutout,
             commands::retry_cutout,
-            commands::set_video_features,
-            commands::set_show_videos,
-            commands::mpv_video,
             commands::get_host,
             commands::set_hosting,
             commands::new_host_code,
-            commands::set_gemini_key,
             commands::set_language,
             commands::set_shown_names,
             commands::get_aliases,
             commands::save_aliases,
-            commands::youtube_status,
-            commands::youtube_search,
-            commands::youtube_add,
-            commands::youtube_cancel,
-            commands::youtube_retry,
-            commands::youtube_clear_finished,
-            commands::youtube_retry_tools,
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
@@ -133,9 +103,13 @@ fn main() {
             commands::jump_to_context,
         ])
         .setup(|app| {
-            app.manage(mpv::MpvVideo::default());
-            backend::setup(app.handle())?;
-            media::init(app.handle());
+            let handle = app.handle().clone();
+            let paths = backend::Paths::for_identifier(&app.config().identifier).ok_or(tauri::Error::UnknownPath)?;
+            let events = Arc::new(webview::TauriEvents(handle.clone()));
+            let backend = backend::start(paths, events, std::env::args().nth(1).map(PathBuf::from));
+            webview::apply_color_mode(&handle, backend::lock(&backend.settings).appearance.color_mode);
+            app.manage(Arc::clone(&backend));
+            media::init(&backend, webview::window_handle(&handle), webview::media_ui(&handle));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -143,11 +117,9 @@ fn main() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            let state = app.state::<backend::AppState>();
+            let state = app.state::<Arc<Backend>>();
             backend::save_settings_if_dirty(&state);
             host::control::stop(&state);
-            // Don't leave yt-dlp downloading with no window.
-            state.youtube.queue.stop();
         }
     });
 }
