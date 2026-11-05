@@ -5,6 +5,7 @@
 use music_backend::aliases::Alias;
 use music_backend::backend::LibraryDto;
 use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
+#[cfg(test)]
 use music_backend::view::songs::SortKey;
 
 use std::collections::HashMap;
@@ -84,6 +85,18 @@ impl Model {
                 .map(|g| Entry { title: g.name.clone(), details: format!("{}, {}", songs(g.song_count), format_duration(g.duration_ms)), picture: picture_of(g, photos) })
                 .collect(),
         }
+    }
+}
+
+/// "Playing next: Rain", "Added to queue: 3 songs" (main.js songMenu).
+pub fn queued_message(what: &str, count: usize, title: &str) -> String {
+    if count == 1 { format!("{what}: {title}") } else { format!("{what}: {} songs", format_number(count)) }
+}
+
+impl Model {
+    /// The Add to playlist submenu: New playlist…, then each playlist A–Z (main.js playlistItems).
+    pub fn add_to_playlist_items(&self) -> Vec<String> {
+        std::iter::once("New playlist…".to_string()).chain(self.playlists.iter().map(|p| p.name.clone())).collect()
     }
 }
 
@@ -173,6 +186,27 @@ pub enum PageGroup {
     Artist(ArtistGroup),
     Genre(GenreGroup),
     Playlist(PlaylistGroup),
+}
+
+impl PageGroup {
+    pub fn track_ids(&self) -> &[TrackId] {
+        match self {
+            PageGroup::Album(g) => &g.track_ids,
+            PageGroup::Artist(g) => &g.track_ids,
+            PageGroup::Genre(g) => &g.track_ids,
+            PageGroup::Playlist(g) => &g.track_ids,
+        }
+    }
+
+    /// Its name as shown (an album's title).
+    pub fn title(&self) -> &str {
+        match self {
+            PageGroup::Album(g) => &g.title,
+            PageGroup::Artist(g) => &g.name,
+            PageGroup::Genre(g) => &g.name,
+            PageGroup::Playlist(g) => &g.name,
+        }
+    }
 }
 
 /// A page's songs: an album's, artist's or genre's, or a playlist's entries (songs not found too).
@@ -267,10 +301,6 @@ impl Model {
     fn group_shown(&self, shown: &[&str], names: &[String]) -> bool {
         let words: Vec<&str> = shown.iter().copied().chain(names.iter().map(String::as_str)).collect();
         group_matches(&self.index, &words, &self.group_query)
-    }
-
-    pub fn group_query(&self) -> &str {
-        &self.group_query
     }
 
     /// `tab`'s groups after its search (Songs: none).
@@ -463,6 +493,79 @@ impl Model {
         list.focus()
     }
 
+    /// `tab`'s group at `index` among those shown.
+    pub fn group_at(&self, tab: Tab, index: usize) -> Option<PageGroup> {
+        match self.groups(tab) {
+            GroupsView::Albums(g) => g.get(index).map(|g| PageGroup::Album((*g).clone())),
+            GroupsView::Artists(g) => g.get(index).map(|g| PageGroup::Artist((*g).clone())),
+            GroupsView::Genres(g) => g.get(index).map(|g| PageGroup::Genre((*g).clone())),
+            GroupsView::Playlists(g) => g.get(index).map(|g| PageGroup::Playlist((*g).clone())),
+        }
+    }
+
+    /// A group's menu: off what can't apply.
+    pub fn group_menu(&self, group: &PageGroup) -> crate::ui::menu::GroupMenu {
+        use music_backend::view::pictures::picture_of;
+        let own_photo = match group {
+            PageGroup::Album(_) => true,
+            PageGroup::Artist(g) => picture_of(g, &self.photos).photo.is_some(),
+            PageGroup::Genre(g) => picture_of(g, &self.photos).photo.is_some(),
+            PageGroup::Playlist(g) => picture_of(g, &self.photos).photo.is_some(),
+        };
+        let playlists = self.add_to_playlist_items().into_iter().skip(1).collect();
+        crate::ui::menu::GroupMenu { empty: group.track_ids().is_empty(), own_photo, playlist: matches!(group, PageGroup::Playlist(_)), playlists }
+    }
+
+    /// Whose photo, for set_photo and remove_photo (main.js photoTarget): an album's songs as of
+    /// scan `generation`; a merged group's photo is under `name`, else the spelling whose photo
+    /// shows, else its first.
+    pub fn photo_target(&self, group: &PageGroup, generation: u64, name: Option<&str>) -> music_backend::photos::PhotoTarget {
+        use music_backend::photos::PhotoTarget;
+        let named = |names: &[String], own: &str| name.map(str::to_string).or_else(|| self.photo_names(group).into_iter().next()).or_else(|| names.first().cloned()).unwrap_or_else(|| own.to_string());
+        match group {
+            PageGroup::Album(g) => PhotoTarget::Album { track_ids: g.track_ids.clone(), generation },
+            PageGroup::Artist(g) => PhotoTarget::Artist { name: named(&g.names, &g.name) },
+            PageGroup::Genre(g) => PhotoTarget::Genre { name: named(&g.names, &g.name) },
+            PageGroup::Playlist(g) => PhotoTarget::Playlist { name: named(&[], &g.name) },
+        }
+    }
+
+    /// The spellings of a group that have a photo (all of them go when it's removed).
+    pub fn photo_names(&self, group: &PageGroup) -> Vec<String> {
+        use music_backend::view::pictures::photo_names;
+        match group {
+            PageGroup::Album(_) => Vec::new(),
+            PageGroup::Artist(g) => photo_names(g, &self.photos),
+            PageGroup::Genre(g) => photo_names(g, &self.photos),
+            PageGroup::Playlist(g) => photo_names(g, &self.photos),
+        }
+    }
+
+    /// The open page's group.
+    pub fn page_group(&self) -> Option<PageGroup> {
+        self.page.as_ref().map(|p| p.group.clone())
+    }
+
+    /// Whether the open page is the playlist `name`.
+    pub fn page_is_playlist(&self, name: &str) -> bool {
+        matches!(&self.page, Some(OpenPage { group: PageGroup::Playlist(g), .. }) if g.name == name)
+    }
+
+    /// A renamed playlist's open page follows it to its new name (main.js renamePlaylist).
+    pub fn follow_rename(&mut self, old: &str, new: &str) {
+        if let Some(OpenPage { group: PageGroup::Playlist(g), .. }) = &mut self.page
+            && g.name == old
+        {
+            g.name = new.to_string();
+            g.key = name_key(new);
+        }
+    }
+
+    /// The scanning flag (Edit… is off while a scan runs).
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
+
     /// The status line where the person is.
     pub fn status_line(&self, tab: Tab) -> String {
         match (&self.page, tab) {
@@ -558,6 +661,7 @@ impl Model {
         &mut self.songs
     }
 
+    #[cfg(test)]
     /// The search field's text; true when it changed the search (not just how it's written).
     pub fn set_query(&mut self, text: &str) -> bool {
         self.songs.set_query(text)
@@ -576,30 +680,37 @@ impl Model {
         self.songs.visible()
     }
 
+    #[cfg(test)]
     pub fn click_header(&mut self, key: SortKey) {
         self.songs.click_header(key);
     }
 
+    #[cfg(test)]
     pub fn sort(&self) -> Option<(SortKey, bool)> {
         self.songs.sort()
     }
 
+    #[cfg(test)]
     pub fn click_row(&mut self, row: usize, ctrl: bool, shift: bool) {
         self.songs.click_row(row, ctrl, shift);
     }
 
+    #[cfg(test)]
     pub fn select_all(&mut self) {
         self.songs.select_all();
     }
 
+    #[cfg(test)]
     pub fn move_focus(&mut self, delta: isize, extend: bool) {
         self.songs.move_focus(delta, extend);
     }
 
+    #[cfg(test)]
     pub fn selected_ids(&self) -> Vec<TrackId> {
         self.songs.selected_ids()
     }
 
+    #[cfg(test)]
     pub fn focus(&self) -> Option<usize> {
         self.songs.focus()
     }
@@ -1006,5 +1117,22 @@ mod tests {
         assert_eq!(details(Tab::Genres, false)[1], ("No genre".into(), "2 songs".into()));
         let artist = &m.entries(Tab::Artists, false)[1];
         assert!(artist.picture.round, "artists are round");
+    }
+
+    #[test]
+    fn queue_toasts_name_one_song_or_count_them() {
+        assert_eq!(queued_message("Playing next", 1, "Rain"), "Playing next: Rain");
+        assert_eq!(queued_message("Added to queue", 1200, "Rain"), "Added to queue: 1,200 songs");
+    }
+
+    #[test]
+    fn the_add_to_playlist_menu_lists_new_then_playlists_a_to_z() {
+        use music_backend::playlists::PlaylistDto;
+        let mut m = albums_library();
+        assert_eq!(m.add_to_playlist_items(), ["New playlist…"]);
+        let playlist = |name: &str| PlaylistDto { name: name.into(), revision: 1, entries: vec![] };
+        // The backend lists playlists A–Z, case aside (backend/src/playlists.rs); the menu keeps that.
+        m.set_playlists(PlaylistsDto { playlists: vec![playlist("ambient"), playlist("Jazz"), playlist("Rock")], unreadable: vec![] });
+        assert_eq!(m.add_to_playlist_items(), ["New playlist…", "ambient", "Jazz", "Rock"]);
     }
 }

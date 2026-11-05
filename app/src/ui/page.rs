@@ -14,8 +14,6 @@ pub struct Output {
     pub back: bool,
     pub play: bool,
     pub shuffle: bool,
-    /// ⋯ was clicked: its button, for the group menu under it.
-    pub more: Option<egui::Response>,
     /// Where the picture is (an image dropped there becomes the photo).
     pub picture: Option<egui::Rect>,
 }
@@ -29,7 +27,8 @@ pub struct Header<'a> {
     pub drop_target: bool,
 }
 
-pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pictures) -> Output {
+/// `menu` draws the group's menu under ⋯.
+pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui)) -> Output {
     let mut out = Output::default();
     let height = 132.0 + 36.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
@@ -63,9 +62,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
         }
         icons::paint(ui.painter(), Icon::More, more.shrink(8.0), t.text);
         let response = response.on_hover_text("More");
-        if response.clicked() {
-            out.more = Some(response);
-        }
+        egui::Popup::menu(&response).show(|ui| menu(ui));
     });
     child.add_space(10.0);
     child.add(egui::Label::new(RichText::new(header.meta).size(13.0).color(t.muted)).truncate());

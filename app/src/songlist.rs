@@ -270,6 +270,15 @@ impl<R: ListRow> SongList<R> {
         self.focus
     }
 
+    /// A right-click on visible row `row`: outside the selection it selects just that row (tracklist.js).
+    pub fn right_click(&mut self, row: usize) {
+        if self.is_selected(row) {
+            self.focus = Some(row);
+        } else {
+            self.click_row(row, false, false);
+        }
+    }
+
     /// Select the rows with these keys (the moved rows at their new places); focus the first.
     pub fn select_keys(&mut self, keys: &[u64]) {
         self.selected = keys.iter().copied().collect();
@@ -307,6 +316,7 @@ pub trait ActiveList {
     fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)>;
     /// The songs as shown (entries not found left out).
     fn ids(&self) -> Vec<TrackId>;
+    fn selected_ids(&self) -> Vec<TrackId>;
 }
 
 impl<R: ListRow> ActiveList for SongList<R> {
@@ -327,6 +337,9 @@ impl<R: ListRow> ActiveList for SongList<R> {
     }
     fn ids(&self) -> Vec<TrackId> {
         self.visible.iter().filter_map(|&i| self.rows[i].track_id()).collect()
+    }
+    fn selected_ids(&self) -> Vec<TrackId> {
+        SongList::selected_ids(self)
     }
 }
 
@@ -388,6 +401,18 @@ mod tests {
         let mut songs: SongList<ShownTrack> = SongList::new();
         songs.set_rows(vec![song(1, "Rain")], false, false);
         assert!(!songs.movable(), "not a playlist");
+    }
+
+    #[test]
+    fn a_right_click_outside_the_selection_selects_that_song() {
+        let mut list = playlist();
+        list.click_row(0, false, false);
+        list.click_row(2, true, false);
+        list.right_click(2);
+        assert_eq!(list.selected_keys(), vec![0, 2], "inside the selection: kept");
+        assert_eq!(list.focus(), Some(2));
+        list.right_click(3);
+        assert_eq!(list.selected_keys(), vec![3], "outside: just that song");
     }
 
     #[test]

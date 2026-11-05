@@ -19,6 +19,10 @@ pub struct Done {
     /// Select these rows on the playlist page with this name (moved rows, at their new places).
     pub select: Option<(String, Vec<u64>)>,
     pub toast: Option<String>,
+    /// Close the playlist page with this name (it was deleted).
+    pub close: Option<String>,
+    /// The playlist page with this name follows it to its new name.
+    pub renamed: Option<(String, String)>,
 }
 
 impl Done {
@@ -37,8 +41,9 @@ impl Done {
 
 pub struct Jobs {
     backend: Arc<Backend>,
-    tx: Sender<Done>,
-    rx: Receiver<Done>,
+    /// Each answer says whether it ends the one change that runs at a time.
+    tx: Sender<(bool, Done)>,
+    rx: Receiver<(bool, Done)>,
     busy: bool,
 }
 
@@ -54,18 +59,30 @@ impl Jobs {
             return;
         }
         self.busy = true;
+        self.spawn(ctx, true, job);
+    }
+
+    /// Run `job` on a thread whatever else runs (queueing songs, a photo, a dialog's answer).
+    pub fn run_free(&mut self, ctx: &egui::Context, job: impl FnOnce(&Backend) -> Done + Send + 'static) {
+        self.spawn(ctx, false, job);
+    }
+
+    fn spawn(&self, ctx: &egui::Context, gated: bool, job: impl FnOnce(&Backend) -> Done + Send + 'static) {
         let (backend, tx, ctx) = (Arc::clone(&self.backend), self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(job(&backend));
+            let _ = tx.send((gated, job(&backend)));
             ctx.request_repaint();
         });
     }
 
     /// The changes finished since the last call.
     pub fn take(&mut self) -> Vec<Done> {
-        let done: Vec<Done> = self.rx.try_iter().collect();
-        if !done.is_empty() {
-            self.busy = false;
+        let mut done = Vec::new();
+        for (gated, answer) in self.rx.try_iter() {
+            if gated {
+                self.busy = false;
+            }
+            done.push(answer);
         }
         done
     }

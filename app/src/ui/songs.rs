@@ -23,8 +23,19 @@ const NUMBER: f32 = 32.0;
 const TIME: f32 = 64.0;
 
 /// Draw the list; `scroll_to` keeps that row in view (the keyboard's focus); `offset` scrolls there (measuring).
-/// `id` keeps each list's scroll apart (the Songs tab's, a page's).
-pub fn show<R: ListRow>(ui: &mut egui::Ui, model: &mut SongList<R>, t: &Tokens, current: Option<TrackId>, scroll_to: Option<usize>, offset: Option<f32>, id: &str) -> Output {
+/// `id` keeps each list's scroll apart (the Songs tab's, a page's); `menu` draws a right-clicked
+/// row's menu (the row, and whether it has a song).
+#[allow(clippy::too_many_arguments)]
+pub fn show<R: ListRow>(
+    ui: &mut egui::Ui,
+    model: &mut SongList<R>,
+    t: &Tokens,
+    current: Option<TrackId>,
+    scroll_to: Option<usize>,
+    offset: Option<f32>,
+    id: &str,
+    menu: &mut dyn FnMut(&mut egui::Ui, usize, bool),
+) -> Output {
     let mut out = Output::default();
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
@@ -49,6 +60,7 @@ pub fn show<R: ListRow>(ui: &mut egui::Ui, model: &mut SongList<R>, t: &Tokens, 
     let sort = model.sort();
     let mut clicked_header = None;
     let rows = model.visible().len();
+    let mut right_click = None;
     let mut clicks: Vec<(usize, egui::Modifiers, bool)> = Vec::new();
     table
         .header(t.row_height, |mut header| {
@@ -107,6 +119,10 @@ pub fn show<R: ListRow>(ui: &mut egui::Ui, model: &mut SongList<R>, t: &Tokens, 
                 }
                 row.col(|ui| cell(ui, &format_time(song.duration_ms()), false));
                 let response = row.response();
+                if response.secondary_clicked() {
+                    right_click = Some(r);
+                }
+                response.context_menu(|ui| menu(ui, r, found));
                 if response.clicked() || response.double_clicked() {
                     let mods = response.ctx.input(|i| i.modifiers);
                     clicks.push((r, mods, response.double_clicked()));
@@ -115,6 +131,9 @@ pub fn show<R: ListRow>(ui: &mut egui::Ui, model: &mut SongList<R>, t: &Tokens, 
         });
     if let Some(key) = clicked_header {
         model.click_header(key);
+    }
+    if let Some(row) = right_click {
+        model.right_click(row);
     }
     for (row, mods, double) in clicks {
         if double {
