@@ -36,6 +36,8 @@ pub struct Args {
     pub data: Option<PathBuf>,
     /// Save a screenshot here after 3 seconds, then quit (checking how it looks).
     pub shot: Option<PathBuf>,
+    /// Play the library from its first song once it's loaded (checking and measuring).
+    pub play: bool,
 }
 
 fn args() -> Args {
@@ -47,6 +49,7 @@ fn args() -> Args {
             "--autoscroll" => args.autoscroll = true,
             "--data" => args.data = it.next().map(PathBuf::from),
             "--shot" => args.shot = it.next().map(PathBuf::from),
+            "--play" => args.play = true,
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

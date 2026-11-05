@@ -19,6 +19,7 @@ pub enum Icon {
 }
 
 impl Icon {
+    #[cfg(test)]
     pub const ALL: [Icon; 11] = [
         Icon::Folder,
         Icon::Settings,

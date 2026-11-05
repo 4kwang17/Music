@@ -20,8 +20,6 @@ pub struct MusicApp {
     backend: Arc<Backend>,
     events: Receiver<Event>,
     main: MainRunner,
-    #[allow(dead_code)] // the media controls take it (later)
-    queue: MainQueue,
     args: Args,
     stats: Stats,
     /// `MUSIC_PERF=1`: the numbers on screen, drawing every frame.
@@ -95,7 +93,19 @@ impl MusicApp {
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
-        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, covers, drag: Default::default(), autoscroll: 0.0 }
+        // The OS's media keys and now playing: their callbacks run on this (the UI) thread.
+        let ui = music_backend::media::MediaUi {
+            run_on_main: Box::new({
+                let queue = queue.clone();
+                move |job| queue.push(job)
+            }),
+            raise: Box::new({
+                let ctx = ctx.clone();
+                move || raise(&ctx)
+            }),
+        };
+        music_backend::media::init(&backend, window_handle(cc), ui);
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -237,10 +247,20 @@ impl MusicApp {
 }
 
 impl eframe::App for MusicApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.stats.frame(std::time::Instant::now());
+    /// Runs before each frame, and also while the window is hidden whenever something asks for a
+    /// repaint: the OS's media controls and the backend's events are kept up there, not in `ui`.
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.main.run_pending();
         self.take_events();
+        if self.args.play && !self.model.visible().is_empty() {
+            self.args.play = false;
+            let (ids, start) = self.model.play_request(0);
+            let _ = self.backend.play_context(ids, start);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.stats.frame(std::time::Instant::now());
         self.keep_theme(ui.ctx());
         self.apply_keys(ui.ctx());
         let tokens = self.theme.map(|(t, _)| t).expect("kept above");
@@ -323,4 +343,19 @@ pub fn raise(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     ctx.request_repaint();
+}
+
+/// The window's HWND, which Windows' media controls need.
+#[cfg(windows)]
+fn window_handle(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+fn window_handle(_cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
+    None
 }

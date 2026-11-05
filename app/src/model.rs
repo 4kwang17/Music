@@ -256,6 +256,7 @@ impl Model {
         self.id_at(row).is_some_and(|id| self.selected.contains(&id))
     }
 
+    #[allow(dead_code)] // the songs' menu (phase 4)
     pub fn selected_ids(&self) -> Vec<TrackId> {
         self.visible.iter().map(|&i| self.shown[i].track.id).filter(|id| self.selected.contains(id)).collect()
     }
@@ -320,6 +321,7 @@ impl Model {
     }
 
     /// A song as shown, by its id.
+    #[allow(dead_code)] // the pages and menus (phase 4)
     pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
         self.shown.iter().find(|t| t.track.id == id)
     }

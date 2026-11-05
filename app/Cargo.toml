@@ -18,5 +18,9 @@ fontdb = "0.23"
 # Which scripts a font covers (fonts.rs); already a dependency of fontdb
 ttf-parser = "0.25"
 
+[target.'cfg(windows)'.dependencies]
+# The window's HWND, which Windows' media controls need (app.rs)
+raw-window-handle = "0.6"
+
 [dev-dependencies]
 music-core = { path = "../core", features = ["test-util"] }

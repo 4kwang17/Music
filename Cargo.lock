@@ -3659,6 +3659,7 @@ dependencies = [
  "image",
  "music-backend",
  "music-core",
+ "raw-window-handle",
  "rfd",
  "sys-locale",
  "ttf-parser",
