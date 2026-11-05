@@ -11,6 +11,8 @@ test-util = ["dep:tempfile", "music-core/test-util"]
 [dependencies]
 music-core = { path = "../core" }
 icu_collator = "2"
+# The system language, for the order names sort in (view/text.rs)
+icu_locale_core = "2"
 icu_normalizer = "2"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }

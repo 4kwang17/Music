@@ -2789,6 +2789,7 @@ dependencies = [
  "dirs",
  "http",
  "icu_collator",
+ "icu_locale_core",
  "icu_normalizer",
  "music-core",
  "percent-encoding",

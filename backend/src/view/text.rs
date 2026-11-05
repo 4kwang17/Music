@@ -2,29 +2,54 @@
 //! writes them (groups.js's collator, format.js).
 
 use std::cmp::Ordering;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use icu_collator::options::{CollatorOptions, Strength};
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale_core::Locale;
 
-/// `Intl.Collator(undefined, { sensitivity: "base", numeric: true })`: the root order, base letters only.
-static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
-    let mut prefs = CollatorPreferences::default();
-    prefs.numeric_ordering = Some(CollationNumericOrdering::True);
-    let mut options = CollatorOptions::default();
-    options.strength = Some(Strength::Primary);
-    Collator::try_new(prefs, options).expect("the root collation is compiled in")
-});
+/// The order names sort in for a language: `Intl.Collator(language, { sensitivity:
+/// "base", numeric: true })`, so case and accents are ignored and numbers inside
+/// names sort as numbers.
+pub struct NameOrder(CollatorBorrowed<'static>);
+
+impl NameOrder {
+    /// The order of `language` (a BCP 47 tag such as "ko-KR"); the default
+    /// order when there's none or it can't be read.
+    pub fn for_locale(language: Option<&str>) -> NameOrder {
+        let locale = language.and_then(|tag| Locale::try_from_str(tag).ok());
+        let mut prefs = locale.as_ref().map(CollatorPreferences::from).unwrap_or_default();
+        prefs.numeric_ordering = Some(CollationNumericOrdering::True);
+        let mut options = CollatorOptions::default();
+        options.strength = Some(Strength::Primary);
+        let collator = Collator::try_new(prefs, options).or_else(|_| Collator::try_new(CollatorPreferences::default(), options));
+        NameOrder(collator.expect("the root collation is compiled in"))
+    }
+
+    pub fn compare(&self, a: &str, b: &str) -> Ordering {
+        self.0.compare(a, b)
+    }
+}
+
+/// The order [`compare_names`] uses, set once by [`use_language`].
+static ORDER: OnceLock<NameOrder> = OnceLock::new();
+
+/// Sort names in the system's language (its first preferred language, as a
+/// BCP 47 tag), as the web UI did. Call it before anything is sorted; later
+/// calls change nothing.
+pub fn use_language(language: Option<&str>) {
+    let _ = ORDER.set(NameOrder::for_locale(language));
+}
 
 /// Names that differ only in case or Unicode form (NFD from macOS) share a key.
 pub fn name_key(text: &str) -> String {
     music_core::artwork::photo_key(text)
 }
 
-/// The web UI's order: case and accents ignored, numbers inside names as numbers.
+/// Names in the order of the system's language ([`use_language`]; the default order until then).
 pub fn compare_names(a: &str, b: &str) -> Ordering {
-    COLLATOR.compare(a, b)
+    ORDER.get_or_init(|| NameOrder::for_locale(None)).compare(a, b)
 }
 
 /// "3:07", or "1:02:03" from an hour; "--:--" when unknown.
@@ -96,5 +121,23 @@ mod tests {
     fn name_key_is_the_photo_key() {
         assert_eq!(name_key("Beyonce\u{301}"), "beyoncé");
         assert_eq!(name_key("ITZY"), music_core::artwork::photo_key("ITZY"));
+    }
+
+    #[test]
+    fn names_sort_in_the_systems_language() {
+        use std::cmp::Ordering::*;
+        // On a Korean system, Korean names come before Latin ones; on an English one, after.
+        // (Japanese keeps Latin first, as Intl.Collator("ja") does.)
+        assert_eq!(NameOrder::for_locale(Some("ko-KR")).compare("아이유", "Zed"), Less);
+        assert_eq!(NameOrder::for_locale(Some("ko")).compare("初音ミク", "Zed"), Less);
+        assert_eq!(NameOrder::for_locale(Some("ja")).compare("初音ミク", "Zed"), Greater);
+        assert_eq!(NameOrder::for_locale(Some("en-US")).compare("아이유", "Zed"), Greater);
+        assert_eq!(NameOrder::for_locale(None).compare("아이유", "Zed"), Greater);
+        // Whatever the language: numbers as numbers, case ignored.
+        let ko = NameOrder::for_locale(Some("ko"));
+        assert_eq!(ko.compare("Track 2", "Track 10"), Less);
+        assert_eq!(ko.compare("abc", "ABC"), Equal);
+        // A tag that isn't a language falls back to the default order.
+        assert_eq!(NameOrder::for_locale(Some("not a language!")).compare("아이유", "Zed"), Greater);
     }
 }
