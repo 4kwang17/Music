@@ -42,6 +42,8 @@ pub struct MusicApp {
     placed: bool,
     covers: crate::covers::Covers,
     photos: crate::photos::Photos,
+    /// Playlist and photo changes, run off the UI thread.
+    jobs: crate::jobs::Jobs,
     /// Cards or a list, per browse tab.
     views: music_backend::settings::Views,
     lyrics: crate::nowplaying::LyricsLoader,
@@ -120,13 +122,11 @@ impl MusicApp {
             model.set_photos(photos);
         }
         let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::Songs);
-        if let Some(index) = args.page {
-            model.open_page(tab, index);
-        }
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
         let photos = crate::photos::Photos::new(Arc::clone(&backend));
+        let jobs = crate::jobs::Jobs::new(Arc::clone(&backend));
         let playback = crate::worker::Worker::new(Arc::clone(&backend));
         // The OS's media keys and now playing: their callbacks run on this (the UI) thread.
         let ui = music_backend::media::MediaUi {
@@ -140,7 +140,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, views, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, views, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -207,23 +207,38 @@ impl MusicApp {
                 continue;
             }
             ctx.input_mut(|i| i.consume_key(mods, key));
-            let rows = self.model.visible().len() as isize;
+            let tab = self.tab;
+            let rows = self.model.list(tab).map_or(0, |list| list.len()) as isize;
+            let moves = |model: &mut Model, delta: isize, extend: bool| {
+                if let Some(list) = model.list(tab) {
+                    list.move_focus(delta, extend);
+                }
+            };
             match act {
                 Action::PlayPause => {
                     self.playback.run(|b| { let _ = b.toggle_play(); });
                 }
                 Action::PlaySelected => {
-                    let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
-                    if let Some((ids, start)) = row.and_then(|row| self.model.play_request(row)) {
+                    let request = self.model.list(tab).and_then(|list| {
+                        let row = list.focus().or_else(|| (rows > 0).then_some(0))?;
+                        list.play_request(row)
+                    });
+                    if let Some((ids, start)) = request {
                         self.play_list(ids, start);
                     }
                 }
-                Action::Move(step) => self.model.move_focus(step, false),
-                Action::Extend(step) => self.model.move_focus(step, true),
-                Action::Page(pages) => self.model.move_focus(pages * self.page_rows as isize, false),
-                Action::First => self.model.move_focus(-rows, false),
-                Action::Last => self.model.move_focus(rows, false),
-                Action::SelectAll => self.model.select_all(),
+                Action::Move(step) => moves(&mut self.model, step, false),
+                Action::Extend(step) => moves(&mut self.model, step, true),
+                Action::Page(pages) => moves(&mut self.model, pages * self.page_rows as isize, false),
+                Action::First => moves(&mut self.model, -rows, false),
+                Action::Last => moves(&mut self.model, rows, false),
+                Action::SelectAll => {
+                    if let Some(list) = self.model.list(tab) {
+                        list.select_all();
+                    }
+                }
+                Action::Nudge(delta) => self.nudge(ctx, delta),
+                Action::Remove => self.remove_from_playlist(ctx),
                 Action::Seek(by) => {
                     if let Some(player) = &self.player {
                         let to = (player.position_ms as i64 + by).max(0) as u64;
@@ -241,9 +256,12 @@ impl MusicApp {
                 Action::LyricsView if self.view_open => self.view_open = false,
                 Action::LyricsView => self.open_view(),
                 Action::Escape if self.view_open => self.view_open = false,
+                // Esc clears the search first, then leaves an open page (main.js).
                 Action::Escape => {
-                    if !self.model.query().is_empty() {
+                    if !self.model.search_text(tab).is_empty() {
                         self.search("");
+                    } else if self.model.page_open() {
+                        self.model.close_page();
                     } else if typing {
                         ctx.memory_mut(|m| {
                             if let Some(id) = m.focused() {
@@ -254,15 +272,65 @@ impl MusicApp {
                 }
             }
             if matches!(act, Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last) {
-                self.scroll_to = self.model.focus();
+                self.scroll_to = self.model.list(tab).and_then(|list| list.focus());
             }
         }
     }
 
-    /// Play `ids` from `start`, the list as shown; Up next is headed by the search that made it.
+    /// Play `ids` from `start`, the list as shown; Up next is headed by the page or the search that made it.
     fn play_list(&mut self, ids: Vec<music_core::TrackId>, start: usize) {
-        self.context_label = crate::nowplaying::context_label(self.model.query());
+        self.context_label = self.model.play_label(self.tab);
         self.playback.run(move |b| drop(b.play_context(ids, start)));
+    }
+
+    /// Alt+↑/↓ on a playlist page: move the selected rows one place, while it shows in its own order.
+    fn nudge(&mut self, ctx: &egui::Context, delta: isize) {
+        let Some((name, revision, positions, movable)) = self.model.playlist_page() else { return };
+        if !movable || positions.is_empty() {
+            return;
+        }
+        let count = self.model.page().map_or(0, |p| p.songs.counts().1);
+        let Some(to) = music_backend::view::playlists::nudge_target(&positions, delta, count) else { return };
+        if music_backend::view::playlists::keeps_order(&positions, to) {
+            return;
+        }
+        self.jobs.run(ctx, move |b| {
+            let moved: Vec<u64> = (0..positions.len()).map(|i| (to + i) as u64).collect();
+            let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
+            if done.playlists.is_some() {
+                done.select = Some((name, moved));
+            }
+            done
+        });
+    }
+
+    /// Delete on a playlist page: take the selected rows out.
+    fn remove_from_playlist(&mut self, ctx: &egui::Context) {
+        let Some((name, revision, positions, _)) = self.model.playlist_page() else { return };
+        if positions.is_empty() {
+            return;
+        }
+        self.jobs.run(ctx, move |b| crate::jobs::Done::playlists(b.remove_from_playlist(name, positions, revision)));
+    }
+
+    /// Apply the changes that finished (jobs.rs).
+    fn take_jobs(&mut self, ctx: &egui::Context) {
+        for done in self.jobs.take() {
+            if let Some(playlists) = done.playlists {
+                self.model.set_playlists(playlists);
+            } else if done.reload
+                && let Ok(playlists) = self.backend.get_playlists()
+            {
+                self.model.set_playlists(playlists);
+            }
+            if let Some((name, keys)) = done.select {
+                // The moved songs stay selected, at their new places, and in view.
+                self.scroll_to = self.model.select_in_playlist(&name, &keys).or(self.scroll_to);
+            }
+            if let Some(text) = done.toast {
+                self.show_toast(ctx, &text);
+            }
+        }
     }
 
     /// Where the song is now: the last position heard, moved on by the time since while playing.
@@ -418,7 +486,7 @@ impl MusicApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
         let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs };
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
@@ -489,8 +557,31 @@ impl MusicApp {
         }
     }
 
-    /// An open page: its songs.
+    /// An open page: its header, then its songs.
     fn page(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        let (Some((title, subtitle, meta)), Some(picture)) = (self.model.page_lines(), self.model.page_picture()) else { return };
+        let kind = match &self.model.page().map(|p| p.group.clone()) {
+            Some(crate::model::PageGroup::Genre(_)) => music_core::artwork::PhotoKind::Genre,
+            Some(crate::model::PageGroup::Playlist(_)) => music_core::artwork::PhotoKind::Playlist,
+            _ => music_core::artwork::PhotoKind::Artist,
+        };
+        let header = crate::ui::page::Header { title: &title, subtitle: subtitle.as_deref(), meta: &meta, picture: &picture, drop_target: false };
+        let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind, version: self.model.photos().1 };
+        let head = crate::ui::page::show(ui, t, &header, &mut source);
+        if head.back {
+            self.model.close_page();
+            return;
+        }
+        let tab = self.tab;
+        let ids = self.model.list(tab).map(|list| list.ids()).unwrap_or_default();
+        if head.play && !ids.is_empty() {
+            self.play_list(ids, 0);
+        } else if head.shuffle && !ids.is_empty() {
+            let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize) % ids.len();
+            self.playback.run(|b| drop(b.set_shuffle(true)));
+            self.play_list(ids, start);
+        }
+        ui.add_space(4.0);
         let scroll_to = self.scroll_to.take();
         let Some(page) = self.model.page() else { return };
         let out = match &mut page.songs {
@@ -646,6 +737,14 @@ impl eframe::App for MusicApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.main.run_pending();
         self.take_events();
+        self.take_jobs(ctx);
+        // --page: once the library has that group.
+        if let Some(index) = self.args.page
+            && self.model.group_counts(self.tab).1 > index
+        {
+            self.args.page = None;
+            self.model.open_page(self.tab, index);
+        }
         if self.args.play && !self.model.visible().is_empty() {
             self.args.play = false;
             if let Some((ids, start)) = self.model.play_request(0) {

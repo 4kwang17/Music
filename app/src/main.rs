@@ -12,6 +12,7 @@ mod events;
 mod fonts;
 mod frost;
 mod instance;
+mod jobs;
 mod keys;
 mod model;
 mod nowplaying;

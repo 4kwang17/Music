@@ -98,8 +98,11 @@ fn nouns(tab: Tab) -> (&'static str, &'static str) {
     }
 }
 
-/// The search field's placeholder on `tab` (main.js PLACEHOLDERS).
-pub fn placeholder(tab: Tab) -> &'static str {
+/// The search field's placeholder on `tab`, or on a page (main.js renderSearch).
+pub fn placeholder(tab: Tab, page: bool) -> &'static str {
+    if page {
+        return "Search these songs";
+    }
     match tab {
         Tab::Songs => "Search songs, artists, albums",
         Tab::Albums => "Search albums",
@@ -281,7 +284,7 @@ impl Model {
     }
 
     /// (shown, total) groups on `tab`.
-    fn group_counts(&self, tab: Tab) -> (usize, usize) {
+    pub fn group_counts(&self, tab: Tab) -> (usize, usize) {
         let total = match tab {
             Tab::Albums => self.albums.len(),
             Tab::Artists => self.artists.len(),
@@ -406,6 +409,58 @@ impl Model {
             (None, Tab::Songs) => self.songs.set_query(text),
             (None, _) => self.set_group_query(text),
         }
+    }
+
+    /// The list the keyboard works on: the open page's, or the Songs tab's (none on a browse tab).
+    pub fn list(&mut self, tab: Tab) -> Option<&mut dyn crate::songlist::ActiveList> {
+        match (&mut self.page, tab) {
+            (Some(page), _) => Some(match &mut page.songs {
+                PageSongs::Songs(list) => list,
+                PageSongs::Playlist(list) => list,
+            }),
+            (None, Tab::Songs) => Some(&mut self.songs),
+            (None, _) => None,
+        }
+    }
+
+    /// Up next's heading for songs played from where the person is (main.js pageLabel, searchLabel).
+    pub fn play_label(&self, tab: Tab) -> String {
+        match (&self.page, self.page_lines()) {
+            (Some(_), Some((title, _, _))) => format!("Next from {title}"),
+            _ => crate::nowplaying::context_label(self.search_text(tab)),
+        }
+    }
+
+    /// The open page's picture.
+    pub fn page_picture(&self) -> Option<music_backend::view::pictures::Picture> {
+        use music_backend::view::pictures::picture_of;
+        let page = self.page.as_ref()?;
+        Some(match &page.group {
+            PageGroup::Album(g) => picture_of(g, &self.photos),
+            PageGroup::Artist(g) => picture_of(g, &self.photos),
+            PageGroup::Genre(g) => picture_of(g, &self.photos),
+            PageGroup::Playlist(g) => picture_of(g, &self.photos),
+        })
+    }
+
+    /// The open playlist page: its name, revision, the selected entries' places, and whether rows can move.
+    pub fn playlist_page(&self) -> Option<(String, u64, Vec<usize>, bool)> {
+        let page = self.page.as_ref()?;
+        let (PageGroup::Playlist(group), PageSongs::Playlist(list)) = (&page.group, &page.songs) else { return None };
+        let mut keys: Vec<usize> = list.selected_keys().into_iter().map(|k| k as usize).collect();
+        keys.sort_unstable();
+        Some((group.name.clone(), group.revision, keys, list.movable()))
+    }
+
+    /// Select these entries on the playlist page named `name` (moved rows at their new places).
+    pub fn select_in_playlist(&mut self, name: &str, keys: &[u64]) -> Option<usize> {
+        let page = self.page.as_mut()?;
+        let (PageGroup::Playlist(group), PageSongs::Playlist(list)) = (&page.group, &mut page.songs) else { return None };
+        if group.name != name {
+            return None;
+        }
+        list.select_keys(keys);
+        list.focus()
     }
 
     /// The status line where the person is.
@@ -777,11 +832,12 @@ mod tests {
 
     #[test]
     fn placeholders_match_the_web_ui() {
-        assert_eq!(placeholder(Tab::Songs), "Search songs, artists, albums");
-        assert_eq!(placeholder(Tab::Albums), "Search albums");
-        assert_eq!(placeholder(Tab::Artists), "Search artists");
-        assert_eq!(placeholder(Tab::Genres), "Search genres");
-        assert_eq!(placeholder(Tab::Playlists), "Search playlists");
+        assert_eq!(placeholder(Tab::Songs, false), "Search songs, artists, albums");
+        assert_eq!(placeholder(Tab::Albums, false), "Search albums");
+        assert_eq!(placeholder(Tab::Artists, false), "Search artists");
+        assert_eq!(placeholder(Tab::Genres, false), "Search genres");
+        assert_eq!(placeholder(Tab::Playlists, false), "Search playlists");
+        assert_eq!(placeholder(Tab::Albums, true), "Search these songs");
     }
 
     #[test]

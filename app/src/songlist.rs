@@ -270,6 +270,13 @@ impl<R: ListRow> SongList<R> {
         self.focus
     }
 
+    /// Select the rows with these keys (the moved rows at their new places); focus the first.
+    pub fn select_keys(&mut self, keys: &[u64]) {
+        self.selected = keys.iter().copied().collect();
+        self.focus = keys.first().and_then(|&k| self.row_of(k));
+        self.anchor = self.focus;
+    }
+
     /// Playing visible row `row`: the songs as shown (entries not found left out), and where to
     /// start among them; `None` when the row has no song.
     pub fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)> {
@@ -288,6 +295,38 @@ impl<R: ListRow> SongList<R> {
     /// Whether a search hides rows.
     pub fn filtered(&self) -> bool {
         !normalize_query(&self.query).is_empty()
+    }
+}
+
+/// What the keyboard does to whichever list is in front (the Songs tab's or a page's).
+pub trait ActiveList {
+    fn len(&self) -> usize;
+    fn move_focus(&mut self, delta: isize, extend: bool);
+    fn select_all(&mut self);
+    fn focus(&self) -> Option<usize>;
+    fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)>;
+    /// The songs as shown (entries not found left out).
+    fn ids(&self) -> Vec<TrackId>;
+}
+
+impl<R: ListRow> ActiveList for SongList<R> {
+    fn len(&self) -> usize {
+        self.visible.len()
+    }
+    fn move_focus(&mut self, delta: isize, extend: bool) {
+        SongList::move_focus(self, delta, extend);
+    }
+    fn select_all(&mut self) {
+        SongList::select_all(self);
+    }
+    fn focus(&self) -> Option<usize> {
+        self.focus
+    }
+    fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)> {
+        SongList::play_request(self, row)
+    }
+    fn ids(&self) -> Vec<TrackId> {
+        self.visible.iter().filter_map(|&i| self.rows[i].track_id()).collect()
     }
 }
 

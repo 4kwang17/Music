@@ -24,8 +24,9 @@ pub trait Pictures {
 }
 
 /// Draw `picture` in `rect`: its photo, a 2×2 mosaic of four covers, one cover, or the note.
-pub fn paint_picture(ui: &mut egui::Ui, t: &Tokens, picture: &Picture, rect: egui::Rect, source: &mut dyn Pictures) {
-    let radius = if picture.round { rect.width() / 2.0 } else { t.radius };
+/// `corner`: the radius when it isn't round.
+pub fn paint_picture(ui: &mut egui::Ui, t: &Tokens, picture: &Picture, rect: egui::Rect, corner: f32, source: &mut dyn Pictures) {
+    let radius = if picture.round { rect.width() / 2.0 } else { corner };
     let image = |ui: &mut egui::Ui, texture: &egui::TextureHandle, rect: egui::Rect, radius: f32| {
         egui::Image::new(texture).corner_radius(radius).paint_at(ui, rect);
     };
@@ -82,7 +83,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     ui.painter().rect_filled(rect, t.radius, t.container);
                 }
                 let avatar = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 8.0), egui::vec2(44.0, 44.0));
-                paint_picture(ui, t, &entry.picture, avatar, source);
+                paint_picture(ui, t, &entry.picture, avatar, t.radius, source);
                 let text_at = egui::pos2(avatar.right() + 14.0, rect.center().y);
                 let width = rect.right() - text_at.x - 12.0;
                 let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(egui::pos2(text_at.x, rect.top()), egui::vec2(width, rect.height())));
@@ -107,7 +108,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let cell = egui::Rect::from_min_size(line.min + egui::vec2(column as f32 * (card + gap_x), 0.0), egui::vec2(card, card + 52.0));
                     let response = ui.interact(cell, ui.scope_id().with(("card", i)), egui::Sense::click());
                     let picture = egui::Rect::from_min_size(cell.min, egui::vec2(card, card));
-                    paint_picture(ui, t, &entry.picture, picture, source);
+                    paint_picture(ui, t, &entry.picture, picture, t.radius, source);
                     if response.hovered() {
                         let radius = if entry.picture.round { card / 2.0 } else { t.radius };
                         ui.painter().rect_stroke(picture.expand(3.0), radius + 3.0, egui::Stroke::new(2.0, t.line), egui::StrokeKind::Middle);
