@@ -132,6 +132,7 @@ fn from_palette(p: Palette, dark: bool, accent: Accent) -> Tokens {
         row_height: 32.0,
         shape: Shape::Standard,
         glass: None,
+        pills: false,
     }
 }
 
