@@ -125,7 +125,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 for column in 0..columns {
                     let i = row * columns + column;
                     let Some(entry) = entries.get(i) else { break };
-                    let cell = egui::Rect::from_min_size(line.min + egui::vec2(column as f32 * (card + gap_x), 0.0), egui::vec2(card, card + 52.0));
+                    let cell = egui::Rect::from_min_size(line.min + egui::vec2(column as f32 * (card + gap_x), 0.0), egui::vec2(card, side + 52.0));
                     let response = ui.interact(cell, ui.scope_id().with(("card", i)), egui::Sense::click());
                     let picture = egui::Rect::from_min_size(cell.min, egui::vec2(side, side));
                     if let Some(room) = &vinyl {
@@ -170,6 +170,9 @@ fn sleeves(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], source: &mut dyn Pi
     let lifted_id = ui.scope_id().with("vinyl-lifted");
     let lifted: Option<usize> = ui.data(|d| d.get_temp(lifted_id)).flatten();
     let mut hovered = None;
+    // Rows exactly BIN_ROW apart (show_rows adds the spacing to each): no strip between them
+    // that answers to nothing.
+    ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical().id_salt("browse-sleeves").auto_shrink([false, false]).show_rows(ui, BIN_ROW, rows + extra, |ui, range| {
         let mut front = None;
         for row in range {
@@ -187,9 +190,9 @@ fn sleeves(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], source: &mut dyn Pi
                     continue;
                 }
                 let s = vinyl::sleeve(at, bin.card, false);
-                // A sleeve answers where it shows: down to the next row (all of it in the last).
-                let bottom = if row + 1 < rows { at.y + BIN_ROW } else { s.bottom };
-                let shows = egui::Rect::from_min_max(s.tab.min, egui::pos2(s.picture.right(), bottom));
+                // A sleeve answers where it shows: down to the sleeve in front, or all of it.
+                let covered = entries.get(i + bin.columns).is_some();
+                let shows = vinyl::sleeve_hit(at, bin.card, BIN_ROW, covered, false);
                 let response = ui.interact(shows, ui.scope_id().with(("sleeve", i)), egui::Sense::click());
                 paint_sleeve(ui, t, &room, entry, &s, false, source);
                 if response.hovered() {
@@ -200,7 +203,7 @@ fn sleeves(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], source: &mut dyn Pi
         }
         if let Some((i, entry, at)) = front {
             let s = vinyl::sleeve(at, bin.card, true);
-            let whole = egui::Rect::from_min_max(s.tab.min, egui::pos2(s.picture.right(), s.bottom));
+            let whole = vinyl::sleeve_hit(at, bin.card, BIN_ROW, false, true);
             let response = ui.interact(whole, ui.scope_id().with(("sleeve", i)), egui::Sense::click());
             paint_sleeve(ui, t, &room, entry, &s, true, source);
             if response.hovered() {

@@ -186,7 +186,9 @@ impl MusicApp {
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
         vinyl::paint_record(ui, deck.center, deck.radius, r, t.accent, cover.as_ref(), &vinyl::ON_PLINTH);
         let disc = egui::Rect::from_center_size(deck.center, egui::vec2(2.0 * deck.radius, 2.0 * deck.radius));
-        if ui.interact(disc, ui.scope_id().with("vinyl-record"), egui::Sense::click()).on_hover_text("Full-window lyrics (L)").clicked() {
+        // The record is round (a round button): its square's corners don't open the view.
+        let record = ui.interact(disc, ui.scope_id().with("vinyl-record"), egui::Sense::click()).on_hover_text("Full-window lyrics (L)");
+        if record.clicked() && record.interact_pointer_pos().is_some_and(|p| p.distance(deck.center) <= deck.radius) {
             self.open_view();
         }
         let (title, artist, album) = self.panel_names(current);
@@ -204,10 +206,10 @@ impl MusicApp {
         }
         // The tonearm stands over the record (.np::after), where the song was last heard to be.
         vinyl::paint_tonearm(ui.painter(), deck.arm, vinyl::arm_angle(current.is_some(), self.progress()));
-        let booklet = egui::Rect::from_min_max(egui::pos2(panel.left() + 18.0, deck.np.bottom() + 4.0), egui::pos2(panel.right() - 18.0, panel.bottom()));
-        if booklet.height() < 40.0 {
-            return;
-        }
+        // The booklet under them; on a short window it keeps room for its tabs, over the names,
+        // so Up next and the lyrics can still be reached.
+        let top = (deck.np.bottom() + 4.0).min(panel.bottom() - 84.0);
+        let booklet = egui::Rect::from_min_max(egui::pos2(panel.left() + 18.0, top), egui::pos2(panel.right() - 18.0, panel.bottom()));
         vinyl::paint_booklet(ui.painter(), booklet, r);
         let mut page_ui = ui.new_child(egui::UiBuilder::new().max_rect(booklet.shrink2(egui::vec2(0.0, 2.0))));
         page_ui.set_clip_rect(booklet);

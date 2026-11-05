@@ -258,6 +258,20 @@ pub struct Sleeve {
 /// The title tab's height: 13.5 × 1.3 and 3 above and below.
 pub const TAB: f32 = 13.5 * 1.3 + 6.0;
 
+/// Where a sleeve at `at` answers the pointer: down to the next row when a sleeve stands in
+/// front of it (`covered`), else all of it; lifted, also where it stood, so the pointer resting
+/// on its lower part doesn't drop it again.
+pub fn sleeve_hit(at: Pos2, card: f32, row: f32, covered: bool, lifted: bool) -> Rect {
+    let flat = sleeve(at, card, false);
+    let bottom = if covered { at.y + row } else { flat.bottom };
+    let shows = Rect::from_min_max(flat.tab.min, pos2(flat.picture.right(), bottom));
+    if !lifted {
+        return shows;
+    }
+    let up = sleeve(at, card, true);
+    shows.union(Rect::from_min_max(up.tab.min, pos2(up.picture.right(), up.bottom)))
+}
+
 pub fn sleeve(at: Pos2, card: f32, lifted: bool) -> Sleeve {
 
     let top = at.y - if lifted { 22.0 } else { 0.0 };
@@ -846,5 +860,20 @@ mod tests {
         assert_eq!(sizes, vec![12.5, 10.0]);
         assert_eq!(&job.text[job.sections[1].byte_range.start.0..job.sections[1].byte_range.end.0], "ITLE");
         assert!(job.sections.iter().all(|s| s.format.extra_letter_spacing == 0.5 && s.format.color == Color32::RED));
+    }
+
+    #[test]
+    fn a_sleeve_answers_where_it_shows() {
+        let at = egui::pos2(0.0, 0.0);
+        let (card, row) = (180.0, 104.0);
+        let flat = sleeve(at, card, false);
+        let up = sleeve(at, card, true);
+        // With a sleeve in front, it answers down to the next row.
+        assert_eq!(sleeve_hit(at, card, row, true, false).bottom(), row);
+        // With nothing in front (the last row, or a short last row), all of it answers.
+        assert_eq!(sleeve_hit(at, card, row, false, false).bottom(), flat.bottom);
+        // Lifted, it answers where it is now and where it was, so the pointer doesn't drop it.
+        let lifted = sleeve_hit(at, card, row, false, true);
+        assert!(lifted.top() <= up.tab.top() && lifted.bottom() >= flat.bottom, "{lifted:?}");
     }
 }
