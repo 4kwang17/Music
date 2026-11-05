@@ -13,6 +13,7 @@ pub mod photos;
 pub mod playlists;
 pub mod settings;
 pub mod textmatch;
+pub mod view;
 
 pub use backend::{AppState, Backend, Paths, start, start_with_output};
 pub use events::{Event, Events};
