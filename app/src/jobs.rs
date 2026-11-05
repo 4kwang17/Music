@@ -43,6 +43,8 @@ pub enum Reply {
     Report { title: String, lines: Vec<String> },
     /// For Find lyrics opening `opened`.
     Lyrics { opened: u64, answer: crate::findlyrics::Answer },
+    /// Find genres run `run`'s answer for row `index`.
+    Genre { run: u64, index: usize, answer: Result<Option<music_backend::genres::GenreFound>, String> },
 }
 
 impl Done {

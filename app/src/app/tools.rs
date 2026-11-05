@@ -13,7 +13,7 @@ const RESCANNED: &str = "The library was rescanned. Select the songs again";
 impl MusicApp {
     /// Whether a dialog is open (the app's keys wait).
     pub(super) fn dialog_open(&self) -> bool {
-        self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || self.edit.is_some() || self.report.is_some() || self.find_lyrics.is_some()
+        self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || self.edit.is_some() || self.report.is_some() || self.find_lyrics.is_some() || self.find_genres.is_some()
     }
 
     /// Open Edit for `ids`, taken from scan `generation` (main.js editSongs).
@@ -34,6 +34,7 @@ impl MusicApp {
     pub(super) fn more_dialogs(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
         self.edit_dialog(ctx, t);
         self.find_lyrics_dialog(ctx, t);
+        self.find_genres_dialog(ctx, t);
         if let Some(report) = &self.report
             && crate::ui::edit::report(ctx, t, report)
         {
@@ -89,6 +90,11 @@ impl MusicApp {
         match reply {
             Reply::Report { title, lines } => self.report = Some(crate::ui::edit::Report { title, lines }),
             Reply::Lyrics { opened, answer } => self.lyrics_answer(ctx, opened, answer),
+            Reply::Genre { run, index, answer } => {
+                if let Some(find) = &mut self.find_genres {
+                    find.answer(run, index, answer);
+                }
+            }
             Reply::Edited { aliases, result } => {
                 if let Some(rows) = aliases {
                     self.model.set_aliases(rows);
@@ -280,6 +286,87 @@ impl MusicApp {
             Answer::File(Err(error)) => find.failed(&error),
             Answer::Failed(error) if error.is_empty() => {}
             Answer::Failed(error) => find.failed(&error),
+        }
+    }
+}
+
+impl MusicApp {
+    // Find genres
+
+    /// Find genres… (Settings): the songs without a genre, an album at a time (main.js openFindGenres).
+    pub(super) fn open_find_genres(&mut self, ctx: &egui::Context) {
+        use std::sync::atomic::Ordering;
+        // Settings may have been opened before a scan or a save started.
+        if let Some(busy) = crate::findgenres::busy(self.model.scanning(), self.writes > 0) {
+            self.show_toast(ctx, busy);
+            return;
+        }
+        let lookups = music_backend::view::genres::genre_lookups(self.model.tracks());
+        let queries: Vec<_> = lookups.iter().map(|l| l.query.clone()).collect();
+        let find = crate::findgenres::FindGenres::open(lookups, self.model.generation());
+        let run = find.run;
+        self.find_genres = Some(find);
+        self.genre_run.store(run, Ordering::Relaxed);
+        let (current, notify) = (std::sync::Arc::clone(&self.genre_run), self.jobs.notifier(ctx));
+        // The rows looked up one by one, while this run lasts.
+        self.jobs.run_free(ctx, move |b| {
+            let backend_run = b.new_genre_run();
+            for (index, query) in queries.into_iter().enumerate() {
+                if current.load(Ordering::Relaxed) != run {
+                    break;
+                }
+                let answer = b.find_genre(query, backend_run);
+                notify.send(Done::reply(Reply::Genre { run, index, answer }));
+            }
+            Done::default()
+        });
+    }
+
+    fn close_find_genres(&mut self, ctx: &egui::Context) {
+        self.find_genres = None;
+        self.genre_run.store(0, std::sync::atomic::Ordering::Relaxed);
+        // The lookup on its way stops asking stores.
+        self.jobs.run_free(ctx, |b| {
+            b.new_genre_run();
+            Done::default()
+        });
+    }
+
+    fn find_genres_dialog(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
+        use crate::ui::findgenres::GenresAnswer;
+        let Some(find) = &mut self.find_genres else { return };
+        match crate::ui::findgenres::show(ctx, t, find) {
+            GenresAnswer::Waiting => {}
+            GenresAnswer::Cancel => self.close_find_genres(ctx),
+            GenresAnswer::Save => {
+                let (edits, generation) = (find.edits(), find.generation);
+                self.close_find_genres(ctx);
+                if edits.is_empty() {
+                    return;
+                }
+                self.writes += 1;
+                self.jobs.run_free(ctx, move |b| {
+                    let (mut updated, mut failed) = (0, Vec::new());
+                    for edit in edits {
+                        let genre = music_core::tags::TagEdit { genre: Some(edit.genre), ..Default::default() };
+                        match b.edit_tracks(edit.track_ids, genre, generation) {
+                            Ok(report) => {
+                                updated += report.updated;
+                                failed.extend(report.failed);
+                            }
+                            Err(error) => {
+                                let text = music_backend::view::genres::save_failure(updated, &error);
+                                return Done { writing: Some(false), ..Done::toast(text) };
+                            }
+                        }
+                    }
+                    let done = match crate::findgenres::saved(updated, failed) {
+                        Ok(text) => Done::toast(text),
+                        Err((title, lines)) => Done::reply(Reply::Report { title, lines }),
+                    };
+                    Done { writing: Some(false), ..done }
+                });
+            }
         }
     }
 }

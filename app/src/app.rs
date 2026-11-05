@@ -94,6 +94,10 @@ pub struct MusicApp {
     report: Option<crate::ui::edit::Report>,
     /// The open Find lyrics dialog.
     find_lyrics: Option<crate::findlyrics::FindLyrics>,
+    /// The open Find genres dialog.
+    find_genres: Option<crate::findgenres::FindGenres>,
+    /// The Find genres run whose lookups go on (0: none); its thread stops when it changes.
+    genre_run: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -165,7 +169,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default() };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -467,7 +471,7 @@ impl MusicApp {
     fn open_settings(&mut self) {
         let Ok(settings) = self.backend.get_settings() else { return };
         let aliases = self.backend.get_aliases().len();
-        self.settings = Some(crate::prefs::Prefs { settings, aliases, genres_missing: self.model.songs_without_genre(), busy: self.model.scanning(), look_again: None });
+        self.settings = Some(crate::prefs::Prefs { settings, aliases, genres_missing: self.model.songs_without_genre(), busy: self.model.scanning() || self.writes > 0, look_again: None });
         self.channel.set_settings_open(true);
     }
 
@@ -478,7 +482,7 @@ impl MusicApp {
         let Some(prefs) = &mut self.settings else { return };
         // Find genres waits for a scan (settings.js keeps the row current while open; the count
         // is made again when the library changes).
-        prefs.busy = self.model.scanning();
+        prefs.busy = self.model.scanning() || self.writes > 0;
         let dark = self.theme.is_some_and(|(_, dark)| dark);
         let own = crate::theme::tokens(prefs.settings.appearance.look, dark, music_backend::settings::Accent::Own);
         let changes = crate::ui::settings::show(ctx, t, prefs, dark, (own.accent, own.on_accent));
@@ -559,10 +563,15 @@ impl MusicApp {
                 Change::LookAgain => {
                     self.jobs.run_free(ctx, move |b| Done { look_again: Some(b.look_again_lyrics()), ..Done::default() });
                 }
-                Change::EditAliases | Change::FindGenres => {
+                Change::EditAliases => {
                     self.settings = None;
                     self.channel.set_settings_open(false);
                     self.show_toast(ctx, "Coming in a later version");
+                }
+                Change::FindGenres => {
+                    self.settings = None;
+                    self.channel.set_settings_open(false);
+                    self.open_find_genres(ctx);
                 }
             }
         }
@@ -1217,6 +1226,7 @@ impl eframe::App for MusicApp {
                         }
                     }
                 }
+                ("genres", _) if !self.model.visible().is_empty() => self.open_find_genres(ctx),
                 ("edit" | "edit2", _) if !self.model.visible().is_empty() => {
                     let count = if which == "edit2" { 2 } else { 1 };
                     let ids = self.model.tracks().iter().take(count).map(|t| t.id).collect();
