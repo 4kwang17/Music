@@ -59,7 +59,7 @@ pub fn start_version() -> u64 {
 
 /// The music folder of the library shown, if any. Photos follow it, not a
 /// newly chosen folder that's still being scanned.
-fn music_root(state: &AppState) -> Option<PathBuf> {
+pub(crate) fn music_root(state: &AppState) -> Option<PathBuf> {
     let library = loaded_library(state);
     (!library.root.as_os_str().is_empty()).then(|| library.root.clone())
 }
