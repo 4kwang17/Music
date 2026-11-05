@@ -227,7 +227,7 @@ impl MusicApp {
 
     /// Do what was clicked in the player bar.
     fn apply_player(&mut self, out: crate::ui::player::Output) {
-        let run = |job: Box<dyn FnOnce(&Arc<Backend>) + Send>| self.playback.run(job);
+        let run = |job: PlaybackJob| self.playback.run(job);
         if out.toggle_play {
             run(Box::new(|b| drop(b.toggle_play())));
         }
@@ -429,6 +429,9 @@ fn window_handle(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> 
 fn window_handle(_cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
 }
+
+/// A playback call for the worker.
+type PlaybackJob = Box<dyn FnOnce(&Arc<Backend>) + Send>;
 
 /// The app's folders: its own (as Tauri gave them), or `--data`'s.
 pub fn paths(args: &Args) -> Paths {

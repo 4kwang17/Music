@@ -23,9 +23,13 @@ pub struct Listener {
 }
 
 /// Shows asked for, and what to do for each once the window is up.
+/// What to do when a later launch asks the window to show itself.
+type Show = Box<dyn Fn() + Send>;
+
 #[derive(Default)]
 struct Shows {
-    state: Mutex<(usize, Option<Box<dyn Fn() + Send>>)>,
+    /// Shows asked for before the window was up, and what to do once it is.
+    state: Mutex<(usize, Option<Show>)>,
 }
 
 impl Shows {

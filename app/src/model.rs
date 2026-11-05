@@ -45,6 +45,9 @@ pub fn placeholder(tab: Tab) -> &'static str {
     }
 }
 
+/// A song's file: its folder and name (ids change with each scan; files don't).
+type FileKey = (String, String);
+
 /// An empty state: what the list says instead of rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Empty {
@@ -138,7 +141,7 @@ impl Model {
     }
 
     /// The selected songs, the focused one and the anchor, by file (folder and name).
-    fn selection_files(&self) -> (Vec<(String, String)>, Option<(String, String)>, Option<(String, String)>) {
+    fn selection_files(&self) -> (Vec<FileKey>, Option<FileKey>, Option<FileKey>) {
         let file_of = |id: TrackId| self.track(id).map(|t| (t.track.folder.clone(), t.track.file.clone()));
         let selected = self.selected.iter().filter_map(|&id| file_of(id)).collect();
         let at = |row: Option<usize>| row.and_then(|r| self.id_at(r)).and_then(file_of);
@@ -146,7 +149,7 @@ impl Model {
     }
 
     /// Select these files' songs again after a rescan.
-    fn restore_selection(&mut self, selected: &[(String, String)], focus: Option<(String, String)>, anchor: Option<(String, String)>) {
+    fn restore_selection(&mut self, selected: &[FileKey], focus: Option<FileKey>, anchor: Option<FileKey>) {
         let by_file: std::collections::HashMap<(&str, &str), TrackId> =
             self.shown.iter().map(|t| ((t.track.folder.as_str(), t.track.file.as_str()), t.track.id)).collect();
         let id_of = |file: &(String, String)| by_file.get(&(file.0.as_str(), file.1.as_str())).copied();
