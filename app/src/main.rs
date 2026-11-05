@@ -9,6 +9,7 @@ mod app;
 mod covers;
 mod events;
 mod fonts;
+mod keys;
 mod model;
 mod perf;
 mod theme;

@@ -34,6 +34,10 @@ pub struct MusicApp {
     player: Option<PlayerState>,
     /// Put the cursor in the search field at the next frame.
     focus_search: bool,
+    /// Keep this row of the Songs list in view at the next frame (the keyboard moved to it).
+    scroll_to: Option<usize>,
+    /// How many rows the Songs list shows (Page Up/Down).
+    page_rows: usize,
     covers: crate::covers::Covers,
     drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
@@ -87,7 +91,7 @@ impl MusicApp {
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
-        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -98,6 +102,72 @@ impl MusicApp {
         if self.theme != Some((tokens, dark)) {
             crate::theme::apply(ctx, &tokens, dark);
             self.theme = Some((tokens, dark));
+        }
+    }
+
+    /// Do what the keyboard asks (keys.rs).
+    fn apply_keys(&mut self, ctx: &egui::Context) {
+        use crate::keys::{Action, action};
+        let typing = ctx.egui_wants_keyboard_input();
+        let pressed: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (key, mods) in pressed {
+            let Some(act) = action(key, mods, typing) else { continue };
+            ctx.input_mut(|i| i.consume_key(mods, key));
+            let rows = self.model.visible().len() as isize;
+            match act {
+                Action::PlayPause => {
+                    let _ = self.backend.toggle_play();
+                }
+                Action::PlaySelected => {
+                    let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
+                    if let Some(row) = row {
+                        let (ids, start) = self.model.play_request(row);
+                        let _ = self.backend.play_context(ids, start);
+                    }
+                }
+                Action::Move(step) => self.model.move_focus(step, false),
+                Action::Extend(step) => self.model.move_focus(step, true),
+                Action::Page(pages) => self.model.move_focus(pages * self.page_rows as isize, false),
+                Action::First => self.model.move_focus(-rows, false),
+                Action::Last => self.model.move_focus(rows, false),
+                Action::SelectAll => self.model.select_all(),
+                Action::Seek(by) => {
+                    if let Some(player) = &self.player {
+                        let to = (player.position_ms as i64 + by).max(0) as u64;
+                        let to = player.duration_ms.map_or(to, |d| to.min(d));
+                        let _ = self.backend.seek(to);
+                    }
+                }
+                Action::Previous => {
+                    let _ = self.backend.previous_track();
+                }
+                Action::Next => {
+                    let _ = self.backend.next_track();
+                }
+                Action::FocusSearch => self.focus_search = true,
+                Action::Escape => {
+                    if !self.model.query().is_empty() {
+                        self.model.set_query("");
+                    } else if typing {
+                        ctx.memory_mut(|m| {
+                            if let Some(id) = m.focused() {
+                                m.surrender_focus(id);
+                            }
+                        });
+                    }
+                }
+            }
+            if matches!(act, Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last) {
+                self.scroll_to = self.model.focus();
+            }
         }
     }
 
@@ -168,6 +238,7 @@ impl eframe::App for MusicApp {
         self.main.run_pending();
         self.take_events();
         self.keep_theme(ui.ctx());
+        self.apply_keys(ui.ctx());
         let tokens = self.theme.map(|(t, _)| t).expect("kept above");
         let current = self.player.as_ref().and_then(|p| p.current);
         let offset = self.args.autoscroll.then(|| {
@@ -213,7 +284,8 @@ impl eframe::App for MusicApp {
                 }
             }
             None => {
-                let out = crate::ui::songs::show(ui, &mut self.model, &tokens, current, None, offset);
+                self.page_rows = ((ui.available_height() / tokens.row_height) as usize).saturating_sub(2).max(1);
+                let out = crate::ui::songs::show(ui, &mut self.model, &tokens, current, self.scroll_to.take(), offset);
                 if let Some((ids, start)) = out.play {
                     let _ = self.backend.play_context(ids, start);
                 }
