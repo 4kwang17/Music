@@ -13,6 +13,7 @@ mod frost;
 mod instance;
 mod keys;
 mod model;
+mod nowplaying;
 mod perf;
 mod place;
 mod theme;
@@ -41,6 +42,8 @@ pub struct Args {
     pub shot: Option<PathBuf>,
     /// Play the library from its first song once it's loaded (checking and measuring).
     pub play: bool,
+    /// Open the full-window lyrics at start (checking how it looks).
+    pub view: bool,
 }
 
 fn args() -> Args {
@@ -53,6 +56,7 @@ fn args() -> Args {
             "--data" => args.data = it.next().map(PathBuf::from),
             "--shot" => args.shot = it.next().map(PathBuf::from),
             "--play" => args.play = true,
+            "--view" => args.view = true,
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

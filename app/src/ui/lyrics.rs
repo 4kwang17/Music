@@ -1,0 +1,137 @@
+//! A song's lyrics as lines (the panel's Lyrics tab and the full view): the
+//! sung line marked, the list keeping it in view unless the person scrolled,
+//! a click on a line seeks there; else the message and its button.
+
+use std::time::Instant;
+
+use eframe::egui::{self, RichText};
+use music_backend::view::lyrics::sung_index;
+
+use crate::nowplaying::{Follow, LyricsShown};
+use crate::theme::Tokens;
+
+/// One list's own state: what it follows, and the line it last showed as sung.
+#[derive(Default)]
+pub struct Lines {
+    pub follow: Follow,
+    /// The lyrics (whose, which state) and the line last scrolled to; `None`: scroll again.
+    scrolled: Option<(u32, String, Option<usize>)>,
+}
+
+impl Lines {
+    /// Where to scroll for these lyrics (`key`: whose they are) with line `sung`, if anywhere:
+    /// to the sung line when it changes, and to the sung line (or the first) when the lyrics are
+    /// new or were just shown again (lyrics.js render and recenter).
+    pub fn scroll_target(&mut self, key: (u32, &str), sung: Option<usize>) -> Option<usize> {
+        let now = (key.0, key.1.to_string(), sung);
+        if self.scrolled.as_ref() == Some(&now) {
+            return None;
+        }
+        self.scrolled = Some(now);
+        Some(sung.unwrap_or(0))
+    }
+
+    /// The list was just shown again (the view opened, the Lyrics tab chosen): put the sung line in view.
+    pub fn recenter(&mut self) {
+        self.scrolled = None;
+    }
+}
+
+/// What the person did in the lyrics.
+#[derive(Default)]
+pub struct Output {
+    pub seek: Option<u64>,
+    pub find: bool,
+    pub retry: bool,
+    pub settings: bool,
+}
+
+/// How big the words are: the panel's or the view's.
+pub struct Size {
+    pub text: f32,
+    pub gap: f32,
+}
+
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0 };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0 };
+
+pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
+    let mut out = Output::default();
+    if let Some(message) = shown.message() {
+        ui.vertical_centered(|ui| {
+            ui.add_space(24.0);
+            ui.label(RichText::new(message).color(t.muted).size(size.text * 0.9));
+            ui.add_space(10.0);
+            if let LyricsShown::Ready(dto) = shown {
+                match dto.state {
+                    "none" => out.find = ui.button("Find lyrics…").clicked(),
+                    "unreachable" => out.retry = ui.button("Retry").clicked(),
+                    "off" => out.settings = ui.link("Settings").clicked(),
+                    _ => {}
+                }
+            }
+        });
+        return out;
+    }
+    let now = Instant::now();
+    // Each song's lyrics have their own scroll position, starting at the top.
+    let key = match shown {
+        LyricsShown::Ready(dto) => (dto.track_id, dto.state),
+        _ => (0, ""),
+    };
+    egui::ScrollArea::vertical().id_salt((id, key.0, key.1)).auto_shrink([false, false]).show(ui, |ui| {
+        if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.smooth_scroll_delta.y != 0.0) {
+            state.follow.scrolled(now);
+        }
+        let lines = shown.lines();
+        if lines.is_empty() {
+            // Plain lyrics: the words, then that they aren't synced.
+            if let LyricsShown::Ready(dto) = shown {
+                ui.label(RichText::new(&dto.text).color(t.text).size(size.text));
+                ui.add_space(size.gap);
+                ui.label(RichText::new("Not synced").color(t.muted).size(12.5));
+            }
+        } else {
+            let sung = sung_index(lines, position_ms);
+            let target = state.scroll_target(key, sung).filter(|_| state.follow.follows(now));
+            for (i, line) in lines.iter().enumerate() {
+                let is_sung = Some(i) == sung;
+                let color = if is_sung { t.text } else { t.text.gamma_multiply(0.4) };
+                let text = RichText::new(if line.text.is_empty() { "♪" } else { &line.text }).color(color).size(size.text);
+                let text = if is_sung { text.strong() } else { text };
+                let response = ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
+                if response.clicked() {
+                    state.follow.resume();
+                    out.seek = Some(line.at_ms);
+                }
+                if target == Some(i) {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
+                ui.add_space(size.gap);
+            }
+        }
+        if let Some(credit) = shown.credit() {
+            ui.add_space(size.gap);
+            ui.label(RichText::new(credit).color(t.muted).size(12.0));
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_lyrics_and_a_new_line_scroll_and_nothing_else_does() {
+        let mut lines = Lines::default();
+        assert_eq!(lines.scroll_target((1, "synced"), None), Some(0), "new lyrics start at the top (no line sung yet)");
+        assert_eq!(lines.scroll_target((1, "synced"), None), None);
+        assert_eq!(lines.scroll_target((1, "synced"), Some(3)), Some(3), "a new sung line");
+        assert_eq!(lines.scroll_target((1, "synced"), Some(3)), None);
+        assert_eq!(lines.scroll_target((2, "synced"), Some(3)), Some(3), "another song's lyrics, even on the same line number");
+        lines.recenter();
+        assert_eq!(lines.scroll_target((2, "synced"), Some(3)), Some(3), "shown again: back to the sung line");
+        assert_eq!(lines.scroll_target((2, "plain"), None), Some(0), "plain lyrics start at the top");
+    }
+}

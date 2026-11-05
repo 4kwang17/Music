@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Collapse and More: phase 4
 pub enum Icon {
     Folder,
     Settings,
@@ -16,11 +17,21 @@ pub enum Icon {
     RepeatOne,
     Volume,
     Mute,
+    Note,
+    Expand,
+    Collapse,
+    Close,
+    More,
+    TabSongs,
+    TabAlbums,
+    TabArtists,
+    TabGenres,
+    TabPlaylists,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 11] = [
+    pub const ALL: [Icon; 21] = [
         Icon::Folder,
         Icon::Settings,
         Icon::Play,
@@ -32,6 +43,16 @@ impl Icon {
         Icon::RepeatOne,
         Icon::Volume,
         Icon::Mute,
+        Icon::Note,
+        Icon::Expand,
+        Icon::Collapse,
+        Icon::Close,
+        Icon::More,
+        Icon::TabSongs,
+        Icon::TabAlbums,
+        Icon::TabArtists,
+        Icon::TabGenres,
+        Icon::TabPlaylists,
     ];
 }
 
@@ -90,6 +111,28 @@ pub fn shapes(icon: Icon, rect: Rect, color: Color32) -> Vec<Shape> {
             }
             shapes
         }
+        Icon::Note | Icon::TabSongs => vec![
+            line(&[(9.0, 17.5), (9.0, 7.0), (19.0, 5.0), (19.0, 15.5)]),
+            Shape::circle_stroke(at(6.8, 17.5), 2.2 * k, stroke),
+            Shape::circle_stroke(at(16.8, 15.5), 2.2 * k, stroke),
+        ],
+        Icon::Expand => vec![line(&[(14.0, 5.0), (19.0, 5.0), (19.0, 10.0)]), line(&[(10.0, 19.0), (5.0, 19.0), (5.0, 14.0)]), line(&[(19.0, 5.0), (13.0, 11.0)]), line(&[(5.0, 19.0), (11.0, 13.0)])],
+        Icon::Collapse => vec![line(&[(5.0, 14.0), (10.0, 14.0), (10.0, 19.0)]), line(&[(19.0, 10.0), (14.0, 10.0), (14.0, 5.0)]), line(&[(10.0, 14.0), (4.0, 20.0)]), line(&[(14.0, 10.0), (20.0, 4.0)])],
+        Icon::Close => vec![line(&[(7.0, 7.0), (17.0, 17.0)]), line(&[(17.0, 7.0), (7.0, 17.0)])],
+        Icon::More => [5.5, 12.0, 18.5].iter().map(|&x| Shape::circle_filled(at(x, 12.0), 1.6 * k, color)).collect(),
+        Icon::TabAlbums => vec![
+            Shape::rect_stroke(Rect::from_min_max(at(3.5, 3.5), at(20.5, 20.5)), 3.0 * k, stroke, egui::StrokeKind::Middle),
+            Shape::circle_stroke(at(12.0, 12.0), 3.5 * k, stroke),
+        ],
+        Icon::TabArtists => vec![Shape::circle_stroke(at(12.0, 8.5), 4.0 * k, stroke), line(&arc((4.5, 20.0), (12.0, 7.5), (19.5, 20.0)))],
+        Icon::TabGenres => vec![closed(&[(3.5, 12.5), (3.5, 4.5), (4.5, 3.5), (12.5, 3.5), (20.5, 11.5), (11.5, 20.5)]), Shape::circle_stroke(at(8.0, 8.0), 1.5 * k, stroke)],
+        Icon::TabPlaylists => vec![
+            line(&[(4.0, 6.5), (15.0, 6.5)]),
+            line(&[(4.0, 11.5), (15.0, 11.5)]),
+            line(&[(4.0, 16.5), (11.0, 16.5)]),
+            line(&[(18.0, 9.0), (18.0, 17.0)]),
+            Shape::circle_stroke(at(16.3, 17.3), 1.8 * k, stroke),
+        ],
         Icon::Volume | Icon::Mute => {
             let mut shapes = vec![closed(&[(4.0, 9.5), (7.5, 9.5), (12.0, 5.5), (12.0, 18.5), (7.5, 14.5), (4.0, 14.5)])];
             if icon == Icon::Volume {

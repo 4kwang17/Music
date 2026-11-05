@@ -22,6 +22,8 @@ pub enum Action {
     FocusSearch,
     /// Clear the search (or leave the field).
     Escape,
+    /// L: open or close the full-window lyrics.
+    LyricsView,
 }
 
 /// The action for `key` with `mods` (`mods.command` is Ctrl, or ⌘ on a Mac); `typing` while a
@@ -48,10 +50,20 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
         Key::ArrowDown if !mods.alt => Action::Move(1),
         Key::PageUp => Action::Page(-1),
         Key::PageDown => Action::Page(1),
+        Key::L if !command && !mods.alt => Action::LyricsView,
         Key::Home => Action::First,
         Key::End => Action::Last,
         _ => return None,
     })
+}
+
+/// Whether `action` applies while the full-window lyrics cover the library: playback keys do,
+/// the list's keys don't (the list is hidden; Enter would replace what's playing from it).
+pub fn applies_in_view(action: Action) -> bool {
+    !matches!(
+        action,
+        Action::PlaySelected | Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last | Action::SelectAll | Action::FocusSearch
+    )
 }
 
 /// What has the keyboard: a text field, another widget (Tab moved there), or nothing.
@@ -128,5 +140,23 @@ mod tests {
         let mut text = String::new();
         assert_eq!(focus_after(|ui| { ui.text_edit_singleline(&mut text).request_focus(); }), KeyFocus::Text);
         assert_eq!(focus_after(|ui| { let _ = ui.button("x"); }), KeyFocus::Nothing);
+    }
+
+    #[test]
+    fn l_toggles_the_lyrics_view_and_esc_closes_it_first() {
+        assert_eq!(action(Key::L, NONE, false), Some(Action::LyricsView));
+        assert_eq!(action(Key::L, NONE, true), None, "typing an l");
+        assert_eq!(action(Key::L, COMMAND, false), None);
+        assert_eq!(action(Key::L, Modifiers::ALT, false), None);
+    }
+
+    #[test]
+    fn the_hidden_list_ignores_its_keys_while_the_view_is_open() {
+        for action in [Action::PlaySelected, Action::Move(1), Action::Extend(-1), Action::Page(1), Action::First, Action::Last, Action::SelectAll, Action::FocusSearch] {
+            assert!(!applies_in_view(action), "{action:?}");
+        }
+        for action in [Action::PlayPause, Action::Seek(5000), Action::Previous, Action::Next, Action::Escape, Action::LyricsView] {
+            assert!(applies_in_view(action), "{action:?}");
+        }
     }
 }

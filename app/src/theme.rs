@@ -24,11 +24,81 @@ pub struct Tokens {
     pub radius: f32,
     pub radius_large: f32,
     pub row_height: f32,
+    /// How the window is laid out.
+    pub shape: Shape,
+    /// The frosted panes, for looks made of glass.
+    pub glass: Option<Glass>,
+}
+
+/// How a look lays the window out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// The top bar, the library and the panel side by side, the player bar along the bottom.
+    Standard,
+    /// Windows floating over the backdrop on wide windows (Glass): a tab pill on the left, the
+    /// library and the panel as rounded panes, the player as a pill under them.
+    Floating,
+}
+
+/// A glass look's panes over the blurred cover (glass.css).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// A pane's see-through fill.
+    pub pane: Color32,
+    /// Its rim.
+    pub edge: Color32,
+    /// Over the blurred cover, so text stays readable over any cover.
+    pub veil: Color32,
+    /// Behind everything, where there's no cover: top-left, middle, bottom-right.
+    pub gradient: [Color32; 3],
 }
 
 /// The tokens of `look` in light or dark, with `accent` (its own when `Accent::Own`).
 pub fn tokens(look: Look, dark: bool, accent: Accent) -> Tokens {
-    let _ = look; // every look is Material Grey's until phase 5
+    match look {
+        Look::Glass => glass(dark, accent),
+        // Every other look is Material Grey's until phase 5.
+        _ => material(dark, accent),
+    }
+}
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8)
+}
+
+/// Glass: floating frosted windows over the playing song's cover (looks/glass.css).
+fn glass(dark: bool, accent: Accent) -> Tokens {
+    let c = |light: u32, dark_value: u32| hex(if dark { dark_value } else { light });
+    let surface = c(0xf7f8fb, 0x1b1e27);
+    let (accent, on_accent) = accent_colors(accent, dark).unwrap_or((c(0x4a55c8, 0xa8b1ff), c(0xffffff, 0x14163a)));
+    let select_alpha = if dark { 0.18 } else { 0.14 };
+    let glass = if dark {
+        Glass { pane: rgba(27, 30, 39, 0.58), edge: rgba(255, 255, 255, 0.08), veil: rgba(10, 11, 16, 0.75), gradient: [hex(0x283070), hex(0x11131a), hex(0x4a2342)] }
+    } else {
+        Glass { pane: rgba(255, 255, 255, 0.6), edge: rgba(255, 255, 255, 0.7), veil: rgba(246, 247, 251, 0.78), gradient: [hex(0xc3cbff), hex(0xe9ecf4), hex(0xf4d3e6)] }
+    };
+    Tokens {
+        bg: c(0xe9ecf4, 0x11131a),
+        surface,
+        raised: c(0xeceff6, 0x242834),
+        line: c(0xd9deea, 0x2e3342),
+        text: c(0x14161c, 0xf4f6fb),
+        muted: c(0x4b5261, 0xb3bacb),
+        accent,
+        on_accent,
+        select: rgba(accent.r(), accent.g(), accent.b(), select_alpha),
+        container: mix(accent, 0.16, surface),
+        radius_small: 8.0,
+        radius: 10.0,
+        radius_large: 14.0,
+        row_height: 32.0,
+        shape: Shape::Floating,
+        glass: Some(glass),
+    }
+}
+
+/// Material Grey (looks/material.css).
+fn material(dark: bool, accent: Accent) -> Tokens {
     let c = |light: u32, dark_value: u32| hex(if dark { dark_value } else { light });
     let (look_accent, look_on_accent) = (c(0x5d5f5f, 0xc6c6c7), c(0xffffff, 0x2f3131));
     let surface = c(0xf3f3f3, 0x1f1f1f);
@@ -49,6 +119,8 @@ pub fn tokens(look: Look, dark: bool, accent: Accent) -> Tokens {
         radius: 12.0,
         radius_large: 16.0,
         row_height: 32.0,
+        shape: Shape::Standard,
+        glass: None,
     }
 }
 
@@ -161,5 +233,28 @@ mod tests {
         assert!(!is_dark(ColorMode::System, None));
         assert!(is_dark(ColorMode::Dark, None));
         assert!(!is_dark(ColorMode::Light, Some(egui::Theme::Dark)));
+    }
+
+    #[test]
+    fn glass_tokens_match_the_css() {
+        let rgba = |r, g, b, a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8);
+        let light = tokens(Look::Glass, false, Accent::Own);
+        assert_eq!((light.bg, light.surface, light.text, light.muted, light.accent), (hex(0xe9ecf4), hex(0xf7f8fb), hex(0x14161c), hex(0x4b5261), hex(0x4a55c8)));
+        assert_eq!((light.radius_small, light.radius, light.radius_large), (8.0, 10.0, 14.0));
+        let glass = light.glass.expect("Glass has glass");
+        assert_eq!((glass.pane, glass.edge, glass.veil), (rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.7), rgba(246, 247, 251, 0.78)));
+        assert_eq!(glass.gradient, [hex(0xc3cbff), hex(0xe9ecf4), hex(0xf4d3e6)]);
+        let dark = tokens(Look::Glass, true, Accent::Own);
+        assert_eq!((dark.bg, dark.surface, dark.text, dark.accent, dark.on_accent), (hex(0x11131a), hex(0x1b1e27), hex(0xf4f6fb), hex(0xa8b1ff), hex(0x14163a)));
+        let glass = dark.glass.unwrap();
+        assert_eq!((glass.pane, glass.edge, glass.veil), (rgba(27, 30, 39, 0.58), rgba(255, 255, 255, 0.08), rgba(10, 11, 16, 0.75)));
+        assert_eq!(dark.select.a(), (0.18_f32 * 255.0).round() as u8, "Glass's dark select is 18%");
+    }
+
+    #[test]
+    fn glass_floats_and_material_doesnt() {
+        assert_eq!(tokens(Look::Glass, false, Accent::Own).shape, Shape::Floating);
+        assert_eq!(tokens(Look::Material, false, Accent::Own).shape, Shape::Standard);
+        assert!(tokens(Look::Material, true, Accent::Own).glass.is_none());
     }
 }

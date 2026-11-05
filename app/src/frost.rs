@@ -1,8 +1,6 @@
 //! Frosted glass without a GPU pass: the playing song's cover, blurred once
 //! on the CPU from a small copy (nothing moves, so it's done again only when
-//! the cover or the window's size changes), drawn behind see-through panels.
-//! `MUSIC_FROST=1` turns it on, to check it on each system before the Glass
-//! look uses it (phase 3).
+//! the cover changes), drawn behind the Glass look's panes and the lyrics view.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -72,11 +70,6 @@ fn box_pass(image: &RgbaImage, radius: u32, across: bool) -> RgbaImage {
         let n = (2 * r + 1) as u32;
         image::Rgba(sum.map(|total| ((total + n / 2) / n) as u8))
     })
-}
-
-/// Whether `MUSIC_FROST=1` asks for the frosted check.
-pub fn on() -> bool {
-    std::env::var("MUSIC_FROST").is_ok_and(|v| v == "1")
 }
 
 /// The backdrop: the playing song's cover, blurred, as a texture; made off the UI thread.
