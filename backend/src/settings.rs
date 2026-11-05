@@ -32,6 +32,9 @@ pub struct Settings {
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
+    /// The window's size and place, as the egui app left it (its own; the Tauri app keeps its own).
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
 }
 
 impl Default for Settings {
@@ -48,8 +51,20 @@ impl Default for Settings {
             lyrics_netease: true,
             lyrics_files: true,
             language: Language::System,
+            window: None,
         }
     }
+}
+
+/// A window's inner size, and its outer position where the system gives one (not Wayland).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub width: f32,
+    pub height: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
 }
 
 /// The language names show in: Windows' own, or one chosen.
@@ -456,6 +471,7 @@ mod tests {
             lyrics_netease: false,
             lyrics_files: false,
             language: Language::Jp,
+            window: Some(WindowPlace { width: 1000.0, height: 640.0, x: Some(5.0), y: None }),
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
@@ -536,5 +552,19 @@ mod tests {
         );
         let characters = [Character::Megumin, Character::Aqua, Character::Darkness];
         assert_eq!(ids(characters.iter().map(|v| serde_json::to_value(v).unwrap()).collect()), ["megumin", "aqua", "darkness"]);
+    }
+
+    #[test]
+    fn the_window_place_round_trips_and_old_files_open() {
+        let old: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert_eq!(old.window, None);
+        let sized: Settings = serde_json::from_str(r#"{"window":{"width":1000,"height":700}}"#).unwrap();
+        assert_eq!(sized.window, Some(WindowPlace { width: 1000.0, height: 700.0, x: None, y: None }));
+        let placed = Settings { window: Some(WindowPlace { width: 900.0, height: 600.0, x: Some(10.0), y: Some(20.0) }), ..Settings::default() };
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&placed).unwrap()).unwrap();
+        assert_eq!(again.window, placed.window);
+        assert!(!serde_json::to_string(&Settings::default()).unwrap().contains("window"), "left out until set");
+        let broken: Settings = serde_json::from_str(r#"{"window":"big","volume":0.4}"#).unwrap();
+        assert_eq!((broken.window, broken.volume), (None, 0.4), "a broken value doesn't lose the rest");
     }
 }

@@ -155,6 +155,7 @@ The app isn't signed with a paid developer certificate, so your computer warns y
 |---|---|
 | Run the desktop app | `cargo run -p music-desktop`, or add `-- <music folder>` for another folder |
 | Run the terminal player | `cargo run -p music-player`, or add `-- <music folder>` for another folder |
+| Run the new egui app (a preview: the Songs tab only) | `cargo run --release -p music-app`, or add `-- <music folder>` |
 | Run all tests | `cargo test --workspace` |
 | Play through the real sound device in a test | `cargo test -p music-core -- --ignored` |
 | Make a small tagged test library | `cargo run -p music-core --example make_test_library --features test-util -- <folder>` |
@@ -166,6 +167,8 @@ The project is a Cargo workspace:
 - `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists and
   photos. It doesn't depend on Tauri: a UI starts it, calls its methods
   (`src/api/`) and listens to its events (`src/events.rs`).
+- `app/`: the new egui app (`music-app`), which will replace the Tauri app on every system. It
+  uses the backend directly; the logic the web UI had in JavaScript is in `backend/src/view/`.
 - `desktop/`: the Tauri app: `src/` wraps the backend's methods as commands and sends its events to
   the window; the interface is plain HTML, CSS and JavaScript in `ui/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so

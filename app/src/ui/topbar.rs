@@ -1,0 +1,62 @@
+//! The top bar: the music folder, the tabs, search, the status line and Settings.
+
+use eframe::egui::{self, RichText};
+
+use crate::model::{Tab, placeholder};
+use crate::ui::icons::{self, Icon};
+use crate::theme::Tokens;
+
+/// What the person did in the top bar this frame.
+#[derive(Default)]
+pub struct Output {
+    pub choose_folder: bool,
+    pub tab: Option<Tab>,
+    /// The search field's text changed to this.
+    pub query: Option<String>,
+}
+
+/// Draw the bar. `focus_search` puts the cursor in the search field (Ctrl/⌘+F).
+pub fn show(ui: &mut egui::Ui, t: &Tokens, folder: Option<&str>, tab: Tab, query: &str, status: &str, focus_search: bool) -> Output {
+    let mut out = Output::default();
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_space(26.0); // the folder icon's place
+        let folder_label = folder.unwrap_or("Choose folder");
+        let folder_button = egui::Button::new(RichText::new(folder_label).color(t.text))
+            .fill(egui::Color32::TRANSPARENT)
+            .corner_radius(t.radius)
+            .min_size(egui::vec2(0.0, 36.0));
+        let response = ui.add(folder_button.right_text("")).on_hover_text("Choose music folder");
+        // The folder icon in front of the name.
+        let icon = egui::Rect::from_center_size(egui::pos2(response.rect.left() - 2.0, response.rect.center().y), egui::vec2(20.0, 20.0));
+        icons::paint(ui.painter(), Icon::Folder, icon, t.text);
+        if response.clicked() {
+            out.choose_folder = true;
+        }
+        ui.add_space(8.0);
+        for each in Tab::ALL {
+            let selected = each == tab;
+            let fill = if selected { t.container } else { egui::Color32::TRANSPARENT };
+            let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(999.0).min_size(egui::vec2(0.0, 32.0));
+            if ui.add(button).clicked() && !selected {
+                out.tab = Some(each);
+            }
+        }
+        ui.add_space(12.0);
+        let mut text = query.to_string();
+        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab)).desired_width(260.0).margin(egui::vec2(12.0, 6.0));
+        let response = ui.add(field);
+        if focus_search {
+            response.request_focus();
+        }
+        if response.changed() {
+            out.query = Some(text);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Settings opens in a later phase; the button keeps its place.
+            icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings (coming in a later version)");
+            ui.label(RichText::new(status).color(t.muted).size(12.5));
+        });
+    });
+    out
+}
