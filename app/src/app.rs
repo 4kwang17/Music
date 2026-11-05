@@ -59,8 +59,6 @@ pub struct MusicApp {
     playback: crate::worker::Worker<Arc<Backend>>,
     /// The playing song's cover, blurred: the lyrics view's background (and Glass's).
     backdrop: crate::frost::Frost,
-    /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
-    frost: bool,
     drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
     autoscroll: f32,
@@ -128,7 +126,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), frost: crate::frost::on(), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -383,6 +381,138 @@ impl MusicApp {
 }
 
 impl MusicApp {
+    /// The top bar: the folder, the tabs (unless a look shows them elsewhere), search, the status line.
+    fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
+        let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
+        let focus = std::mem::take(&mut self.focus_search);
+        let bar = crate::ui::topbar::show(ui, t, self.folder.as_deref(), self.tab, self.model.query(), &status, focus, show_tabs);
+        if bar.choose_folder {
+            self.choose_folder();
+        }
+        if let Some(tab) = bar.tab {
+            self.tab = tab;
+        }
+        if let Some(query) = bar.query {
+            self.search(&query);
+        }
+    }
+
+    fn player_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>) {
+        let line = self.model.player_line(current, self.backend.audio_error.as_deref());
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        let out = crate::ui::player::show(ui, t, &line, self.player.as_ref(), cover, &mut self.drag);
+        self.apply_player(out);
+    }
+
+    /// The library's list (the Songs tab for now), or what it says instead.
+    fn library(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        let empty = match self.tab {
+            Tab::Songs => self.model.empty(),
+            // Albums, Artists, Genres and Playlists come in a later phase.
+            _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
+        };
+        match empty {
+            Some(empty) => {
+                if crate::ui::empty::show(ui, &empty, t) {
+                    match empty.action.as_deref() {
+                        Some("Clear search") => self.search(""),
+                        Some(_) => self.choose_folder(),
+                        None => {}
+                    }
+                }
+            }
+            None => {
+                self.page_rows = ((ui.available_height() / t.row_height) as usize).saturating_sub(2).max(1);
+                let out = crate::ui::songs::show(ui, &mut self.model, t, current, self.scroll_to.take(), offset);
+                if let Some((ids, start)) = out.play {
+                    self.play_list(ids, start);
+                }
+            }
+        }
+    }
+
+    /// The shared layout: the top bar, the player bar along the bottom, the panel on the right
+    /// (on windows wide enough for it), the library in the middle. `fills` are the bars' and panes'.
+    fn standard(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, fills: (egui::Color32, egui::Color32), current: Option<music_core::TrackId>, offset: Option<f32>) {
+        let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(10, 0)));
+        top.show(ui, |ui| self.top_bar(ui, t, true));
+        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
+        bottom.show(ui, |ui| self.player_bar(ui, t, current));
+        // The now-playing panel, on windows wide enough for it (styles.css: 980 points).
+        if ui.ctx().viewport_rect().width() >= 980.0 {
+            let right = egui::Panel::right("panel").exact_size(320.0).resizable(false).frame(egui::Frame::new().fill(fills.1));
+            right.show(ui, |ui| self.panel(ui, t, current));
+        }
+        let central = egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(12, 4)));
+        central.show(ui, |ui| self.library(ui, t, current, offset));
+    }
+
+    /// Glass on a wide window (glass.css, min-width 981px): a tab pill on the left, the library and
+    /// the panel as rounded frosted windows, the player as a pill under them.
+    fn floating(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, glass: &crate::theme::Glass, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let area = ui.max_rect();
+            let inner = egui::Rect::from_min_max(area.min + egui::vec2(22.0, 22.0), area.max - egui::vec2(22.0, 14.0));
+            let (gap, tabs_w, panel_w, player_h) = (18.0, 76.0, 340.0, 84.0);
+            let content = egui::Rect::from_min_max(inner.min, egui::pos2(inner.right(), inner.bottom() - player_h - gap));
+            let panel = egui::Rect::from_min_max(egui::pos2(content.right() - panel_w, content.top()), content.max);
+            let library = egui::Rect::from_min_max(egui::pos2(content.left() + tabs_w + gap, content.top()), egui::pos2(panel.left() - gap, content.bottom()));
+            let pane = |ui: &mut egui::Ui, rect: egui::Rect, radius: f32| {
+                ui.painter().rect(rect, radius, glass.pane, egui::Stroke::new(1.0, glass.edge), egui::StrokeKind::Inside);
+            };
+            // The library window, with its own bar (folder, search, status) at the top.
+            pane(ui, library, 28.0);
+            let bar = egui::Rect::from_min_size(library.min, egui::vec2(library.width(), 56.0));
+            ui.painter().rect_filled(bar, egui::CornerRadius { nw: 28, ne: 28, sw: 0, se: 0 }, t.surface.gamma_multiply(0.3));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(16.0, 0.0))));
+            self.top_bar(&mut bar_ui, t, false);
+            let list = egui::Rect::from_min_max(egui::pos2(library.left() + 14.0, bar.bottom() + 4.0), library.max - egui::vec2(14.0, 14.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
+            // The now-playing window.
+            pane(ui, panel, 28.0);
+            let mut panel_ui = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink2(egui::vec2(4.0, 6.0))));
+            panel_ui.set_clip_rect(panel.shrink(2.0));
+            self.panel(&mut panel_ui, t, current);
+            // The tab pill, floating left, a little above the middle.
+            self.tab_pill(ui, t, glass, egui::pos2(content.left(), content.center().y - 49.0));
+            // The ornament: the controls on a pill under the windows.
+            let player_w = (panel.right() - library.left()).min(760.0);
+            let center_x = (library.left() + panel.right()) / 2.0;
+            let player = egui::Rect::from_center_size(egui::pos2(center_x, inner.bottom() - player_h / 2.0), egui::vec2(player_w, player_h));
+            pane(ui, player, 999.0);
+            let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(player.shrink2(egui::vec2(20.0, 6.0))));
+            self.player_bar(&mut player_ui, t, current);
+        });
+    }
+
+    /// Glass's tabs: a vertical pill of icons with their names, centred on `center_left`'s height.
+    fn tab_pill(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, glass: &crate::theme::Glass, center_left: egui::Pos2) {
+        use crate::ui::icons::{self, Icon};
+        let (button, gap) = (egui::vec2(64.0, 56.0), 6.0);
+        let height = 5.0 * button.y + 4.0 * gap + 20.0;
+        let pill = egui::Rect::from_min_size(egui::pos2(center_left.x, center_left.y - height / 2.0), egui::vec2(76.0, height));
+        ui.painter().rect(pill, 38.0, glass.pane, egui::Stroke::new(1.0, glass.edge), egui::StrokeKind::Inside);
+        let icons = [Icon::TabSongs, Icon::TabAlbums, Icon::TabArtists, Icon::TabGenres, Icon::TabPlaylists];
+        for (i, (tab, icon)) in Tab::ALL.into_iter().zip(icons).enumerate() {
+            let rect = egui::Rect::from_min_size(pill.min + egui::vec2(6.0, 10.0 + i as f32 * (button.y + gap)), button);
+            let response = ui.interact(rect, ui.scope_id().with(("tab", i)), egui::Sense::click());
+            if tab == self.tab {
+                ui.painter().rect_filled(rect, 22.0, t.surface.gamma_multiply(0.75));
+            } else if response.hovered() {
+                ui.painter().rect_filled(rect, 22.0, t.container.gamma_multiply(0.6));
+            }
+            let picture = egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 20.0), egui::vec2(22.0, 22.0));
+            icons::paint(ui.painter(), icon, picture, t.text);
+            let label = rect.center_bottom() - egui::vec2(0.0, 10.0);
+            ui.painter().text(label, egui::Align2::CENTER_CENTER, tab.label(), egui::FontId::proportional(10.5), t.text);
+            if response.clicked() {
+                self.tab = tab;
+            }
+        }
+    }
+
     /// The toast and the perf numbers, over everything.
     fn draw_overlays(&mut self, ui: &mut egui::Ui, tokens: &crate::theme::Tokens) {
         if let Some((text, until)) = &self.toast {
@@ -486,87 +616,41 @@ impl eframe::App for MusicApp {
             ui.ctx().request_repaint();
             self.autoscroll
         });
-        // Frosted: the blurred cover fills the window and the panels let it show through.
+        let viewport = ui.ctx().viewport_rect();
+        // Behind everything: Glass's gradient and the playing cover, blurred, under its veil (also
+        // the lyrics view's background).
+        let wants_cover = tokens.glass.is_some() || self.view_open;
+        let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
-        if self.frost {
-            let rect = ui.ctx().viewport_rect();
-            if let Some(texture) = self.backdrop.backdrop(ui.ctx(), &self.backend, current) {
-                let uv = cover_uv(texture.size_vec2(), rect.size());
-                ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
-                fills = (tokens.bg.gamma_multiply(0.55), tokens.surface.gamma_multiply(0.6));
+        if let Some(glass) = tokens.glass {
+            paint_gradient(ui.painter(), viewport, glass.gradient);
+            if let Some(texture) = &cover_backdrop {
+                ui.painter().image(texture.id(), viewport, cover_uv(texture.size_vec2(), viewport.size()), egui::Color32::WHITE);
+                ui.painter().rect_filled(viewport, 0.0, glass.veil);
             }
+            fills = (egui::Color32::TRANSPARENT, glass.pane);
         }
         if self.view_open {
-            let line = self.model.player_line(current, self.backend.audio_error.as_deref());
+            let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
+            bottom.show(ui, |ui| self.player_bar(ui, &tokens, current));
             let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
-            let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(tokens.surface).inner_margin(egui::Margin::symmetric(16, 8)));
-            let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover.clone(), &mut self.drag)).inner;
-            self.apply_player(player);
-            let backdrop = self.backdrop.backdrop(ui.ctx(), &self.backend, current);
             let song = current.and_then(|id| self.model.track(id));
             let (title, artist) = song.map_or((String::new(), String::new()), |s| (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into())));
             let position = self.position_now();
             let view = egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
                 let song = crate::ui::view::Song { title: &title, artist: &artist, cover: cover.as_ref() };
-                crate::ui::view::show(ui, &tokens, &song, backdrop.as_ref(), &self.lyrics.shown, position, &mut self.view_lines)
+                crate::ui::view::show(ui, &tokens, &song, cover_backdrop.as_ref(), &self.lyrics.shown, position, &mut self.view_lines)
             });
             let out = view.inner;
             if out.close {
                 self.view_open = false;
             }
             self.apply_lyrics(ui.ctx(), out.lyrics);
-            self.wake_for_next_line(ui.ctx());
-            self.draw_overlays(ui, &tokens);
-            return;
+        } else if let (crate::theme::Shape::Floating, true, Some(glass)) = (tokens.shape, viewport.width() >= 981.0, tokens.glass) {
+            self.floating(ui, &tokens, &glass, current, offset);
+        } else {
+            self.standard(ui, &tokens, fills, current, offset);
         }
-        let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(10, 0)));
-        let bar = top.show(ui, |ui| {
-            let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
-            crate::ui::topbar::show(ui, &tokens, self.folder.as_deref(), self.tab, self.model.query(), &status, std::mem::take(&mut self.focus_search))
-        });
-        let bar = bar.inner;
-        if bar.choose_folder {
-            self.choose_folder();
-        }
-        if let Some(tab) = bar.tab {
-            self.tab = tab;
-        }
-        if let Some(query) = bar.query {
-            self.search(&query);
-        }
-        let line = self.model.player_line(current, self.backend.audio_error.as_deref());
-        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
-        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fills.1).inner_margin(egui::Margin::symmetric(16, 8)));
-        let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover, &mut self.drag)).inner;
-        self.apply_player(player);
-        // The now-playing panel, on windows wide enough for it (styles.css: 980 points).
-        if ui.ctx().viewport_rect().width() >= 980.0 {
-            let right = egui::Panel::right("panel").exact_size(320.0).resizable(false).frame(egui::Frame::new().fill(fills.1));
-            right.show(ui, |ui| self.panel(ui, &tokens, current));
-        }
-        let empty = match self.tab {
-            Tab::Songs => self.model.empty(),
-            // Albums, Artists, Genres and Playlists come in a later phase.
-            _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
-        };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| match empty {
-            Some(empty) => {
-                if crate::ui::empty::show(ui, &empty, &tokens) {
-                    match empty.action.as_deref() {
-                        Some("Clear search") => self.search(""),
-                        Some(_) => self.choose_folder(),
-                        None => {}
-                    }
-                }
-            }
-            None => {
-                self.page_rows = ((ui.available_height() / tokens.row_height) as usize).saturating_sub(2).max(1);
-                let out = crate::ui::songs::show(ui, &mut self.model, &tokens, current, self.scroll_to.take(), offset);
-                if let Some((ids, start)) = out.play {
-                    self.play_list(ids, start);
-                }
-            }
-        });
         self.wake_for_next_line(ui.ctx());
         self.draw_overlays(ui, &tokens);
     }
@@ -634,4 +718,17 @@ pub fn cover_uv(image: egui::Vec2, area: egui::Vec2) -> egui::Rect {
         let h = image_aspect / area_aspect;
         egui::Rect::from_min_max(egui::pos2(0.0, 0.5 - h / 2.0), egui::pos2(1.0, 0.5 + h / 2.0))
     }
+}
+
+/// Glass's background (CSS linear-gradient(135deg, a, b, c)): `a` at the top left, `c` at the
+/// bottom right, `b` across the middle.
+fn paint_gradient(painter: &egui::Painter, rect: egui::Rect, colors: [egui::Color32; 3]) {
+    let mut mesh = egui::Mesh::default();
+    let [a, b, c] = colors;
+    for (pos, color) in [(rect.left_top(), a), (rect.right_top(), b), (rect.right_bottom(), c), (rect.left_bottom(), b)] {
+        mesh.colored_vertex(pos, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
 }

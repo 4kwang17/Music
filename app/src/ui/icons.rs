@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Collapse and More: phase 4
 pub enum Icon {
     Folder,
     Settings,

@@ -16,7 +16,8 @@ pub struct Output {
 }
 
 /// Draw the bar. `focus_search` puts the cursor in the search field (Ctrl/⌘+F).
-pub fn show(ui: &mut egui::Ui, t: &Tokens, folder: Option<&str>, tab: Tab, query: &str, status: &str, focus_search: bool) -> Output {
+/// `show_tabs` false when the look draws the tabs elsewhere (Glass's pill).
+pub fn show(ui: &mut egui::Ui, t: &Tokens, folder: Option<&str>, tab: Tab, query: &str, status: &str, focus_search: bool, show_tabs: bool) -> Output {
     let mut out = Output::default();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -34,7 +35,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, folder: Option<&str>, tab: Tab, query
             out.choose_folder = true;
         }
         ui.add_space(8.0);
-        for each in Tab::ALL {
+        for each in Tab::ALL.into_iter().filter(|_| show_tabs) {
             let selected = each == tab;
             let fill = if selected { t.container } else { egui::Color32::TRANSPARENT };
             let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(999.0).min_size(egui::vec2(0.0, 32.0));

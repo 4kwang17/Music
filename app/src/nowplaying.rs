@@ -18,6 +18,8 @@ pub const FOLLOW_PAUSE: Duration = Duration::from_millis(5000);
 pub enum LyricsShown {
     /// Nothing is playing.
     Nothing,
+    /// Looking for this song's lyrics.
+    #[allow(dead_code)] // which song: read by the tests, shown by nothing yet
     Loading(TrackId),
     Ready(LyricsDto),
 }
