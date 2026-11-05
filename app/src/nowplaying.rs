@@ -135,6 +135,44 @@ impl Follow {
     }
 }
 
+/// A row of Up next (upnext.js).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpNextRow {
+    /// A section's heading; `clear` puts a Clear button on it (the queue's).
+    Section { label: String, clear: bool },
+    /// A song in the person's queue, at `index`.
+    Queue { index: usize, id: TrackId },
+    /// A song that follows from the list playback started in, at `order_index` there.
+    Context { order_index: usize, id: TrackId },
+    Empty(&'static str),
+}
+
+/// The queue, then what follows from the list playback started in (`context_label`).
+pub fn up_next_rows(state: Option<&music_core::PlayerState>, context_label: &str) -> Vec<UpNextRow> {
+    let mut rows = Vec::new();
+    let (queue, up_next) = state.map_or((&[][..], &[][..]), |s| (&s.queue[..], &s.up_next[..]));
+    if !queue.is_empty() {
+        rows.push(UpNextRow::Section { label: "Queue".into(), clear: true });
+        rows.extend(queue.iter().enumerate().map(|(index, &id)| UpNextRow::Queue { index, id }));
+    }
+    if !up_next.is_empty() {
+        rows.push(UpNextRow::Section { label: context_label.into(), clear: false });
+        rows.extend(up_next.iter().map(|u| UpNextRow::Context { order_index: u.order_index, id: u.track }));
+    }
+    if rows.is_empty() {
+        rows.push(UpNextRow::Empty("Right-click a song and choose Play next or Add to queue to line it up here."));
+    }
+    rows
+}
+
+/// Up next's heading for the list playback continues through (main.js searchLabel).
+pub fn context_label(query: &str) -> String {
+    match query.trim() {
+        "" => "Next from Library".into(),
+        query => format!("Next from “{query}”"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +232,52 @@ mod tests {
         follow.scrolled(start);
         follow.resume();
         assert!(follow.follows(start), "a click on a line follows again");
+    }
+
+    fn state(queue: Vec<TrackId>, up_next: Vec<(TrackId, usize)>) -> music_core::PlayerState {
+        music_core::PlayerState {
+            current: Some(1),
+            playing: true,
+            position_ms: 0,
+            duration_ms: None,
+            volume: 0.7,
+            shuffle: false,
+            repeat: music_core::Repeat::Off,
+            queue,
+            up_next: up_next.into_iter().map(|(track, order_index)| music_core::UpNext { track, order_index }).collect(),
+            output: None,
+        }
+    }
+
+    #[test]
+    fn up_next_lists_the_queue_then_the_context() {
+        let rows = up_next_rows(Some(&state(vec![7, 8], vec![(2, 1), (3, 2)])), "Next from Library");
+        assert_eq!(
+            rows,
+            vec![
+                UpNextRow::Section { label: "Queue".into(), clear: true },
+                UpNextRow::Queue { index: 0, id: 7 },
+                UpNextRow::Queue { index: 1, id: 8 },
+                UpNextRow::Section { label: "Next from Library".into(), clear: false },
+                UpNextRow::Context { order_index: 1, id: 2 },
+                UpNextRow::Context { order_index: 2, id: 3 },
+            ]
+        );
+        let only_context = up_next_rows(Some(&state(vec![], vec![(2, 1)])), "Next from “rain”");
+        assert_eq!(only_context[0], UpNextRow::Section { label: "Next from “rain”".into(), clear: false });
+    }
+
+    #[test]
+    fn an_empty_up_next_says_how_to_fill_it() {
+        let empty = UpNextRow::Empty("Right-click a song and choose Play next or Add to queue to line it up here.");
+        assert_eq!(up_next_rows(Some(&state(vec![], vec![])), "Next from Library"), vec![empty.clone()]);
+        assert_eq!(up_next_rows(None, "Next from Library"), vec![empty]);
+    }
+
+    #[test]
+    fn the_context_label_names_the_search() {
+        assert_eq!(context_label(""), "Next from Library");
+        assert_eq!(context_label("  "), "Next from Library");
+        assert_eq!(context_label(" rain "), "Next from “rain”");
     }
 }
