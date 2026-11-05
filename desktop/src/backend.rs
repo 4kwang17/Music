@@ -503,13 +503,13 @@ pub fn apply_aliases(state: &AppState, rows: Vec<Alias>) -> Result<Vec<Alias>, S
 
 /// Keep the person's own lyrics (pasted or from a .lrc file) for the song,
 /// never replaced by lookups.
-pub fn keep_own_lyrics(state: &AppState, track_id: TrackId, text: &str) -> Result<crate::commands::LyricsDto, String> {
+pub fn keep_own_lyrics(state: &AppState, track_id: TrackId, text: &str) -> Result<crate::api::lyrics::LyricsDto, String> {
     let track = track_info(state, track_id).ok_or("That song is no longer in the library")?;
     let lyrics = music_core::lyrics::parse_lrc(text);
     if lyrics == music_core::lyrics::Lyrics::None {
         return Err("Add some lyrics first".into());
     }
-    let dto = crate::commands::lyrics_dto(track_id, &lyrics, Some(&lyrics::Source::Own));
+    let dto = crate::api::lyrics::lyrics_dto(track_id, &lyrics, Some(&lyrics::Source::Own));
     let mut cache = lock(&state.lyrics.cache);
     cache.record(&track.path, lyrics, Some(lyrics::Source::Own), lyrics::Clock::now_ms(&SystemClock), true);
     let _ = cache.save();
