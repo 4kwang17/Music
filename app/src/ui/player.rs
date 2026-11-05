@@ -45,6 +45,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     let console = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
     // Vinyl's plinth: a square red start/stop button, a brushed strip and a pitch fader.
     let plinth = crate::looks::vinyl::in_room(t, ui.ctx()).then(|| crate::looks::vinyl::room(t.dark));
+    // Neon, every width: a round Play (ringed in the club), the playback line in the accent and
+    // the volume as .volume, glowing at night.
+    let neon = (t.look == music_backend::settings::Look::Neon).then(|| crate::looks::neon::colors(t.dark, t.accent));
+    let club = crate::looks::neon::in_club(t, ui.ctx());
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
@@ -86,7 +90,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if console.is_some() {
                     return;
                 }
-                let row = 5.0 * 36.0 + 48.0 + 4.0 * 8.0;
+                let play_width = if neon.is_some() { 42.0 + 8.0 } else { 48.0 };
+                let row = 5.0 * 36.0 + play_width + 4.0 * 8.0;
                 ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let shuffle = state.is_some_and(|s| s.shuffle);
@@ -101,6 +106,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                     if crate::looks::vinyl::play_button(ui, playing).clicked() {
                         out.toggle_play = true;
                     }
+                } else if neon.is_some() {
+                    // .play-button's margin: 6 more either side than the transport's gap of 6.
+                    ui.add_space(4.0);
+                    if crate::looks::neon::play_button(ui, t, playing, club) {
+                        out.toggle_play = true;
+                    }
+                    ui.add_space(4.0);
                 } else {
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 40.0), egui::Sense::click());
                     ui.painter().rect_filled(rect, 16.0, t.accent);
@@ -128,6 +140,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 let max = duration.unwrap_or(0).max(1) as f64;
                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
                 let response = match (&console, &plinth) {
+                    (None, None) if let Some(c) = &neon => {
+                        let size = egui::vec2(ui.spacing().slider_width, 14.0);
+                        let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
+                        let share = duration.map(|_| (value / max) as f32);
+                        crate::looks::neon::paint_horizon(ui, &response, t, c, share);
+                        response
+                    }
                     (Some(g), _) => {
                         let size = egui::vec2(ui.spacing().slider_width, 18.0);
                         let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 0.0, duration.is_some());
@@ -163,6 +182,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             ui.spacing_mut().slider_width = 96.0;
             let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
             let slider = match (&console, &plinth) {
+                (None, None) if neon.is_some() => {
+                    let mut level = value as f64;
+                    let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
+                    value = level as f32;
+                    crate::looks::neon::paint_volume(ui, response.rect, t, value, !lossless);
+                    response
+                }
                 (Some(g), _) => {
                     let mut level = value as f64;
                     let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(200.0, 28.0), 7.0, !lossless);
@@ -180,7 +206,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 (None, None) => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
             // The desk's and the plinth's faders are drawn dimmed in an enabled ui, so their note shows on hover.
-            let slider = match (lossless, console.is_some() || plinth.is_some()) {
+            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some()) {
                 (true, true) => slider.on_hover_text(full),
                 (true, false) => slider.on_disabled_hover_text(full),
                 _ => slider,

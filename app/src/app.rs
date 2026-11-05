@@ -1262,7 +1262,9 @@ impl eframe::App for MusicApp {
         // Studio's teleprompter stands in a dark room: no cover behind it.
         // Vinyl's lyrics view on the plinth is walnut, with no cover behind it either.
         let room = crate::looks::vinyl::in_room_at(&tokens, viewport.width());
-        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room);
+        // Neon's club is on its wall, the lyrics view too: no cover behind it.
+        let club = crate::looks::neon::in_club_at(&tokens, viewport.width());
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {
@@ -1270,6 +1272,10 @@ impl eframe::App for MusicApp {
             ui.painter().rect_filled(viewport, 0.0, tokens.bg);
             crate::looks::vinyl::paint_grain(ui, viewport, &crate::looks::vinyl::room(tokens.dark));
             fills.0 = egui::Color32::TRANSPARENT;
+        }
+        if club {
+            // The brick wall at night, white tile by day (neon.css body, wide).
+            crate::looks::neon::paint_wall(ui, viewport, tokens.dark);
         }
         if let Some(glass) = tokens.glass {
             paint_gradient(ui.painter(), viewport, glass.gradient);

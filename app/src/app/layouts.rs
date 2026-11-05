@@ -17,6 +17,7 @@ impl MusicApp {
             (Look::Glass, Some(glass)) if width >= 981.0 => self.floating(ui, t, &glass, current, offset),
             (Look::Studio, _) if crate::looks::studio::on_desk_at(t, width) => self.desk(ui, t, current, offset),
             (Look::Vinyl, _) if crate::looks::vinyl::in_room_at(t, width) => self.room(ui, t, current, offset),
+            (Look::Neon, _) if crate::looks::neon::in_club_at(t, width) => self.club(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -67,8 +68,73 @@ impl MusicApp {
             });
             return;
         }
+        if crate::looks::neon::in_club(t, ui.ctx()) {
+            use crate::looks::neon;
+            let c = neon::colors(t.dark, t.accent);
+            let chrome = neon::chrome_tokens(t, &c);
+            let bottom = egui::Panel::bottom("player").exact_size(neon::CONSOLE).frame(egui::Frame::new());
+            bottom.show(ui, |ui| {
+                let pill = neon::console(ui.max_rect());
+                neon::paint_chrome(ui, pill, &c, t.dark);
+                let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill.shrink2(egui::vec2(36.0, 5.0))));
+                // A button hovered on the chrome lights up (.icon-button:hover, --raised).
+                player_ui.visuals_mut().widgets.hovered.bg_fill = chrome.raised;
+                self.player_bar(&mut player_ui, &chrome, current);
+            });
+            return;
+        }
         let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(16, 8)));
         bottom.show(ui, |ui| self.player_bar(ui, t, current));
+    }
+
+    /// Neon on a wide window (neon.css, min-width 980px): the marquee across the top, the signs
+    /// (the top bar) under it, the jukebox's centred column and the chrome console, on the wall.
+    fn club(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::neon;
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let c = neon::club(ui.max_rect());
+            self.marquee(ui, t, c.marquee, current);
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(c.top.shrink2(egui::vec2(24.0, 6.0))));
+            self.top_bar(&mut bar_ui, t, true);
+            // The jukebox: the surface at 92 %, 14 round at the top.
+            let face = egui::Color32::from_rgba_unmultiplied(t.surface.r(), t.surface.g(), t.surface.b(), 235);
+            ui.painter().rect_filled(c.library, egui::CornerRadius { nw: 14, ne: 14, sw: 14, se: 14 }, face);
+            let list = egui::Rect::from_min_max(c.library.min + egui::vec2(8.0, 4.0), c.library.max - egui::vec2(8.0, 6.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
+        });
+    }
+
+    /// The marquee: the playing cover and its names lit up on the left, Up next (or the lyrics)
+    /// on the right.
+    fn marquee(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, rect: egui::Rect, current: Option<music_core::TrackId>) {
+        use crate::looks::neon;
+        let c = neon::colors(t.dark, t.accent);
+        let m = neon::marquee(rect);
+        neon::paint_marquee(ui.painter(), rect, t, &c);
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        neon::paint_cover(ui, t, m.cover, cover.as_ref());
+        // The cover opens the lyrics view; only its rounded square answers.
+        let response = ui.interact(m.cover, ui.scope_id().with("neon-cover"), egui::Sense::click());
+        let on = |p: Option<egui::Pos2>| p.is_some_and(|p| neon::inside_rounded(m.cover, 10.0, p));
+        if on(response.hover_pos()) {
+            response.clone().on_hover_text("Full-window lyrics (L)");
+        }
+        if response.clicked() && on(response.interact_pointer_pos()) {
+            self.open_view();
+        }
+        let (title, artist, album) = self.panel_names(current);
+        let words = ui.painter().with_clip_rect(m.inner.intersect(ui.clip_rect()));
+        neon::paint_words(&words, t, m.words, current.is_some().then_some(title.as_str()), &artist, &album);
+        let body = egui::Rect::from_min_max(m.upnext.min + egui::vec2(2.0, 0.0), m.upnext.max);
+        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        body_ui.set_clip_rect(body);
+        body_ui.add_space(10.0);
+        let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab);
+        self.apply_panel_top(tabs);
+        self.panel_body(&mut body_ui, t);
     }
 
     /// Studio on a wide window (studio.css, min-width 981px): the meter bridge along the top,

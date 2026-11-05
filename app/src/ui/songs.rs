@@ -45,6 +45,9 @@ pub fn show<R: ListRow>(
     // Vinyl: each song printed like an LP's back cover (vinyl.css .row): its number on the
     // record, the title and the artist, a dotted leader to the length.
     let printed = t.look == music_backend::settings::Look::Vinyl;
+    // Neon: each song a jukebox title strip, 56 tall with 8 under it (neon.css .row).
+    let strips = t.look == music_backend::settings::Look::Neon;
+    let neon_colors = crate::looks::neon::colors(t.dark, t.accent);
     let saved_spacing = ui.spacing().item_spacing;
     if printed {
         // The grid's column gap.
@@ -62,6 +65,12 @@ pub fn show<R: ListRow>(
         let paper = ui.available_rect_before_wrap();
         ui.painter().rect_filled(paper, 0.0, crate::looks::vinyl::room(t.dark).paper);
     }
+    if strips {
+        clicked_header = jukebox_heads(ui, t, &headers, sort);
+        // .tl-scroll's padding above the first strip; the strips 8 apart, one cell each.
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, crate::looks::neon::STRIP_GAP);
+    }
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
@@ -70,7 +79,9 @@ pub fn show<R: ListRow>(
         .sense(egui::Sense::click())
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center));
-    if printed {
+    if strips {
+        table = table.column(Column::remainder());
+    } else if printed {
         // mark, no, the title to the leader, time (vinyl.css grid-template-columns).
         table = table.column(Column::exact(22.0)).column(Column::exact(34.0)).column(Column::remainder().clip(true)).column(Column::exact(52.0));
     } else {
@@ -118,22 +129,28 @@ pub fn show<R: ListRow>(
         }
     };
     let body = |body: egui_extras::TableBody<'_>| {
-        body.rows(t.row_height, rows, |mut row| {
+        // Neon's strips are 56 tall, 8 apart: 64 a row, as the keys and pages count them.
+        let height = if strips { crate::looks::neon::STRIP } else { t.row_height };
+        body.rows(height, rows, |mut row| {
             let r = row.index();
             let Some(song) = model.row(r) else { return };
             let found = song.track_id().is_some();
             let playing = found && current == song.track_id();
             let selected = model.is_selected(r) || playing;
-            // Lanes paint their own background under the clip.
-            row.set_selected(selected && !lanes);
-            if lanes {
+            // Lanes and strips paint their own background.
+            row.set_selected(selected && !lanes && !strips);
+            if lanes || strips {
                 row.set_hovered(false);
             }
             let color = if playing { t.accent } else { t.text };
             let numbers = row_numbers(r, song.track_no());
             let mut slot = None;
             let (mut mark, mut time) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
-            if printed {
+            // The strip's cell: painted once the row knows whether it's hovered.
+            let mut strip_cell = None;
+            if strips {
+                row.col(|ui| strip_cell = Some((ui.max_rect(), ui.painter().clone())));
+            } else if printed {
                 let text = |key| song.sort_text(key).unwrap_or("");
                 let line = Printed { no: &numbers.no, title: text(SortKey::Title), artist: if found { text(SortKey::Artist) } else { "" }, time: format_time(song.duration_ms()), playing, found };
                 print_row(&mut row, t, &line);
@@ -182,6 +199,12 @@ pub fn show<R: ListRow>(
                 });
             }
             let response = row.response();
+            if let Some((rect, painter)) = strip_cell {
+                let text = |key| song.sort_text(key).unwrap_or("");
+                let time = format_time(song.duration_ms());
+                let line = crate::looks::neon::StripLine { index: r, title: text(SortKey::Title), artist: text(SortKey::Artist), time: &time, playing, selected: model.is_selected(r), hovered: response.hovered(), found };
+                crate::looks::neon::paint_strip(&painter, rect, t, &neon_colors, &line);
+            }
             if let Some((painter, index)) = slot {
                 let background = if selected {
                     Some(t.select)
@@ -212,7 +235,7 @@ pub fn show<R: ListRow>(
             }
         });
     };
-    if printed {
+    if printed || strips {
         table.body(body);
     } else {
         table.header(t.row_height, heads).body(body);
@@ -257,6 +280,36 @@ fn printed_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey
             clicked = Some(key);
         }
         x = at.right() + 14.0;
+    }
+    clicked
+}
+
+/// Neon's column heads: the sortable ones in a row, 8 apart, as capitals of the record font in
+/// pills 26 tall; the sorted one and a hovered one in the text colour (neon.css .tl-head). Gives
+/// the one clicked.
+fn jukebox_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey>)], sort: Option<(SortKey, bool)>) -> Option<SortKey> {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+    let mut x = rect.left() + 8.0;
+    let mut clicked = None;
+    for &(label, key) in headers {
+        let Some(key) = key else { continue };
+        let arrow = match sort {
+            Some((s, up)) if s == key => if up { " ▲" } else { " ▼" },
+            _ => "",
+        };
+        let mut job = egui::text::LayoutJob::default();
+        let spaced = egui::TextFormat { font_id: egui::FontId::new(12.5, crate::fonts::record()), color: egui::Color32::PLACEHOLDER, extra_letter_spacing: 1.0, ..Default::default() };
+        job.append(&label.to_uppercase(), 0.0, spaced);
+        job.append(arrow, 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.0), egui::Color32::PLACEHOLDER));
+        let galley = ui.painter().layout_job(job);
+        let pill = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 13.0), egui::vec2(galley.size().x + 20.0, 26.0));
+        let response = ui.interact(pill, ui.scope_id().with(("jukebox-head", label)), egui::Sense::click());
+        let lit = response.hovered() || !arrow.is_empty();
+        ui.painter().galley(egui::pos2(pill.left() + 10.0, pill.center().y - galley.size().y / 2.0), galley, if lit { t.text } else { t.muted });
+        if response.clicked() {
+            clicked = Some(key);
+        }
+        x = pill.right() + 8.0;
     }
     clicked
 }

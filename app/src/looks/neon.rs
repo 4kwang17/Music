@@ -330,6 +330,455 @@ pub fn centred(room: f32, width: f32) -> f32 {
     ((room - width) / 2.0).max(0.0)
 }
 
+/// The tokens on the chrome console (neon.css .player): its own text, dark lines, light raise.
+pub fn chrome_tokens(t: &Tokens, c: &Colors) -> Tokens {
+    Tokens { text: c.on_chrome, muted: c.on_chrome_muted, line: Color32::from_black_alpha(64), raised: Color32::from_white_alpha(64), ..*t }
+}
+
+/// The glow around (`outward`) or inside `rect` with corners `radius` round: rings of `glow`'s
+/// colour fading out from the edge, as one mesh (no blur pass).
+pub fn glow_mesh(rect: Rect, radius: f32, glow: Glow, outward: bool) -> egui::Mesh {
+    const SEGMENTS: usize = 8;
+    let mut mesh = egui::Mesh::default();
+    if glow.blur <= 0.0 {
+        // No blur: the box itself, filled.
+        let outline = contour(rect, radius, SEGMENTS);
+        for p in &outline {
+            mesh.colored_vertex(*p, glow.color);
+        }
+        for i in 1..outline.len() as u32 - 1 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+        return mesh;
+    }
+    let rings = ((glow.blur / 1.5).ceil() as usize).max(2);
+    let step = glow.blur / rings as f32;
+    let per_ring = 4 * (SEGMENTS + 1);
+    for k in 0..=rings {
+        let d = k as f32 * step;
+        let outline = if outward {
+            contour(rect.expand(d), radius + d, SEGMENTS)
+        } else {
+            if d * 2.0 >= rect.width().min(rect.height()) {
+                break;
+            }
+            contour(rect.shrink(d), (radius - d).max(0.0), SEGMENTS)
+        };
+        let color = glow.color.gamma_multiply(falloff(d, glow.blur));
+        for p in outline {
+            mesh.colored_vertex(p, color);
+        }
+        if k > 0 {
+            let (before, now) = (((k - 1) * per_ring) as u32, (k * per_ring) as u32);
+            for i in 0..per_ring as u32 {
+                let j = (i + 1) % per_ring as u32;
+                mesh.add_triangle(before + i, before + j, now + i);
+                mesh.add_triangle(before + j, now + j, now + i);
+            }
+        }
+    }
+    mesh
+}
+
+pub fn paint_glow(painter: &egui::Painter, rect: Rect, radius: f32, glow: Glow, outward: bool) {
+    painter.add(glow_mesh(rect, radius, glow, outward));
+}
+
+/// The glyphs' inked boxes in `galley` drawn at `at`, row by row.
+fn ink(at: Pos2, galley: &egui::Galley) -> Vec<Vec<Rect>> {
+    galley
+        .rows
+        .iter()
+        .map(|row| {
+            row.glyphs
+                .iter()
+                .filter(|g| !g.uv_rect.is_nothing() && g.uv_rect.size.x > 0.0)
+                .map(|g| Rect::from_min_size(at + row.pos.to_vec2() + g.pos.to_vec2() + g.uv_rect.offset, g.uv_rect.size))
+                .collect()
+        })
+        .collect()
+}
+
+/// A text-shadow `0 0 blur color` under `galley` at `at`, standing still: a hair of blur as the
+/// letters drawn again a little off all round; more as a soft box behind each letter.
+pub fn paint_text_glow(painter: &egui::Painter, at: Pos2, galley: &std::sync::Arc<egui::Galley>, glow: Glow) {
+    if glow.blur <= 2.0 {
+        let reach = glow.blur / 2.0;
+        let copies = if glow.blur <= 1.0 { 4 } else { 8 };
+        let color = glow.color.gamma_multiply(if copies == 4 { 0.35 } else { 0.3 });
+        for i in 0..copies {
+            let (sin, cos) = (i as f32 * std::f32::consts::TAU / copies as f32).sin_cos();
+            painter.galley_with_override_text_color(at + vec2(cos, sin) * reach, galley.clone(), color);
+        }
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for row in ink(at, galley) {
+        for b in row {
+            // A letter is mostly air: the wider the blur against the letter, the fainter its glow.
+            let side = b.size().min_elem();
+            let dim = 0.8 * side / (side + glow.blur);
+            mesh.append(glow_mesh(b, 2.0, Glow { color: glow.color.gamma_multiply(dim), ..glow }, true));
+            // The letter's own box, at the edge's strength.
+            mesh.append(glow_mesh(b, 2.0, Glow { color: glow.color.gamma_multiply(dim * falloff(0.0, glow.blur)), blur: 0.0 }, true));
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Words in neon tube letters (--tube-color, --tube-text): lit with a white core and glowing at
+/// night, in the accent with a faint edge by day.
+pub fn paint_tube(painter: &egui::Painter, at: Pos2, galley: std::sync::Arc<egui::Galley>, t: &Tokens) {
+    let layers = tube_text(t.dark, t.accent);
+    for layer in layers.iter().rev() {
+        paint_text_glow(painter, at, &galley, *layer);
+    }
+    painter.galley_with_override_text_color(at, galley, colors(t.dark, t.accent).tube);
+}
+
+/// Words lit in the accent (--glow-text at night).
+pub fn paint_lit(painter: &egui::Painter, at: Pos2, galley: std::sync::Arc<egui::Galley>, t: &Tokens) {
+    if let Some(g) = glow_text(t.dark, t.accent) {
+        paint_text_glow(painter, at, &galley, g);
+    }
+    painter.galley_with_override_text_color(at, galley, t.accent);
+}
+
+/// One line of text cut with … at `width`, in the colour it's drawn with; letters `spacing` apart.
+pub fn line(painter: &egui::Painter, text: &str, font: egui::FontId, spacing: f32, italics: bool, width: f32) -> std::sync::Arc<egui::Galley> {
+    let format = egui::TextFormat { font_id: font, color: Color32::PLACEHOLDER, extra_letter_spacing: spacing, italics, ..Default::default() };
+    let mut job = egui::text::LayoutJob::single_section(text.to_string(), format);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+/// A texture made once and kept: `name`'s `size` pixels from `pixel`.
+fn kept_texture(ctx: &egui::Context, name: &str, size: [usize; 2], options: egui::TextureOptions, pixel: impl Fn(usize, usize) -> Color32) -> egui::TextureHandle {
+    let id = egui::Id::unique(("neon-texture", name));
+    ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let pixels = (0..size[0] * size[1]).map(|i| pixel(i % size[0], i / size[0])).collect();
+        let texture = ctx.load_texture(name, egui::ColorImage::new(size, pixels), options);
+        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+        texture
+    })
+}
+
+/// The wall behind the club (body, the lyrics view): the tile repeated from the window's corner,
+/// from a small texture made once; at night shaded away from the top middle.
+pub fn paint_wall(ui: &egui::Ui, rect: Rect, dark: bool) {
+    const SCALE: f32 = 2.0;
+    let size = tile(dark);
+    let pixels = [(size.x * SCALE) as usize, (size.y * SCALE) as usize];
+    let name = if dark { "neon-brick" } else { "neon-tile" };
+    let texture = kept_texture(ui.ctx(), name, pixels, egui::TextureOptions::LINEAR_REPEAT, |x, y| wall_at(dark, pos2((x as f32 + 0.5) / SCALE, (y as f32 + 0.5) / SCALE)));
+    let uv = Rect::from_min_max(pos2(rect.left() / size.x, rect.top() / size.y), pos2(rect.right() / size.x, rect.bottom() / size.y));
+    ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    if !dark {
+        return;
+    }
+    let (nx, ny) = (24usize, 16usize);
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let p = pos2(rect.left() + rect.width() * i as f32 / nx as f32, rect.top() + rect.height() * j as f32 / ny as f32);
+            mesh.colored_vertex(p, Color32::from_rgba_unmultiplied(4, 2, 6, (shade(rect, p) * 255.0).round() as u8));
+        }
+    }
+    let w = (nx + 1) as u32;
+    for j in 0..ny as u32 {
+        for i in 0..nx as u32 {
+            let a = j * w + i;
+            mesh.add_triangle(a, a + 1, a + w);
+            mesh.add_triangle(a + 1, a + w + 1, a + w);
+        }
+    }
+    ui.painter().add(mesh);
+}
+
+/// The wall's own colour, where a plain colour stands in for it.
+pub fn wall_color(dark: bool) -> Color32 {
+    hex(if dark { 0x291417 } else { 0xffffff })
+}
+
+/// A sign's box (the marquee, the lyrics glass): its glow at night, its see-through face, the
+/// glow inside it, and its coloured border.
+pub fn paint_sign(painter: &egui::Painter, rect: Rect, radius: f32, face: Color32, edge: Color32, glow: Option<Glow>, inset: bool) {
+    if let Some(g) = glow {
+        paint_glow(painter, rect, radius, g, true);
+    }
+    painter.rect_filled(rect, radius, face);
+    if let Some(g) = glow.filter(|_| inset) {
+        paint_glow(painter, rect.shrink(2.0), radius - 2.0, g, false);
+    }
+    painter.rect_stroke(rect, radius, egui::Stroke::new(2.0, edge), egui::StrokeKind::Inside);
+}
+
+/// The marquee: the lit sign across the top (border 2 of the accent at 70 %, 18 round, the
+/// surface at 92 %; glowing outside and in at night) and Up next's edge in it.
+pub fn paint_marquee(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors) {
+    paint_sign(painter, rect, 18.0, faded(t.surface, 0.92), c.marquee_edge, glow(t.dark, t.accent), true);
+    let m = marquee(rect);
+    painter.rect_filled(Rect::from_min_size(m.upnext.min, vec2(2.0, m.upnext.height())), 0.0, c.upnext_edge);
+}
+
+/// The playing cover in the marquee: 10 round, a 3-point ring of the accent and its glow; the
+/// note on the raised colour when there's none.
+pub fn paint_cover(ui: &egui::Ui, t: &Tokens, rect: Rect, cover: Option<&egui::TextureHandle>) {
+    let painter = ui.painter();
+    if let Some(g) = glow(t.dark, t.accent) {
+        paint_glow(painter, rect, 10.0, g, true);
+    }
+    painter.rect_filled(rect.expand(3.0), 13.0, t.accent);
+    match cover {
+        Some(texture) => egui::Image::new(texture).corner_radius(10.0).paint_at(ui, rect),
+        None => {
+            painter.rect_filled(rect, 10.0, t.raised);
+            let note = Rect::from_center_size(rect.center(), vec2(56.0, 56.0));
+            crate::ui::icons::paint(painter, crate::ui::icons::Icon::Note, note, t.muted);
+        }
+    }
+}
+
+/// The marquee's words beside the cover: NOW PLAYING lit in the accent, the title in tube
+/// letters (or SELECT A SONG in dark, unlit tubes when nothing is loaded), the artist, the album.
+pub fn paint_words(painter: &egui::Painter, t: &Tokens, words: Rect, title: Option<&str>, artist: &str, album: &str) {
+    let record = crate::fonts::record;
+    let width = words.width();
+    let label = line(painter, "NOW PLAYING", egui::FontId::new(12.0, record()), 4.8, false, width);
+    let artist = (!artist.is_empty()).then(|| line(painter, artist, egui::FontId::proportional(17.0), 0.0, false, width));
+    let album = (!album.is_empty()).then(|| line(painter, album, egui::FontId::proportional(13.0), 0.0, false, width));
+    let height = |g: &Option<std::sync::Arc<egui::Galley>>| g.as_ref().map_or(0.0, |g| g.size().y);
+    let heights = [label.size().y, WORDS[1], height(&artist), height(&album)];
+    let total = heights.iter().sum::<f32>().max(COVER);
+    let rows = word_rows(words.center().y - total / 2.0, heights, COVER);
+    paint_lit(painter, pos2(words.left(), rows[0]), label, t);
+    // The title's box is 8 up and 18 out either side, its letters 14 down in it (room for the
+    // glow, which the marquee's edge alone cuts off).
+    let boxed = painter.clone();
+    let at = pos2(words.left(), rows[1] + 6.0);
+    match title {
+        Some(title) => paint_tube(&boxed, at, line(&boxed, title, egui::FontId::new(46.0, record()), 0.0, false, width), t),
+        None => {
+            // -webkit-text-stroke: 1.5px of the muted colour round letters filled with nothing.
+            let galley = line(&boxed, "SELECT A SONG", egui::FontId::new(46.0, record()), 1.84, false, width);
+            for i in 0..12 {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+                boxed.galley_with_override_text_color(at + vec2(cos, sin) * 1.5, galley.clone(), t.muted);
+            }
+            let face = mix(t.surface, 0.92, wall_color(t.dark));
+            boxed.galley_with_override_text_color(at, galley, face);
+        }
+    }
+    if let Some(g) = artist {
+        painter.galley_with_override_text_color(pos2(words.left(), rows[2]), g, t.text);
+    }
+    if let Some(g) = album {
+        painter.galley_with_override_text_color(pos2(words.left(), rows[3]), g, t.muted);
+    }
+}
+
+/// The chrome console: its shadow, the chrome (a gradient from a small texture made once, on a
+/// shape 40 round) and the light along its top edge.
+pub fn paint_chrome(ui: &egui::Ui, pill: Rect, c: &Colors, dark: bool) {
+    let painter = ui.painter();
+    let radius = 40.0f32.min(pill.height() / 2.0);
+    painter.add(egui::epaint::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(89) }.as_shape(pill, radius));
+    let stops = c.chrome;
+    let texture = kept_texture(ui.ctx(), if dark { "neon-chrome-dark" } else { "neon-chrome" }, [1, 128], egui::TextureOptions::LINEAR, |_, y| chrome_at(&stops, (y as f32 + 0.5) / 128.0));
+    let face = egui::epaint::RectShape::filled(pill, radius, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
+    painter.add(face);
+    // inset 0 1px 0 rgba(255, 255, 255, 0.6): the edge and the edge 1 lower, over the top half.
+    let outline = contour(pill, radius, 12);
+    let top: Vec<Pos2> = outline[..2 * 13].to_vec();
+    let mut mesh = egui::Mesh::default();
+    let light = Color32::from_white_alpha(153);
+    for p in &top {
+        mesh.colored_vertex(*p, light);
+        mesh.colored_vertex(*p + vec2(0.0, 1.0), light);
+    }
+    for i in 0..(top.len() as u32 - 1) {
+        let a = 2 * i;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 3, a + 2);
+    }
+    painter.add(mesh);
+}
+
+/// What a title strip shows.
+pub struct StripLine<'a> {
+    pub index: usize,
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub time: &'a str,
+    pub playing: bool,
+    pub selected: bool,
+    pub hovered: bool,
+    pub found: bool,
+}
+
+/// A jukebox title strip (neon.css .row): paper with a soft shadow, the number in its box after a
+/// dashed line, the title in capitals, the length, and the artist on a band of the accent; the
+/// playing one outlined in the accent and glowing at night, a hovered one outlined faintly; a song
+/// that wasn't found faded.
+pub fn paint_strip(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors, line_: &StripLine) {
+    let mut painter = painter.clone();
+    if !line_.found {
+        painter.multiply_opacity(0.6);
+    }
+    let shadow = |offset: [i8; 2], blur: u8, alpha: u8| egui::epaint::Shadow { offset, blur, spread: 0, color: Color32::from_black_alpha(alpha) }.as_shape(rect, 4.0);
+    match glow(t.dark, t.accent).filter(|_| line_.playing) {
+        Some(g) => paint_glow(&painter, rect, 4.0, g, true),
+        None if !line_.playing => {
+            painter.add(shadow([0, 1], 0, 20));
+        }
+        None => {}
+    }
+    painter.add(shadow([0, 4], 10, 31));
+    painter.rect_filled(rect, 4.0, if line_.selected { c.strip_selected } else { c.strip });
+    let s = strip(rect);
+    for (from, to) in dashes(rect.top(), rect.bottom(), 2.0) {
+        painter.rect_filled(Rect::from_min_max(pos2(s.number.right() - 2.0, from), pos2(s.number.right(), to)), 0.0, c.dashes);
+    }
+    let number_box = s.number.with_max_x(s.number.right() - 2.0);
+    painter.text(number_box.center(), egui::Align2::CENTER_CENTER, strip_number(line_.index), egui::FontId::new(20.0, crate::fonts::numbers()), c.number);
+    let title = line(&painter, &line_.title.to_uppercase(), egui::FontId::new(14.5, crate::fonts::record()), 0.29, !line_.found, s.title.width());
+    painter.galley_with_override_text_color(pos2(s.title.left(), s.title.bottom() - title.size().y), title, c.strip_text);
+    let time = line(&painter, line_.time, egui::FontId::new(14.0, crate::fonts::still_numbers(t.look)), 0.0, false, s.time.width());
+    painter.galley_with_override_text_color(pos2(s.time.right() - time.size().x, s.time.bottom() - time.size().y), time, c.strip_muted);
+    painter.rect_filled(s.band, 0.0, t.accent);
+    if !line_.artist.is_empty() {
+        let artist = line(&painter, line_.artist, egui::FontId::new(12.0, crate::fonts::bold()), 0.0, false, s.band.width() - 28.0);
+        painter.galley_with_override_text_color(pos2(s.band.left() + 14.0, s.band.center().y - artist.size().y / 2.0), artist, t.on_accent);
+    }
+    let outline = if line_.playing { Some(t.accent) } else { line_.hovered.then_some(c.hover) };
+    if let Some(color) = outline {
+        painter.rect_stroke(rect, 4.0, egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
+    }
+}
+
+/// Play: round, 42 across. In the club black with a white mark, a ring of the accent and its
+/// glow (at its brightest while playing); elsewhere the text colour, glowing at night. Only the
+/// round button answers.
+pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool, club: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let center = rect.center();
+    let on = |p: Option<Pos2>| p.is_some_and(|p| p.distance(center) <= 21.0);
+    let hovered = on(response.hover_pos());
+    // :hover scales it by 1.04, at once.
+    let radius = if hovered { 21.0 * 1.04 } else { 21.0 };
+    let disc = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    let painter = ui.painter();
+    let (ring, lit) = if club { play_ring(t.dark, t.accent, playing) } else { (0.0, glow(t.dark, t.accent)) };
+    if let Some(g) = lit {
+        if club {
+            // The console's glow reaches over the library above it (.player comes after
+            // .library): on a layer over the panels, under dialogs.
+            let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("neon-play-glow"));
+            let over = ui.ctx().layer_painter(layer).with_clip_rect(ui.ctx().viewport_rect());
+            paint_glow(&over, disc, radius, g, true);
+        } else {
+            paint_glow(painter, disc, radius, g, true);
+        }
+    }
+    if ring > 0.0 {
+        painter.circle_filled(center, radius + ring, t.accent);
+    }
+    let (face, mark) = if club { (hex(0x101015), Color32::WHITE) } else { (t.text, t.surface) };
+    painter.circle_filled(center, radius, face);
+    let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
+    crate::ui::icons::paint(painter, icon, Rect::from_center_size(center, vec2(22.0, 22.0)), mark);
+    let clicked = response.clicked() && on(response.interact_pointer_pos());
+    if hovered {
+        response.on_hover_text(if playing { "Pause" } else { "Play" });
+    }
+    clicked
+}
+
+/// The playback line (.horizon): 3 points (5 hovered) of the line colour, the played part in
+/// the accent, glowing at night; the white thumb with its ring on hover. `share`: how far
+/// (`None`: nothing to play, a plain line).
+pub fn paint_horizon(ui: &egui::Ui, response: &egui::Response, t: &Tokens, c: &Colors, share: Option<f32>) {
+    let rect = response.rect;
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    let hot = response.hovered() || response.dragged();
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), if hot { 5.0 } else { 3.0 }));
+    if let Some(g) = glow(t.dark, t.accent) {
+        paint_glow(painter, track, 0.0, g, true);
+    }
+    let x = thumb_x(rect, 6.5, share);
+    painter.rect_filled(track.with_max_x(x), 0.0, t.accent);
+    painter.rect_filled(track.with_min_x(x), 0.0, t.line);
+    if hot {
+        let at = pos2(x, track.center().y);
+        painter.circle_filled(at, 9.5, c.thumb_ring);
+        painter.circle_filled(at, 6.5, Color32::WHITE);
+    }
+}
+
+/// The volume (.volume): a 4-point track, the muted colour up to the level, a round thumb in the
+/// text colour; dimmed when it can't change.
+pub fn paint_volume(ui: &egui::Ui, rect: Rect, t: &Tokens, value: f32, enabled: bool) {
+    let painter = ui.painter();
+    let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
+    let x = thumb_x(rect, 6.0, value);
+    painter.rect_filled(track, 2.0, dim(t.line));
+    painter.rect_filled(track.with_max_x(x), 2.0, dim(t.muted));
+    painter.circle_filled(pos2(x, track.center().y), 6.0, dim(t.text));
+}
+
+/// A tab as a sign. In the club: capitals of the record font, 19 points, the chosen one lit in
+/// tube letters, the others dark tubes (the muted colour, the text colour hovered). Elsewhere the
+/// shared tab, the chosen one in the accent, glowing at night.
+pub fn sign_tab(ui: &mut egui::Ui, t: &Tokens, label: &str, selected: bool, club: bool) -> egui::Response {
+    let painter = ui.painter().clone();
+    let galley = if club {
+        line(&painter, &label.to_uppercase(), egui::FontId::new(19.0, crate::fonts::record()), 1.9, false, f32::INFINITY)
+    } else {
+        line(&painter, label, egui::TextStyle::Button.resolve(ui.style()), 0.0, false, f32::INFINITY)
+    };
+    let size = if club { vec2(galley.size().x + 28.0, 40.0) } else { vec2(galley.size().x + 24.0, 32.0) };
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let at = rect.center() - galley.size() / 2.0;
+    if club {
+        if selected {
+            paint_tube(&painter, at, galley, t);
+        } else {
+            let color = if response.hovered() { t.text } else { mix(t.muted, 0.85, t.text) };
+            painter.galley_with_override_text_color(at, galley, color);
+        }
+    } else if selected {
+        painter.rect_filled(rect, t.radius, t.container);
+        paint_lit(&painter, at, galley, t);
+    } else {
+        painter.galley_with_override_text_color(at, galley, if response.hovered() { t.text } else { t.muted });
+    }
+    response
+}
+
+/// A primary button (.button-primary) glowing at night in Neon; `add` draws the button.
+pub fn glowing(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
+    let Some(g) = glow(t.dark, t.accent).filter(|_| t.look == music_backend::settings::Look::Neon) else { return add(ui) };
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let response = add(ui);
+    ui.painter().set(slot, glow_mesh(response.rect, t.radius, g, true));
+    response
+}
+
+/// The lyrics view's glass in the club (.lv-glass): 2 points of the accent at 60 %, the surface at
+/// 88 %, 28 round, glowing at night.
+pub fn paint_glass(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors) {
+    paint_sign(painter, rect, 28.0, faded(t.surface, 0.88), c.glass_edge, glow(t.dark, t.accent), false);
+}
+
+/// The lyrics view's lines in the club (.lv-lines .lyric: 700 30px record capitals at 38 %, the
+/// sung one in tube letters).
+pub const CLUB_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 30.0, gap: 9.0, rest: 0.38, after: 0.38, sung: None, pencil: false, face: crate::ui::lyrics::Face::Record, upper: true, tube: true };
+
 #[cfg(test)]
 mod tests {
     use super::*;

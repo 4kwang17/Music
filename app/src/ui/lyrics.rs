@@ -59,6 +59,10 @@ pub struct Size {
     pub pencil: bool,
     /// The lines' font.
     pub face: Face,
+    /// The lines in capitals (Neon's sign).
+    pub upper: bool,
+    /// The sung line in lit neon tube letters (Neon's sign).
+    pub tube: bool,
 }
 
 /// A lyrics list's font.
@@ -71,10 +75,10 @@ pub enum Face {
     Record,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui };
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false };
 /// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
-pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui };
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -124,7 +128,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     (false, true) => t.text.gamma_multiply(size.after),
                     (false, false) => t.text.gamma_multiply(size.rest),
                 };
-                let text = RichText::new(if line.text.is_empty() { "♪" } else { &line.text }).color(color).size(size.text);
+                let words = if line.text.is_empty() { "♪".to_string() } else if size.upper { line.text.to_uppercase() } else { line.text.clone() };
+                let text = RichText::new(words).color(color).size(size.text);
                 let text = match (size.face, is_sung) {
                     (Face::Ui, _) => text,
                     (Face::RecordText, false) => text.family(crate::fonts::record_text()),
@@ -132,7 +137,12 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                 };
                 let text = if is_sung { text.strong() } else { text };
                 let label = egui::Label::new(text).wrap().sense(egui::Sense::click());
-                let response = if is_sung && size.pencil {
+                let response = if is_sung && size.tube {
+                    // Lit in neon tube letters (neon.css .lv-lines .lyric.sung), steady.
+                    let (at, galley, response) = label.layout_in_ui(ui);
+                    crate::looks::neon::paint_tube(ui.painter(), at, galley, t);
+                    response
+                } else if is_sung && size.pencil {
                     // Underlined in red pencil, a wavy line under each of its rows (vinyl.css .lyric.sung).
                     let (at, galley, response) = label.layout_in_ui(ui);
                     for row in &galley.rows {
