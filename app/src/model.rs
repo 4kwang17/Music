@@ -2,12 +2,12 @@
 //! through aliases), the Songs list after search and sort, the selection, and
 //! the status line and empty states (main.js, tracklist.js).
 
-use std::collections::HashSet;
-
 use music_backend::aliases::Alias;
 use music_backend::backend::LibraryDto;
 use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
-use music_backend::view::songs::{SongSearch, SortKey, compare_songs, normalize_query};
+use music_backend::view::songs::SortKey;
+
+use crate::songlist::SongList;
 use music_backend::view::text::{format_count, format_number};
 use music_core::TrackId;
 
@@ -45,9 +45,6 @@ pub fn placeholder(tab: Tab) -> &'static str {
     }
 }
 
-/// A song's file: its folder and name (ids change with each scan; files don't).
-type FileKey = (String, String);
-
 /// An empty state: what the list says instead of rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Empty {
@@ -77,19 +74,12 @@ pub struct Model {
     index: AliasIndex,
     lang: Lang,
     tracks: Vec<music_backend::backend::TrackDto>,
-    shown: Vec<ShownTrack>,
-    search: SongSearch,
-    query: String,
-    sort: Option<(SortKey, bool)>,
-    /// Every song in the sort's order (library order when unsorted): made again only when the
-    /// sort or the songs change, so a keystroke only filters it.
-    order: Vec<usize>,
-    visible: Vec<usize>,
+    /// The Songs tab's list: every song as shown.
+    songs: SongList<ShownTrack>,
+    /// Songs by id, into the list's rows.
+    by_id: std::collections::HashMap<TrackId, usize>,
     /// The library's scan generation: ids name other songs after a new one.
     generation: u64,
-    selected: HashSet<TrackId>,
-    focus: Option<usize>,
-    anchor: Option<usize>,
     loaded: bool,
 }
 
@@ -103,16 +93,9 @@ impl Model {
             index: AliasIndex::new(&[]),
             lang: Lang::En,
             tracks: Vec::new(),
-            shown: Vec::new(),
-            search: SongSearch::new::<ShownTrack>(&[]),
-            query: String::new(),
-            sort: None,
-            order: Vec::new(),
-            visible: Vec::new(),
+            songs: SongList::new(),
+            by_id: std::collections::HashMap::new(),
             generation: 0,
-            selected: HashSet::new(),
-            focus: None,
-            anchor: None,
             loaded: false,
         }
     }
@@ -120,11 +103,6 @@ impl Model {
     pub fn set_library(&mut self, lib: LibraryDto) {
         // A new scan numbers the songs anew: the selection follows the files, not the ids.
         let renumbered = self.loaded && lib.generation != self.generation;
-        let kept = renumbered.then(|| self.selection_files());
-        if renumbered {
-            self.focus = None;
-            self.anchor = None;
-        }
         self.generation = lib.generation;
         self.root = lib.root;
         self.root_name = lib.root_name;
@@ -134,29 +112,7 @@ impl Model {
         }
         self.tracks = lib.tracks;
         self.loaded = true;
-        self.reshow();
-        if let Some((selected, focus, anchor)) = kept {
-            self.restore_selection(&selected, focus, anchor);
-        }
-    }
-
-    /// The selected songs, the focused one and the anchor, by file (folder and name).
-    fn selection_files(&self) -> (Vec<FileKey>, Option<FileKey>, Option<FileKey>) {
-        let file_of = |id: TrackId| self.track(id).map(|t| (t.track.folder.clone(), t.track.file.clone()));
-        let selected = self.selected.iter().filter_map(|&id| file_of(id)).collect();
-        let at = |row: Option<usize>| row.and_then(|r| self.id_at(r)).and_then(file_of);
-        (selected, at(self.focus), at(self.anchor))
-    }
-
-    /// Select these files' songs again after a rescan.
-    fn restore_selection(&mut self, selected: &[FileKey], focus: Option<FileKey>, anchor: Option<FileKey>) {
-        let by_file: std::collections::HashMap<(&str, &str), TrackId> =
-            self.shown.iter().map(|t| ((t.track.folder.as_str(), t.track.file.as_str()), t.track.id)).collect();
-        let id_of = |file: &(String, String)| by_file.get(&(file.0.as_str(), file.1.as_str())).copied();
-        let visible: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
-        self.selected = selected.iter().filter_map(id_of).filter(|id| visible.contains(id)).collect();
-        self.focus = focus.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
-        self.anchor = anchor.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
+        self.reshow(renumbered);
     }
 
     /// A scan's progress (`library-scan`).
@@ -167,167 +123,85 @@ impl Model {
 
     pub fn set_aliases(&mut self, rows: Vec<Alias>) {
         self.index = AliasIndex::new(&rows);
-        self.reshow();
+        self.reshow(false);
     }
 
     pub fn set_language(&mut self, lang: Lang) {
         self.lang = lang;
-        self.reshow();
+        self.reshow(false);
     }
 
     /// The songs as shown and their search text, made again after the library, aliases or language change.
-    fn reshow(&mut self) {
-        self.shown = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
-        self.search = SongSearch::new(&self.shown);
-        self.resort();
+    fn reshow(&mut self, renumbered: bool) {
+        let shown: Vec<ShownTrack> = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
+        self.by_id = shown.iter().enumerate().map(|(i, t)| (t.track.id, i)).collect();
+        self.songs.set_rows(shown, false, renumbered);
     }
 
-    /// The order every song sorts in, then the visible rows.
-    fn resort(&mut self) {
-        let mut order: Vec<usize> = (0..self.shown.len()).collect();
-        if let Some((key, ascending)) = self.sort {
-            let shown = &self.shown;
-            order.sort_by(|&a, &b| compare_songs(&shown[a], &shown[b], key, ascending));
-        }
-        self.order = order;
-        self.rebuild();
+    /// The scan generation the ids come from.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
-    /// The visible rows after search and sort; hidden songs leave the selection, focus follows its song.
-    fn rebuild(&mut self) {
-        let focused = self.focus.and_then(|row| self.id_at(row));
-        let anchored = self.anchor.and_then(|row| self.id_at(row));
-        // Filtering keeps the sorted order, so a keystroke never sorts.
-        let mut matches = vec![false; self.shown.len()];
-        for i in self.search.filter(&self.query) {
-            matches[i] = true;
-        }
-        self.visible = self.order.iter().copied().filter(|&i| matches[i]).collect();
-        let ids: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
-        self.selected.retain(|id| ids.contains(id));
-        self.focus = focused.and_then(|id| self.row_of(id));
-        self.anchor = anchored.and_then(|id| self.row_of(id));
-    }
-
-    fn id_at(&self, row: usize) -> Option<TrackId> {
-        self.visible.get(row).map(|&i| self.shown[i].track.id)
-    }
-
-    fn row_of(&self, id: TrackId) -> Option<usize> {
-        self.visible.iter().position(|&i| self.shown[i].track.id == id)
+    /// The Songs tab's list.
+    pub fn songs(&mut self) -> &mut SongList<ShownTrack> {
+        &mut self.songs
     }
 
     /// The search field's text; true when it changed the search (not just how it's written).
     pub fn set_query(&mut self, text: &str) -> bool {
-        let changed = normalize_query(text) != normalize_query(&self.query);
-        self.query = text.to_string();
-        if changed {
-            self.rebuild();
-        }
-        changed
+        self.songs.set_query(text)
     }
 
     pub fn query(&self) -> &str {
-        &self.query
+        self.songs.query()
     }
 
     pub fn shown(&self) -> &[ShownTrack] {
-        &self.shown
+        self.songs.rows()
     }
 
     /// The rows after search and sort, as indexes into [`Model::shown`].
     pub fn visible(&self) -> &[usize] {
-        &self.visible
+        self.songs.visible()
     }
 
-    /// No sort → ascending → descending → no sort (a third click turns sorting off).
     pub fn click_header(&mut self, key: SortKey) {
-        self.sort = match self.sort {
-            Some((k, true)) if k == key => Some((key, false)),
-            Some((k, false)) if k == key => None,
-            _ => Some((key, true)),
-        };
-        self.resort();
+        self.songs.click_header(key);
     }
 
     pub fn sort(&self) -> Option<(SortKey, bool)> {
-        self.sort
+        self.songs.sort()
     }
 
-    /// A click on visible row `row`: alone, Ctrl/⌘ toggles it, Shift selects from the anchor.
     pub fn click_row(&mut self, row: usize, ctrl: bool, shift: bool) {
-        let Some(id) = self.id_at(row) else { return };
-        if shift {
-            self.select_range(self.anchor.unwrap_or(row), row, ctrl);
-        } else if ctrl {
-            if !self.selected.remove(&id) {
-                self.selected.insert(id);
-            }
-            self.anchor = Some(row);
-        } else {
-            self.selected = HashSet::from([id]);
-            self.anchor = Some(row);
-        }
-        self.focus = Some(row);
-    }
-
-    /// The rows from `from` to `to` selected (added to the selection with `keep`).
-    fn select_range(&mut self, from: usize, to: usize, keep: bool) {
-        if !keep {
-            self.selected.clear();
-        }
-        for row in from.min(to)..=from.max(to) {
-            if let Some(id) = self.id_at(row) {
-                self.selected.insert(id);
-            }
-        }
+        self.songs.click_row(row, ctrl, shift);
     }
 
     pub fn select_all(&mut self) {
-        self.selected = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
+        self.songs.select_all();
     }
 
-    /// ↑/↓ (`extend`: with Shift).
     pub fn move_focus(&mut self, delta: isize, extend: bool) {
-        if self.visible.is_empty() {
-            return;
-        }
-        let last = self.visible.len() as isize - 1;
-        let row = match self.focus {
-            Some(focus) => (focus as isize + delta).clamp(0, last) as usize,
-            None if delta < 0 => last as usize,
-            None => 0,
-        };
-        if extend {
-            self.select_range(self.anchor.unwrap_or(row), row, false);
-        } else {
-            self.selected = self.id_at(row).into_iter().collect();
-            self.anchor = Some(row);
-        }
-        self.focus = Some(row);
+        self.songs.move_focus(delta, extend);
     }
 
-    pub fn is_selected(&self, row: usize) -> bool {
-        self.id_at(row).is_some_and(|id| self.selected.contains(&id))
-    }
-
-    #[allow(dead_code)] // the songs' menu (phase 4)
     pub fn selected_ids(&self) -> Vec<TrackId> {
-        self.visible.iter().map(|&i| self.shown[i].track.id).filter(|id| self.selected.contains(id)).collect()
+        self.songs.selected_ids()
     }
 
     pub fn focus(&self) -> Option<usize> {
-        self.focus
+        self.songs.focus()
     }
 
-    /// Playing visible row `row`: the list as shown, and where in it to start.
-    pub fn play_request(&self, row: usize) -> (Vec<TrackId>, usize) {
-        (self.visible.iter().map(|&i| self.shown[i].track.id).collect(), row)
+    /// Playing visible row `row`: the list as shown, and where to start.
+    pub fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)> {
+        self.songs.play_request(row)
     }
 
     /// Whether a search hides songs.
     fn filtered(&self) -> bool {
-        !normalize_query(&self.query).is_empty()
+        self.songs.filtered()
     }
 
     /// The status line on the Songs tab (main.js renderStatus).
@@ -341,8 +215,8 @@ impl Model {
         if !self.loaded {
             return String::new();
         }
-        let total = format_count(self.shown.len(), "track", "tracks");
-        if self.filtered() { format!("{} of {total}", format_number(self.visible.len())) } else { total }
+        let total = format_count(self.shown().len(), "track", "tracks");
+        if self.filtered() { format!("{} of {total}", format_number(self.visible().len())) } else { total }
     }
 
     /// What the Songs list says instead of rows, if anything (main.js renderEmpty).
@@ -351,15 +225,15 @@ impl Model {
         let empty = |title: &str, text: String, action: Option<&str>| Some(Empty { title: title.into(), text, action: action.map(Into::into) });
         if !self.loaded {
             None
-        } else if self.scanning && self.shown.is_empty() {
+        } else if self.scanning && self.shown().is_empty() {
             empty("Scanning your music", "This can take a minute the first time.".into(), None)
         } else if self.root.is_none() {
             empty("Choose your music folder", format!("Music Player plays {FORMATS} files from a folder on this computer."), Some("Choose folder"))
-        } else if self.shown.is_empty() {
+        } else if self.shown().is_empty() {
             let folder = self.root_name.as_deref().unwrap_or_default();
             empty("No music in this folder", format!("Music Player looks for {FORMATS} files in {folder} and its subfolders."), Some("Choose another folder"))
-        } else if self.visible.is_empty() && self.filtered() {
-            empty("No matches", format!("Nothing in your library matches “{}”.", self.query.trim()), Some("Clear search"))
+        } else if self.visible().is_empty() && self.filtered() {
+            empty("No matches", format!("Nothing in your library matches “{}”.", self.query().trim()), Some("Clear search"))
         } else {
             None
         }
@@ -367,7 +241,7 @@ impl Model {
 
     /// The player bar's words for `current` (the playing song), or the reason nothing can play.
     pub fn player_line(&self, current: Option<TrackId>, audio_error: Option<&str>) -> PlayerLine {
-        let song = current.and_then(|id| self.shown.iter().find(|t| t.track.id == id));
+        let song = current.and_then(|id| self.track(id));
         PlayerLine {
             title: song.map(|t| t.title.clone()).unwrap_or_default(),
             artist: song.and_then(|t| t.artist.clone()).unwrap_or_default(),
@@ -377,7 +251,7 @@ impl Model {
 
     /// A song as shown, by its id.
     pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
-        self.shown.iter().find(|t| t.track.id == id)
+        self.by_id.get(&id).map(|&i| &self.songs.rows()[i])
     }
 }
 
@@ -502,7 +376,7 @@ mod tests {
     fn play_request_is_the_list_as_shown() {
         let mut m = three();
         m.click_header(SortKey::Title);
-        assert_eq!(m.play_request(1), (vec![2, 1, 0], 1));
+        assert_eq!(m.play_request(1), Some((vec![2, 1, 0], 1)));
     }
 
     #[test]

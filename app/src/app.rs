@@ -200,8 +200,7 @@ impl MusicApp {
                 }
                 Action::PlaySelected => {
                     let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
-                    if let Some(row) = row {
-                        let (ids, start) = self.model.play_request(row);
+                    if let Some((ids, start)) = row.and_then(|row| self.model.play_request(row)) {
                         self.play_list(ids, start);
                     }
                 }
@@ -434,7 +433,7 @@ impl MusicApp {
             }
             None => {
                 self.page_rows = ((ui.available_height() / t.row_height) as usize).saturating_sub(2).max(1);
-                let out = crate::ui::songs::show(ui, &mut self.model, t, current, self.scroll_to.take(), offset);
+                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, self.scroll_to.take(), offset, "songs");
                 if let Some((ids, start)) = out.play {
                     self.play_list(ids, start);
                 }
@@ -588,8 +587,9 @@ impl eframe::App for MusicApp {
         self.take_events();
         if self.args.play && !self.model.visible().is_empty() {
             self.args.play = false;
-            let (ids, start) = self.model.play_request(0);
-            self.play_list(ids, start);
+            if let Some((ids, start)) = self.model.play_request(0) {
+                self.play_list(ids, start);
+            }
         }
         // The playing song's lyrics, asked for when the song changes.
         let current = self.player.as_ref().and_then(|p| p.current);

@@ -7,7 +7,7 @@ use music_backend::view::songs::{SortKey, row_numbers};
 use music_backend::view::text::format_time;
 use music_core::TrackId;
 
-use crate::model::Model;
+use crate::songlist::{ListRow, SongList};
 use crate::theme::Tokens;
 
 /// What the person did in the list this frame.
@@ -23,12 +23,13 @@ const NUMBER: f32 = 32.0;
 const TIME: f32 = 64.0;
 
 /// Draw the list; `scroll_to` keeps that row in view (the keyboard's focus); `offset` scrolls there (measuring).
-pub fn show(ui: &mut egui::Ui, model: &mut Model, t: &Tokens, current: Option<TrackId>, scroll_to: Option<usize>, offset: Option<f32>) -> Output {
+/// `id` keeps each list's scroll apart (the Songs tab's, a page's).
+pub fn show<R: ListRow>(ui: &mut egui::Ui, model: &mut SongList<R>, t: &Tokens, current: Option<TrackId>, scroll_to: Option<usize>, offset: Option<f32>, id: &str) -> Output {
     let mut out = Output::default();
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
-        .id_salt("songs")
+        .id_salt(id)
         .striped(false)
         .sense(egui::Sense::click())
         .animate_scrolling(false)
@@ -74,11 +75,12 @@ pub fn show(ui: &mut egui::Ui, model: &mut Model, t: &Tokens, current: Option<Tr
         .body(|body| {
             body.rows(t.row_height, rows, |mut row| {
                 let r = row.index();
-                let song = &model.shown()[model.visible()[r]];
-                let playing = current == Some(song.track.id);
+                let Some(song) = model.row(r) else { return };
+                let found = song.track_id().is_some();
+                let playing = found && current == song.track_id();
                 row.set_selected(model.is_selected(r) || playing);
                 let color = if playing { t.accent } else { t.text };
-                let numbers = row_numbers(r, song.track.track_no);
+                let numbers = row_numbers(r, song.track_no());
                 row.col(|ui| {
                     let mark = if playing { "♪".to_string() } else { numbers.n.to_string() };
                     ui.label(RichText::new(mark).color(if playing { t.accent } else { t.muted }).size(12.5));
@@ -87,11 +89,23 @@ pub fn show(ui: &mut egui::Ui, model: &mut Model, t: &Tokens, current: Option<Tr
                     let text = RichText::new(text).color(if strong { color } else { t.muted });
                     ui.add(egui::Label::new(text).truncate());
                 };
-                row.col(|ui| cell(ui, &song.title, true));
-                row.col(|ui| cell(ui, song.artist.as_deref().unwrap_or(""), false));
-                row.col(|ui| cell(ui, song.album.as_deref().unwrap_or(""), false));
-                row.col(|ui| cell(ui, song.genre.as_deref().unwrap_or(""), false));
-                row.col(|ui| cell(ui, &format_time(song.track.duration_ms), false));
+                let text = |key| song.sort_text(key).unwrap_or("");
+                if found {
+                    row.col(|ui| cell(ui, text(SortKey::Title), true));
+                    row.col(|ui| cell(ui, text(SortKey::Artist), false));
+                    row.col(|ui| cell(ui, text(SortKey::Album), false));
+                    row.col(|ui| cell(ui, text(SortKey::Genre), false));
+                } else {
+                    // A playlist entry whose file wasn't found: greyed, "Not found" (tracklist.js).
+                    let dim = |ui: &mut egui::Ui, text: &str| {
+                        ui.add(egui::Label::new(RichText::new(text).color(t.muted.gamma_multiply(0.7))).truncate());
+                    };
+                    row.col(|ui| dim(ui, text(SortKey::Title)));
+                    row.col(|ui| dim(ui, "Not found"));
+                    row.col(|ui| dim(ui, ""));
+                    row.col(|ui| dim(ui, ""));
+                }
+                row.col(|ui| cell(ui, &format_time(song.duration_ms()), false));
                 let response = row.response();
                 if response.clicked() || response.double_clicked() {
                     let mods = response.ctx.input(|i| i.modifiers);
@@ -104,7 +118,7 @@ pub fn show(ui: &mut egui::Ui, model: &mut Model, t: &Tokens, current: Option<Tr
     }
     for (row, mods, double) in clicks {
         if double {
-            out.play = Some(model.play_request(row));
+            out.play = model.play_request(row);
         } else {
             model.click_row(row, mods.command, mods.shift);
         }
