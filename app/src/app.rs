@@ -797,7 +797,7 @@ impl MusicApp {
         if let Some(choice) = chosen {
             self.group_choice(ui.ctx(), choice, group.clone());
         }
-        let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().next().map(|f| f.path().to_path_buf()));
+        let dropped = ui.ctx().input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped.filter(|_| over(head.picture)) {
             self.change_photo(ui.ctx(), &group, Some(path));
         }

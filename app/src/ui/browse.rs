@@ -56,6 +56,7 @@ pub fn paint_picture(ui: &mut egui::Ui, t: &Tokens, picture: &Picture, rect: egu
 }
 
 /// Draw `entries` as cards or a list; `menu` draws an entry's right-click menu.
+#[allow(clippy::too_many_arguments)]
 pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
     let mut out = Output::default();
     if playlists {
