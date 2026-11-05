@@ -43,7 +43,7 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         }
         ui.add_space(12.0);
         let title = if names.title.is_empty() { "Nothing playing" } else { names.title };
-        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(18.0).strong()).truncate());
+        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(18.0).family(crate::fonts::record())).truncate());
         if !names.artist.is_empty() {
             ui.add(egui::Label::new(RichText::new(names.artist).color(t.muted)).truncate());
         }

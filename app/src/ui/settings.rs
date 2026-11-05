@@ -225,9 +225,9 @@ fn look_tiles(ui: &mut egui::Ui, t: &Tokens, current: Look, dark: bool) -> Optio
                 if on {
                     ui.painter().rect_stroke(picture.expand(2.0), 10.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
                 }
-                let text = RichText::new(*name).size(12.5).color(if on { t.text } else { t.muted });
-                let text = if on { text.strong() } else { text };
-                let galley = ui.painter().layout_no_wrap(text.text().to_string(), egui::FontId::proportional(12.5), if on { t.text } else { t.muted });
+                // The chosen look's name in bold (previews.css .look-name).
+                let family = if on { crate::fonts::bold() } else { egui::FontFamily::Proportional };
+                let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(12.5, family), if on { t.text } else { t.muted });
                 ui.painter().galley(egui::pos2(picture.center().x - galley.size().x / 2.0, picture.bottom() + 5.0), galley, t.text);
                 if response.clicked() && !on {
                     chosen = Some(*look);
@@ -251,7 +251,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
     let width = (screen.width() - 32.0).min(640.0);
     let shown = egui::Modal::new(egui::Id::unique("settings-dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(width - 48.0);
-        ui.label(RichText::new("Settings").size(18.0).strong().color(t.text));
+        ui.label(RichText::new("Settings").size(22.0).family(crate::fonts::record()).color(t.text));
         egui::ScrollArea::vertical().max_height((screen.height() - 32.0 - 48.0 - 90.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             // Room for the scroll bar on the right.
             ui.set_max_width(width - 48.0 - 16.0);

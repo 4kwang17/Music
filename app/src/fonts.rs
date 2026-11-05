@@ -76,24 +76,174 @@ fn face(db: &fontdb::Database, family: &str) -> Option<LoadedFont> {
     db.with_face_data(id, |bytes, index| LoadedFont { family: family.to_string(), bytes: bytes.to_vec(), index })
 }
 
-/// Use the system's fonts in the window, egui's own after them.
-pub fn install(ctx: &egui::Context) {
-    let mut db = fontdb::Database::new();
-    db.load_system_fonts();
-    let fonts = load(&db, latin_families(), cjk_families());
+/// A look's font lists as its CSS gives them (`--font-ui`, `--font-record`, `--font-numbers`),
+/// without the Korean and Japanese fonts, which come from [`cjk_families`].
+#[derive(Clone, Copy, Debug)]
+pub struct LookFonts {
+    pub ui: &'static [&'static str],
+    pub record: &'static [&'static str],
+    pub numbers: &'static [&'static str],
+}
+
+const UI: &[&str] = &["Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"];
+const DISPLAY: &[&str] = &["Segoe UI Variable Display", "Segoe UI", "system-ui", "sans-serif"];
+
+pub fn look_fonts(look: music_backend::settings::Look) -> LookFonts {
+    use music_backend::settings::Look;
+    let fonts = |ui, record, numbers| LookFonts { ui, record, numbers };
+    match look {
+        Look::Material => {
+            const UI: &[&str] = &["Roboto", "Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"];
+            fonts(UI, &["Roboto", "Segoe UI Variable Display", "Segoe UI", "system-ui", "sans-serif"], UI)
+        }
+        Look::Glass => fonts(UI, DISPLAY, UI),
+        Look::Dj => fonts(UI, DISPLAY, &["Bahnschrift", "DIN Alternate", "Segoe UI", "sans-serif"]),
+        Look::Vinyl => fonts(UI, &["Constantia", "Georgia", "Iowan Old Style", "Palatino", "serif"], UI),
+        Look::Neon => fonts(
+            UI,
+            &["Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", "Avenir Next Condensed", "Bahnschrift", "Segoe UI", "sans-serif"],
+            &["Bahnschrift", "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"],
+        ),
+        Look::Future => fonts(
+            &["Bahnschrift", "Avenir Next", "Segoe UI", "system-ui", "sans-serif"],
+            &["Bahnschrift SemiBold", "Bahnschrift", "Avenir Next Demi Bold", "Avenir Next", "Segoe UI", "sans-serif"],
+            &["Cascadia Mono", "SF Mono", "Consolas", "ui-monospace", "monospace"],
+        ),
+        Look::Studio => fonts(
+            UI,
+            &["Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", "system-ui", "sans-serif"],
+            &["Bahnschrift", "DIN Alternate", "Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"],
+        ),
+        Look::Bluearchive => {
+            const UI: &[&str] = &["Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"];
+            fonts(UI, &["Noto Sans JP", "Noto Sans KR", "Noto Sans", "Segoe UI Variable Display", "Segoe UI", "system-ui", "sans-serif"], UI)
+        }
+        Look::Konosuba => fonts(UI, &["Palatino Linotype", "Book Antiqua", "Constantia", "Georgia", "serif"], UI),
+    }
+}
+
+/// What a name in a CSS font list asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wanted<'a> {
+    Name(&'a str),
+    /// The system's UI font (`system-ui`, `-apple-system`, `sans-serif`, …).
+    Ui,
+    Generic(Generic),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Generic {
+    Serif,
+    Monospace,
+    Cursive,
+}
+
+fn wanted(name: &str) -> Wanted<'_> {
+    match name {
+        "system-ui" | "-apple-system" | "BlinkMacSystemFont" | "sans-serif" => Wanted::Ui,
+        "serif" => Wanted::Generic(Generic::Serif),
+        "monospace" | "ui-monospace" => Wanted::Generic(Generic::Monospace),
+        "cursive" => Wanted::Generic(Generic::Cursive),
+        name => Wanted::Name(name),
+    }
+}
+
+/// The families a generic name stands for on this system, most wanted first.
+fn generic_families(generic: Generic) -> &'static [&'static str] {
+    match generic {
+        Generic::Serif if cfg!(windows) => &["Georgia", "Times New Roman"],
+        Generic::Serif if cfg!(target_os = "macos") => &["Georgia", "Times New Roman", "Times"],
+        Generic::Serif => &["Noto Serif", "DejaVu Serif", "Liberation Serif", "FreeSerif"],
+        Generic::Monospace if cfg!(windows) => &["Cascadia Mono", "Consolas", "Courier New"],
+        Generic::Monospace if cfg!(target_os = "macos") => &["SF Mono", "Menlo", "Monaco"],
+        Generic::Monospace => &["Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"],
+        Generic::Cursive => &["Comic Sans MS", "Bradley Hand"],
+    }
+}
+
+/// The face of `family` nearest `weight` (CSS matching), if the system has the family.
+fn face_at(db: &fontdb::Database, family: &str, weight: u16) -> Option<LoadedFont> {
+    let query = fontdb::Query { families: &[fontdb::Family::Name(family)], weight: fontdb::Weight(weight), ..fontdb::Query::default() };
+    let id = db.query(&query)?;
+    db.with_face_data(id, |bytes, index| LoadedFont { family: family.to_string(), bytes: bytes.to_vec(), index })
+}
+
+/// The first font of `list` the system has, at `weight`; the UI font for `system-ui` and the like.
+fn pick(db: &fontdb::Database, list: &[&str], weight: u16) -> Option<LoadedFont> {
+    list.iter().find_map(|name| match wanted(name) {
+        Wanted::Name(family) => face_at(db, family, weight),
+        Wanted::Ui => latin_families().iter().find_map(|family| face_at(db, family, weight)),
+        Wanted::Generic(generic) => generic_families(generic).iter().find_map(|family| face_at(db, family, weight)),
+    })
+}
+
+/// The system's fonts, read once.
+fn system_fonts() -> &'static fontdb::Database {
+    static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+/// The families text is drawn in besides the UI font (egui's Proportional).
+pub const RECORD: &str = "record";
+pub const NUMBERS: &str = "numbers";
+pub const BOLD: &str = "bold";
+
+pub fn record() -> FontFamily {
+    FontFamily::Name(RECORD.into())
+}
+
+pub fn numbers() -> FontFamily {
+    FontFamily::Name(NUMBERS.into())
+}
+
+pub fn bold() -> FontFamily {
+    FontFamily::Name(BOLD.into())
+}
+
+/// Use `look`'s fonts in the window, the system's Korean and Japanese fonts after each, and
+/// egui's own after them: the UI font (Proportional, and Monospace after egui's mono font),
+/// the record font at 600 (titles), the numbers font, and the UI font at 600 (bold).
+pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
+    let db = system_fonts();
+    let lists = look_fonts(look);
+    let cjk = load(db, &[], cjk_families());
+    let ui = pick(db, lists.ui, 400);
     let mut definitions = FontDefinitions::default();
-    for (i, font) in fonts.into_iter().enumerate() {
-        let name = format!("system-{i}-{}", font.family);
+    let mut add = |font: LoadedFont, name: String| {
         let mut data = FontData::from_owned(font.bytes);
         data.index = font.index;
         definitions.font_data.insert(name.clone(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            let mono = family == FontFamily::Monospace;
-            let list = definitions.families.entry(family).or_default();
-            // The system's fonts first, in order; for monospace after egui's own mono font.
-            let at = if mono { list.len().min(1) + i } else { i };
-            list.insert(at.min(list.len()), name.clone());
-        }
+        name
+    };
+    let ui_name = ui.map(|f| add(f, "ui".into()));
+    let cjk_names: Vec<String> = cjk.into_iter().enumerate().map(|(i, font)| {
+        let name = format!("cjk-{i}-{}", font.family);
+        add(font, name)
+    }).collect();
+    let mut faces = |role: &str, list: &[&str], weight: u16| -> Vec<String> {
+        let own = pick(db, list, weight).map(|f| add(f, role.to_string()));
+        own.or_else(|| ui_name.clone()).into_iter().chain(cjk_names.iter().cloned()).collect()
+    };
+    let record = faces(RECORD, lists.record, 600);
+    let numbers = faces(NUMBERS, lists.numbers, 400);
+    let bold = faces(BOLD, lists.ui, 600);
+    let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
+    let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold)] {
+        definitions.families.insert(FontFamily::Name(family.into()), faces.into_iter().chain(egui_own.iter().cloned()).collect());
+    }
+    let proportional = definitions.families.entry(FontFamily::Proportional).or_default();
+    for (i, name) in ui_faces.iter().enumerate() {
+        proportional.insert(i, name.clone());
+    }
+    let mono = definitions.families.entry(FontFamily::Monospace).or_default();
+    let at = mono.len().min(1);
+    for (i, name) in ui_faces.iter().enumerate() {
+        mono.insert((at + i).min(mono.len()), name.clone());
     }
     ctx.set_fonts(definitions);
 }
@@ -132,5 +282,44 @@ mod tests {
         assert!(covers('あ'), "no Japanese font");
         assert!(covers('音'), "no font for Chinese characters");
         assert!(fonts.len() <= 3, "only the fonts needed: {:?}", fonts.iter().map(|f| &f.family).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn font_lists_match_the_css() {
+        use music_backend::settings::Look;
+        let vinyl = look_fonts(Look::Vinyl);
+        assert_eq!(vinyl.record.first(), Some(&"Constantia"));
+        assert_eq!(vinyl.record.last(), Some(&"serif"));
+        assert_eq!(look_fonts(Look::Future).numbers.first(), Some(&"Cascadia Mono"));
+        assert_eq!(look_fonts(Look::Future).ui.first(), Some(&"Bahnschrift"));
+        assert_eq!(look_fonts(Look::Material).ui.first(), Some(&"Roboto"));
+        assert_eq!(look_fonts(Look::Konosuba).record.first(), Some(&"Palatino Linotype"));
+        assert_eq!(look_fonts(Look::Bluearchive).ui.first(), Some(&"Noto Sans JP"));
+        assert_eq!(look_fonts(Look::Neon).numbers, ["Bahnschrift", "Avenir Next"].iter().chain(look_fonts(Look::Neon).ui).copied().collect::<Vec<_>>().as_slice());
+    }
+
+    #[test]
+    fn generic_names_map_to_the_systems_fonts() {
+        assert_eq!(wanted("-apple-system"), Wanted::Ui);
+        assert_eq!(wanted("system-ui"), Wanted::Ui);
+        assert_eq!(wanted("BlinkMacSystemFont"), Wanted::Ui);
+        assert_eq!(wanted("serif"), Wanted::Generic(Generic::Serif));
+        assert_eq!(wanted("ui-monospace"), Wanted::Generic(Generic::Monospace));
+        assert_eq!(wanted("monospace"), Wanted::Generic(Generic::Monospace));
+        assert_eq!(wanted("sans-serif"), Wanted::Ui);
+        assert_eq!(wanted("cursive"), Wanted::Generic(Generic::Cursive));
+        assert_eq!(wanted("Georgia"), Wanted::Name("Georgia"));
+    }
+
+    #[test]
+    fn a_looks_record_font_is_found_at_600() {
+        use music_backend::settings::Look;
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        // Vinyl's serif: whichever the system has, at a heavier weight than regular.
+        let font = pick(&db, look_fonts(Look::Vinyl).record, 600).expect("a serif");
+        let face = ttf_parser::Face::parse(&font.bytes, font.index).unwrap();
+        assert!(face.weight().to_number() >= 600, "{} at {}", font.family, face.weight().to_number());
+        assert!(pick(&db, look_fonts(Look::Future).numbers, 400).is_some(), "a mono font");
     }
 }

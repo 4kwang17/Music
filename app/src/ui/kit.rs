@@ -29,7 +29,7 @@ pub fn room(ctx: &egui::Context, taken: f32) -> f32 {
 }
 
 pub fn title(ui: &mut egui::Ui, t: &Tokens, text: &str) {
-    ui.label(RichText::new(text).size(20.0).strong().color(t.text));
+    ui.label(RichText::new(text).size(22.0).family(crate::fonts::record()).color(t.text));
     ui.add_space(12.0);
 }
 

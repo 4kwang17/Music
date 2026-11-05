@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(26.0); // the folder icon's place
         let folder_label = folder.unwrap_or("Choose folder");
-        let folder_button = egui::Button::new(RichText::new(folder_label).color(t.text))
+        let folder_button = egui::Button::new(RichText::new(folder_label).family(crate::fonts::record()).color(t.text))
             .fill(egui::Color32::TRANSPARENT)
             .corner_radius(t.radius)
             .min_size(egui::vec2(0.0, 36.0));

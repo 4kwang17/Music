@@ -107,7 +107,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 let position = state.map_or(0, |s| s.position_ms);
                 let duration = state.and_then(|s| s.duration_ms);
                 let shown = drag.seeking.map_or(position, |ms| ms as u64);
-                ui.label(RichText::new(format_time(state.map(|_| shown))).color(t.muted).size(12.0).monospace());
+                ui.label(RichText::new(format_time(state.map(|_| shown))).color(t.muted).size(12.0).family(crate::fonts::numbers()));
                 let mut value = drag.seeking.unwrap_or(position as f64);
                 let max = duration.unwrap_or(0).max(1) as f64;
                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
@@ -119,7 +119,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if response.drag_stopped() || (response.changed() && !response.dragged()) {
                     out.seek = drag.seeking.take().map(|ms| ms as u64);
                 }
-                ui.label(RichText::new(format_time(duration)).color(t.muted).size(12.0).monospace());
+                ui.label(RichText::new(format_time(duration)).color(t.muted).size(12.0).family(crate::fonts::numbers()));
             });
         });
         // The volume, and how the song reaches the speakers.

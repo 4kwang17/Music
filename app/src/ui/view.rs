@@ -61,7 +61,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         out.close = true;
     }
     left_ui.add_space(16.0);
-    left_ui.add(egui::Label::new(RichText::new(song.title).color(t.text).size(22.0).strong()).truncate());
+    left_ui.add(egui::Label::new(RichText::new(song.title).color(t.text).size(22.0).family(crate::fonts::record())).truncate());
     left_ui.add(egui::Label::new(RichText::new(song.artist).color(t.muted).size(15.0)).truncate());
     // Clear of the close button above it.
     let pane = egui::Rect::from_min_max(egui::pos2(left.right() + 40.0, close.bottom() + 12.0), inner.max);

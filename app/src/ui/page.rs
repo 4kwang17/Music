@@ -69,7 +69,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
     if let Some(subtitle) = header.subtitle {
         child.add(egui::Label::new(RichText::new(subtitle).size(14.0).color(t.text)).truncate());
     }
-    child.add(egui::Label::new(RichText::new(header.title).size(28.0).strong().color(t.text)).truncate());
+    child.add(egui::Label::new(RichText::new(header.title).size(28.0).family(crate::fonts::record()).color(t.text)).truncate());
 
     let line = rect.bottom() - 0.5;
     ui.painter().hline(rect.x_range(), line, egui::Stroke::new(1.0, t.line));

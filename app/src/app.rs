@@ -100,6 +100,8 @@ pub struct MusicApp {
     genre_run: Arc<std::sync::atomic::AtomicU64>,
     /// The open Edit aliases dialog.
     alias_editor: Option<crate::aliasedit::AliasEditor>,
+    /// The look whose fonts are installed.
+    fonts_for: Option<music_backend::settings::Look>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -121,7 +123,6 @@ impl MusicApp {
         // Names sort in the system's language, as the web UI's did.
         music_backend::view::text::use_language(system_languages().first().map(String::as_str));
         still_style(ctx);
-        crate::fonts::install(ctx);
         let paths = paths(&args);
         let (events_tx, events) = events::channel(ctx);
         let channel = Arc::clone(&events_tx);
@@ -171,7 +172,10 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None };
+        // The look's fonts before the first frame: titles ask for the record font by name.
+        let look = args.look.as_deref().and_then(|name| crate::prefs::LOOKS.iter().find(|(_, n)| n.replace(' ', "").eq_ignore_ascii_case(name))).map_or(appearance.look, |(look, _)| *look);
+        crate::fonts::install(ctx, look);
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -207,6 +211,11 @@ impl MusicApp {
         }
         let dark = crate::theme::is_dark(a.color_mode, ctx.system_theme());
         let tokens = crate::theme::tokens_of(a, dark);
+        // The look's fonts, read again only when the look changes.
+        if self.fonts_for != Some(a.look) {
+            crate::fonts::install(ctx, a.look);
+            self.fonts_for = Some(a.look);
+        }
         if self.theme != Some((tokens, dark)) {
             crate::theme::apply(ctx, &tokens, dark);
             self.theme = Some((tokens, dark));
