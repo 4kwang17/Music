@@ -1,0 +1,51 @@
+//! Music Player's egui app: the same window on Windows, macOS and Linux.
+//!
+//!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll]
+
+// No console window in release builds on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod events;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+
+/// The app's id: its folders, and the name the system knows it by.
+pub const APP_ID: &str = "com.musicplayer.desktop";
+
+/// What the command line asks for.
+#[derive(Clone, Debug, Default)]
+pub struct Args {
+    /// A music folder to open instead of the saved one.
+    pub folder: Option<PathBuf>,
+    /// Quit after this many seconds and print the perf summary (measuring).
+    pub seconds: Option<u64>,
+    /// Scroll the Songs list by itself (measuring).
+    pub autoscroll: bool,
+}
+
+fn args() -> Args {
+    let mut args = Args::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--seconds" => args.seconds = it.next().and_then(|v| v.parse().ok()),
+            "--autoscroll" => args.autoscroll = true,
+            _ => args.folder = Some(PathBuf::from(arg)),
+        }
+    }
+    args
+}
+
+fn main() -> eframe::Result {
+    let args = args();
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Music Player")
+        .with_app_id(APP_ID)
+        .with_inner_size([1180.0, 760.0])
+        .with_min_inner_size([820.0, 520.0]);
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args)))))
+}
