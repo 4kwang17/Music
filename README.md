@@ -177,9 +177,12 @@ The project is a Cargo workspace:
 
 - `core/`: library scanning, tags, cover art, the play queue and the audio engine (rodio).
 - `tui/`: the terminal player (ratatui).
-- `desktop/`: the Tauri app. The Rust backend is in `src/`; the interface is plain HTML, CSS and
-  JavaScript in `ui/`.
-- `desktop/web/`: the page phones open when hosting is on, served by `desktop/src/host/`.
+- `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists, photos,
+  the looks' pictures and hosting. It doesn't depend on Tauri: a UI starts it, calls its methods
+  (`src/api/`) and listens to its events (`src/events.rs`).
+- `desktop/`: the Tauri app: `src/` wraps the backend's methods as commands and sends its events to
+  the window; the interface is plain HTML, CSS and JavaScript in `ui/`.
+- `desktop/web/`: the page phones open when hosting is on, served by `backend/src/host/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so
   `ui/` can be opened in a normal browser.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are
