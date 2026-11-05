@@ -53,3 +53,25 @@ cargo run --release -p music-app -- --look studio --dark --play --size 900x700
 | 15 | Espresso | With Dark: dark walnut, dark cardboard with light labels, espresso paper, gold accent; records' edges picked out with a faint light rim | ✓ | | |
 | 16 | Dialogs | Settings and the other dialogs have 3-point corners on Vinyl's surface | ✓ (Settings) | | |
 | 17 | Other looks | Material, Glass and Studio look as before | ✓ (Material, Glass, Studio) | | |
+
+## Neon (branch `egui-look-neon`)
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | The club | Wide window (980 points or more): the marquee across the top, the tabs under it, the songs in a centred column (860 wide at most, 14 round, the surface see-through) and the player as a chrome pill along the bottom, all on a brick wall at night (darker towards the bottom corners) or white tile by day | ✓ | | |
+| 2 | Marquee | A sign with a 2-point accent border, 18 round; at night it glows outside and in. The playing cover 150 across with a 3-point accent ring (glowing at night); NOW PLAYING spaced out in the accent; the title big in tube letters (white core and pink glow at night, the accent by day, no glow); the artist and album under it; Up next / Lyrics on the right behind a faint accent line | ✓ | | |
+| 3 | Dark tubes | Nothing loaded: the title reads SELECT A SONG in outlined letters (muted outline, no fill), the cover is the note | ✓ | | |
+| 4 | Nothing flickers | The title, the chosen tab and the sung lyric are lit and steady; nothing blinks or pulses, ever; the window redraws only as before | ✓ (looks) | | |
+| 5 | Cover opens the view | Clicking the marquee's cover opens the lyrics view; its rounded corners' outsides don't | ✓ (looks; clicks unchecked) | | |
+| 6 | Signs | Wide: the tabs are capitals of the record font, 19 points, spaced; the chosen one lit in tube letters, the others dimmer (the text colour hovered); the folder, tabs, search, status and Settings centred as one row; the search narrows when the row doesn't fit. Narrow: the shared tabs, the chosen one in the accent (glowing at night). Clicking one changes tab | ✓ (looks; hover and clicks unchecked) | | |
+| 7 | Title strips | Every width: each song is a cream strip 56 tall, 8 apart, with a soft shadow: its number from 100 in pink in a box behind a dashed line, the title in capitals, the length on the right, the artist on a band of the accent across the middle to the strip's edge. Selected: a pink tint. Hovered: a faint accent outline. Playing: an accent outline (glowing at night). A playlist song not found: faded, its title in italics | ✓ (looks; hover, selection and not-found unchecked) | | |
+| 8 | Strips and keys | Arrow keys, Page Up/Down, Home/End and a song played elsewhere keep the right strip in view (64 a row); double-click plays, right-click gives the menu; clicks between strips do nothing | | | |
+| 9 | Column heads | TITLE ARTIST ALBUM GENRE TIME in capitals of the record font, 8 apart; the sorted one and a hovered one in the text colour; clicking sorts | ✓ (looks; clicks unchecked) | | |
+| 10 | Chrome console | Wide: the player is a chrome pill (light chrome by day, gunmetal at night) with a light line along its top and a shadow under it; Play is black with a white mark and an accent ring: 3 points when stopped (glowing at night), 4 points with a wide accent glow (by day too) while playing, still; only the round button answers | ✓ (looks; clicks unchecked) | | |
+| 11 | Playback line and volume | Every width: the seek line 3 points thick (5 hovered), the played part in the accent, glowing at night, a white thumb with an accent ring on hover; click or drag seeks. The volume is a 4-point track, the muted colour up to the level and a round thumb; dragging changes it; with Lossless on it's dimmed and still | ✓ (looks; drags unchecked) | | |
+| 12 | Narrow Play | Narrow: Play is a round button in the text colour with the surface's mark, glowing at night | ✓ | | |
+| 13 | Lyrics view | Wide: the view on the wall, the lines in capitals of the record font on a see-through glass with a 2-point accent border (glowing at night), the sung line in tube letters; the console stays under it. Narrow: the shared view | ✓ | | |
+| 14 | Primary buttons | Play on a page, Settings' Close and the dialogs' main buttons glow at night | ✓ (page, Settings) | | |
+| 15 | Short window | A short wide window (1100×520): the marquee keeps its 216 points, the songs get what's left | ✓ | | |
+| 16 | Narrow | Below 980 points: the shared layout (no marquee, wall or chrome) with Neon's colours, strips, heads, tabs, Play, seek line and volume | ✓ | | |
+| 17 | Other looks | Material, Glass, Studio and Vinyl look as before | ✓ (Material, Glass, Studio, Vinyl, Vinyl's view) | | |
