@@ -1,0 +1,23 @@
+# Throwaway spike: is egui smoother than the WebKit UI for the full lyrics view
+# and a song's video? Not part of the app's workspace.
+[package]
+name = "egui-test"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# The video screen: libmpv drawing into the window (needs libmpv-dev).
+video = []
+
+[dependencies]
+music-core = { path = "../../core" }
+eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+# The Wayland display, for mpv to decode on the GPU into the window (video.rs)
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[profile.release]
+debug = 1
