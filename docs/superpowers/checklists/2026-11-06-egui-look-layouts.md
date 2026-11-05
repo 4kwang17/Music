@@ -31,3 +31,25 @@ cargo run --release -p music-app -- --look studio --dark --play --size 900x700
 | 14 | Narrow | At 980 points or less: the shared layout (no meters, monitors, rack or console), with Studio's colours, lanes and teleprompter | ✓ | | |
 | 15 | Night session | With Dark: black anodized gear, amber meters and LCD, amber accent, dark desk | ✓ | | |
 | 16 | Other looks | Material, Glass and the others look as before | ✓ (Material, Glass) | | |
+
+## Vinyl (branch `egui-look-vinyl`)
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | Listening room | Wide window (980 points or more): the top bar is a paper-and-cardboard sign with a thick walnut edge under it and the folder name bigger, in italics; the turntable fills the left 46 % on walnut (dark grain lines, a hair off vertical); the crate is on the right; the controls sit on walnut along the bottom | ✓ | | |
+| 2 | The record stands still | The playing cover is the round label in the middle of a black grooved record with a spindle, a darker platter ring around it and two faint wedges of light; with nothing playing the label is the accent with a light note. Nothing turns, ever | ✓ | | |
+| 3 | Tonearm | Nothing loaded: the arm stands off the record on the right. Playing or paused: it rests on the record's edge at the start and moves in towards the label as the song goes on, a step with each position update (every 200 ms while playing, no faster) | ✓ (start, 19 %; looks) | | |
+| 4 | Names on the wood | Under the record: the title big in the serif, the artist and the album in light wood colours; clicking the record opens the lyrics view | ✓ (looks; clicks unchecked) | | |
+| 5 | Booklet | Up next / Lyrics on a paper page with a shadow above it; the tabs in small capitals of the serif; Up next's songs in the serif; double-click, remove and Clear still work | ✓ (looks; clicks unchecked) | | |
+| 6 | Dividers | The tabs stand along the crate's top as cardboard dividers with rounded tops in the serif; the chosen one is lighter, stands up and merges with the cardboard band; a hovered one rises a little; clicking one changes tab | ✓ (looks; hover and clicks unchecked) | | |
+| 7 | Sleeves in the bin | Wide, Albums tab: sleeves in rows 104 apart, each showing its title on a paper tab and the top of its cover, the row in front hiding the rest; the last row whole; hovering lifts a sleeve whole, in front; clicking opens the album; right-click gives its menu | ✓ (looks; hover and clicks unchecked) | | |
+| 8 | Records in sleeves | Every width, album cards (not artists, genres or playlists): the cover is 88 % of the card with a black record peeking out on the right; hovering slides the record a little further out. An album's page: its record peeks out further, the gaps around the cover are wider. Every card and page picture has a soft shadow | ✓ (looks; hover unchecked) | | |
+| 9 | Printed songs | Every width: the list is on paper; each row is the track number, the title in the serif, "— artist" in italics, a dotted leader and the length; the playing song has still bars at the left and its title bolder, underlined with a wavy red pencil line; the heads are Title Artist Album Genre Time in small capitals, the sorted one darker, clicking still sorts | ✓ (looks; clicks unchecked) | | |
+| 10 | Plinth controls | Play/pause is a square red button standing on a darker edge (it sinks when pressed); the seek line is a strip from gold to the accent, the rest darker, a thumb on hover; click or drag seeks. The volume is a pitch fader: tick marks every 10 behind a thin track; dragging changes it; with Lossless on it's dimmed | ✓ (looks; drags unchecked) | | |
+| 11 | Pencil | The sung lyric line is underlined with a wavy red line, in the booklet and in the lyrics view, at every width | ✓ | | |
+| 12 | Lyrics view | Wide: walnut all over, the record (label = cover) on the left, the names in wood colours, the lyrics on a paper page in the bold serif, the plinth still under it. Narrow: the shared view with the pencil | ✓ | | |
+| 13 | Paper grain | A very faint dot pattern on the background (around the list, in the narrow top bar) | ✓ | | |
+| 14 | Narrow | At less than 980 points: the shared layout (no turntable, dividers or bin) with Vinyl's colours, printed rows, sleeves' records and pencil | ✓ | | |
+| 15 | Espresso | With Dark: dark walnut, dark cardboard with light labels, espresso paper, gold accent; records' edges picked out with a faint light rim | ✓ | | |
+| 16 | Dialogs | Settings and the other dialogs have 3-point corners on Vinyl's surface | ✓ (Settings) | | |
+| 17 | Other looks | Material, Glass and Studio look as before | ✓ (Material, Glass, Studio) | | |
