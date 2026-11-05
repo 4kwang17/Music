@@ -64,9 +64,17 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
     let mut out = Output::default();
     ui.horizontal(|ui| {
         ui.add_space(12.0);
+        // Vinyl's booklet: the tabs in small capitals of the record font (vinyl.css .panel-tab).
+        let booklet = crate::looks::vinyl::in_room(t, ui.ctx());
         for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
             let fill = if each == tab { t.container } else { egui::Color32::TRANSPARENT };
-            let button = egui::Button::new(RichText::new(label).color(t.text)).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 30.0));
+            let text: egui::WidgetText = if booklet {
+                let color = if each == tab { t.text } else { t.muted };
+                crate::looks::vinyl::small_caps(label, 13.0, crate::fonts::record(), color, 0.65).into()
+            } else {
+                RichText::new(label).color(t.text).into()
+            };
+            let button = egui::Button::new(text).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 30.0));
             if ui.add(button).clicked() && each != tab {
                 out.tab = Some(each);
             }

@@ -16,6 +16,7 @@ impl MusicApp {
         match (t.look, t.glass) {
             (Look::Glass, Some(glass)) if width >= 981.0 => self.floating(ui, t, &glass, current, offset),
             (Look::Studio, _) if crate::looks::studio::on_desk_at(t, width) => self.desk(ui, t, current, offset),
+            (Look::Vinyl, _) if crate::looks::vinyl::in_room_at(t, width) => self.room(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -35,8 +36,8 @@ impl MusicApp {
         central.show(ui, |ui| self.library(ui, t, current, offset));
     }
 
-    /// The player along the bottom, as a panel: Studio's console on a wide window, else the
-    /// shared bar filled with `fill`.
+    /// The player along the bottom, as a panel: Studio's console or Vinyl's plinth on a wide
+    /// window, else the shared bar filled with `fill`.
     pub(super) fn console(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, fill: egui::Color32, current: Option<music_core::TrackId>) {
         use crate::looks::studio;
         if studio::on_desk(t, ui.ctx()) {
@@ -47,6 +48,22 @@ impl MusicApp {
                 let inner = ui.max_rect().shrink2(egui::vec2(16.0, 8.0));
                 let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                 self.player_bar(&mut player_ui, &studio::console_tokens(t, &g), current);
+            });
+            return;
+        }
+        if crate::looks::vinyl::in_room(t, ui.ctx()) {
+            use crate::looks::vinyl;
+            let r = vinyl::room(t.dark);
+            let wood = vinyl::wood_tokens(t, &r);
+            let bottom = egui::Panel::bottom("player").exact_size(vinyl::PLINTH).frame(egui::Frame::new());
+            bottom.show(ui, |ui| {
+                let plinth = ui.max_rect();
+                vinyl::paint_walnut(ui.painter(), plinth, &r);
+                let inner = egui::Rect::from_min_max(plinth.min + egui::vec2(16.0, 10.0), plinth.max - egui::vec2(16.0, 4.0));
+                let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                // A button hovered on the wood lights up faintly (.icon-button:hover, --raised).
+                player_ui.visuals_mut().widgets.hovered.bg_fill = wood.raised;
+                self.player_bar(&mut player_ui, &wood, current);
             });
             return;
         }
@@ -105,6 +122,101 @@ impl MusicApp {
         let tabs = crate::ui::panel::tabs(&mut unit_ui, t, self.panel_tab);
         self.apply_panel_top(tabs);
         self.panel_body(&mut unit_ui, t);
+    }
+
+    /// Vinyl on a wide window (vinyl.css, min-width 980px): the shop sign along the top, the
+    /// turntable on its walnut plinth on the left with the booklet under it, the crate on the
+    /// right with the tabs as cardboard dividers, the plinth with the controls along the bottom.
+    fn room(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::vinyl;
+        let r = vinyl::room(t.dark);
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let l = vinyl::listening(ui.max_rect());
+            vinyl::paint_sign(ui.painter(), l.top, &r);
+            let bar = egui::Rect::from_min_max(l.top.min + egui::vec2(10.0, 0.0), l.top.max - egui::vec2(16.0, 4.0));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            self.top_bar(&mut bar_ui, t, false);
+            self.crate_dividers(ui, &r, l.library);
+            let list = egui::Rect::from_min_max(egui::pos2(l.library.left() + 12.0, l.library.top() + vinyl::BAND + 4.0), l.library.max - egui::vec2(12.0, 0.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
+            self.turntable(ui, t, &r, l.panel, current);
+        });
+    }
+
+    /// The crate's top: a band of cardboard with the tabs standing in it as dividers.
+    fn crate_dividers(&mut self, ui: &mut egui::Ui, r: &crate::looks::vinyl::Room, library: egui::Rect) {
+        use crate::looks::vinyl;
+        let band = egui::Rect::from_min_size(library.min, egui::vec2(library.width(), vinyl::BAND));
+        ui.painter().rect_filled(band, 0.0, r.cardboard_front);
+        let galleys: Vec<_> = Tab::ALL.iter().map(|tab| ui.painter().layout_no_wrap(tab.label().to_string(), egui::FontId::new(14.0, crate::fonts::record()), egui::Color32::PLACEHOLDER)).collect();
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x).collect();
+        let selected = Tab::ALL.iter().position(|&tab| tab == self.tab).unwrap_or(0);
+        // Each divider answers over its whole slot in the band, wherever it stands.
+        let resting = vinyl::dividers(library, &widths, selected, None);
+        let mut hovered = None;
+        let mut clicked = None;
+        for (i, rect) in resting.iter().enumerate() {
+            let slot = egui::Rect::from_min_max(egui::pos2(rect.left(), band.top()), egui::pos2(rect.right(), band.bottom()));
+            let response = ui.interact(slot, ui.scope_id().with(("divider", i)), egui::Sense::click());
+            if response.hovered() {
+                hovered = Some(i);
+            }
+            if response.clicked() {
+                clicked = Some(i);
+            }
+        }
+        for (i, (rect, galley)) in vinyl::dividers(library, &widths, selected, hovered).into_iter().zip(galleys).enumerate() {
+            vinyl::paint_divider(ui.painter(), rect, r, i == selected, galley);
+        }
+        if let Some(i) = clicked.filter(|&i| i != selected) {
+            self.tab = Tab::ALL[i];
+            self.model.close_page();
+        }
+    }
+
+    /// The turntable: the playing record on the walnut, the names under it, the tonearm as far
+    /// across as the song was last heard to be, and the booklet (Up next, lyrics) under them.
+    fn turntable(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, r: &crate::looks::vinyl::Room, panel: egui::Rect, current: Option<music_core::TrackId>) {
+        use crate::looks::vinyl;
+        vinyl::paint_walnut(ui.painter(), panel, r);
+        let deck = vinyl::turntable(panel, ui.ctx().viewport_rect().height());
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        vinyl::paint_record(ui, deck.center, deck.radius, r, t.accent, cover.as_ref(), &vinyl::ON_PLINTH);
+        let disc = egui::Rect::from_center_size(deck.center, egui::vec2(2.0 * deck.radius, 2.0 * deck.radius));
+        // The record is round (a round button): its square's corners don't open the view.
+        let record = ui.interact(disc, ui.scope_id().with("vinyl-record"), egui::Sense::click()).on_hover_text("Full-window lyrics (L)");
+        if record.clicked() && record.interact_pointer_pos().is_some_and(|p| p.distance(deck.center) <= deck.radius) {
+            self.open_view();
+        }
+        let (title, artist, album) = self.panel_names(current);
+        let names = egui::Rect::from_min_max(egui::pos2(panel.left() + 24.0, disc.bottom() + 16.0), egui::pos2(panel.right() - 24.0, deck.np.bottom()));
+        let mut names_ui = ui.new_child(egui::UiBuilder::new().max_rect(names).layout(egui::Layout::top_down(egui::Align::Center)));
+        names_ui.set_clip_rect(names.intersect(panel));
+        let title = if title.is_empty() { "Nothing playing".to_string() } else { title };
+        names_ui.add(egui::Label::new(egui::RichText::new(title).color(r.on_wood).size(24.0).family(crate::fonts::record())).truncate());
+        names_ui.add_space(2.0);
+        if !artist.is_empty() {
+            names_ui.add(egui::Label::new(egui::RichText::new(artist).color(r.on_wood)).truncate());
+        }
+        if !album.is_empty() {
+            names_ui.add(egui::Label::new(egui::RichText::new(album).color(r.on_wood_muted).size(13.0)).truncate());
+        }
+        // The tonearm stands over the record (.np::after), where the song was last heard to be.
+        vinyl::paint_tonearm(ui.painter(), deck.arm, vinyl::arm_angle(current.is_some(), self.progress()));
+        // The booklet under them; on a short window it keeps room for its tabs, over the names,
+        // so Up next and the lyrics can still be reached.
+        let top = (deck.np.bottom() + 4.0).min(panel.bottom() - 84.0);
+        let booklet = egui::Rect::from_min_max(egui::pos2(panel.left() + 18.0, top), egui::pos2(panel.right() - 18.0, panel.bottom()));
+        vinyl::paint_booklet(ui.painter(), booklet, r);
+        let mut page_ui = ui.new_child(egui::UiBuilder::new().max_rect(booklet.shrink2(egui::vec2(0.0, 2.0))));
+        page_ui.set_clip_rect(booklet);
+        page_ui.add_space(10.0);
+        let tabs = crate::ui::panel::tabs(&mut page_ui, t, self.panel_tab);
+        self.apply_panel_top(tabs);
+        self.panel_body(&mut page_ui, t);
     }
 
     /// Glass on a wide window (glass.css, min-width 981px): a tab pill on the left, the library and

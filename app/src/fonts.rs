@@ -197,6 +197,14 @@ pub const TAPE: &str = "tape";
 /// Studio's tape font list (studio.css `--font-tape`).
 pub const TAPE_FONTS: &[&str] = &["Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", "cursive"];
 
+/// The record font at its normal weight (Vinyl's printed rows and booklet); the record font
+/// (600) in other looks.
+pub const RECORD_TEXT: &str = "record-text";
+
+pub fn record_text() -> FontFamily {
+    FontFamily::Name(RECORD_TEXT.into())
+}
+
 pub fn tape() -> FontFamily {
     FontFamily::Name(TAPE.into())
 }
@@ -213,9 +221,10 @@ pub fn bold() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
 
-/// The font of a card's title: the UI font at 600 (.card-title), Neon's record font.
+/// The font of a card's title: the UI font at 600 (.card-title), Neon's and Vinyl's record font.
 pub fn card_title(look: music_backend::settings::Look) -> FontFamily {
-    if look == music_backend::settings::Look::Neon { record() } else { bold() }
+    use music_backend::settings::Look;
+    if matches!(look, Look::Neon | Look::Vinyl) { record() } else { bold() }
 }
 
 /// Whether `look`'s numbers are in its UI font (`--font-numbers: var(--font-ui)`). The CSS
@@ -273,9 +282,10 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
     let bold = faces(BOLD, lists.ui, 600);
     // Read from disk only for Studio; every look has the family, so asking for it never fails.
     let tape = if look == music_backend::settings::Look::Studio { faces(TAPE, TAPE_FONTS, 600) } else { bold.clone() };
+    let record_text = if look == music_backend::settings::Look::Vinyl { faces(RECORD_TEXT, lists.record, 400) } else { record.clone() };
     let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
     let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold), (TAPE, tape)] {
+    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold), (TAPE, tape), (RECORD_TEXT, record_text)] {
         definitions.families.insert(FontFamily::Name(family.into()), faces.into_iter().chain(egui_own.iter().cloned()).collect());
     }
     let proportional = definitions.families.entry(FontFamily::Proportional).or_default();
@@ -368,8 +378,8 @@ mod tests {
     #[test]
     fn card_titles_and_times_follow_the_css() {
         use music_backend::settings::Look;
-        // .card-title is the UI font at 600; Neon alone sets it in its record font.
-        assert_eq!(card_title(Look::Vinyl), bold());
+        // .card-title is the UI font at 600; Neon and Vinyl set it in their record font.
+        assert_eq!(card_title(Look::Vinyl), record(), "vinyl.css: .card-title in the record font");
         assert_eq!(card_title(Look::Material), bold());
         assert_eq!(card_title(Look::Neon), record());
         // Where --font-numbers is the UI font, times keep a font whose digits are all one width.

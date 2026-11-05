@@ -1004,7 +1004,7 @@ impl MusicApp {
                 chosen = Some((choice, group));
             }
         };
-        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, &mut source, &mut menu);
+        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, tab == Tab::Albums, &mut source, &mut menu);
         if let Some(index) = out.open {
             self.model.open_page(tab, index);
             self.scroll_to = Some(0);
@@ -1152,7 +1152,8 @@ impl MusicApp {
             }
             PanelTab::Lyrics => {
                 let position = self.position_now();
-                let out = crate::ui::lyrics::show(ui, t, &self.lyrics.shown, position, &mut self.panel_lines, &crate::ui::lyrics::PANEL, "panel-lyrics");
+                let size = if t.look == music_backend::settings::Look::Vinyl { &crate::looks::vinyl::PANEL_LYRICS } else { &crate::ui::lyrics::PANEL };
+                let out = crate::ui::lyrics::show(ui, t, &self.lyrics.shown, position, &mut self.panel_lines, size, "panel-lyrics");
                 self.apply_lyrics(ui.ctx(), out);
             }
         });
@@ -1259,9 +1260,17 @@ impl eframe::App for MusicApp {
         // Behind everything: Glass's gradient and the playing cover, blurred, under its veil (also
         // the lyrics view's background).
         // Studio's teleprompter stands in a dark room: no cover behind it.
-        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio);
+        // Vinyl's lyrics view on the plinth is walnut, with no cover behind it either.
+        let room = crate::looks::vinyl::in_room_at(&tokens, viewport.width());
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
+        if tokens.look == music_backend::settings::Look::Vinyl {
+            // A faint paper grain behind everything (vinyl.css body).
+            ui.painter().rect_filled(viewport, 0.0, tokens.bg);
+            crate::looks::vinyl::paint_grain(ui, viewport, &crate::looks::vinyl::room(tokens.dark));
+            fills.0 = egui::Color32::TRANSPARENT;
+        }
         if let Some(glass) = tokens.glass {
             paint_gradient(ui.painter(), viewport, glass.gradient);
             if let Some(texture) = &cover_backdrop {

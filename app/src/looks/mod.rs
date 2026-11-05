@@ -3,3 +3,4 @@
 //! `app/layouts.rs`.
 
 pub mod studio;
+pub mod vinyl;

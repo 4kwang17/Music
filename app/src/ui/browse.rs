@@ -65,9 +65,10 @@ pub fn ring(ui: &egui::Ui, t: &Tokens, rect: egui::Rect, round: bool, corner: f3
     }
 }
 
-/// Draw `entries` as cards or a list; `menu` draws an entry's right-click menu.
+/// Draw `entries` as cards or a list; `menu` draws an entry's right-click menu. `albums`: they're
+/// albums (Vinyl draws them as sleeves).
 #[allow(clippy::too_many_arguments)]
-pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
+pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, albums: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
     let mut out = Output::default();
     if playlists {
         ui.add_space(8.0);
@@ -106,12 +107,17 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 clicked(response, i);
             }
         });
+    } else if albums && crate::looks::vinyl::in_room(t, ui.ctx()) {
+        sleeves(ui, t, entries, source, &mut clicked);
     } else {
         let (gap_x, gap_y, min_card) = (18.0, 22.0, 168.0);
         let width = ui.available_width() - 8.0;
         let columns = (((width + gap_x) / (min_card + gap_x)).floor() as usize).max(1);
         let card = (width - gap_x * (columns - 1) as f32) / columns as f32;
-        let row_height = card + 8.0 + 44.0 + gap_y;
+        // Vinyl: an album's sleeve is 88 % of the card, its record peeking out on the right.
+        let vinyl = (t.look == music_backend::settings::Look::Vinyl).then(|| crate::looks::vinyl::room(t.dark));
+        let side = if vinyl.is_some() && albums { 0.88 * card } else { card };
+        let row_height = side + 8.0 + 44.0 + gap_y;
         let rows = entries.len().div_ceil(columns);
         egui::ScrollArea::vertical().id_salt("browse-cards").auto_shrink([false, false]).show_rows(ui, row_height, rows, |ui, range| {
             for row in range {
@@ -119,13 +125,21 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 for column in 0..columns {
                     let i = row * columns + column;
                     let Some(entry) = entries.get(i) else { break };
-                    let cell = egui::Rect::from_min_size(line.min + egui::vec2(column as f32 * (card + gap_x), 0.0), egui::vec2(card, card + 52.0));
+                    let cell = egui::Rect::from_min_size(line.min + egui::vec2(column as f32 * (card + gap_x), 0.0), egui::vec2(card, side + 52.0));
                     let response = ui.interact(cell, ui.scope_id().with(("card", i)), egui::Sense::click());
-                    let picture = egui::Rect::from_min_size(cell.min, egui::vec2(card, card));
+                    let picture = egui::Rect::from_min_size(cell.min, egui::vec2(side, side));
+                    if let Some(room) = &vinyl {
+                        if albums {
+                            // Hovering slides the record a little further out.
+                            let (center, radius) = crate::looks::vinyl::sleeve_disc(picture, 0.12, response.hovered());
+                            crate::looks::vinyl::paint_sleeve_disc(ui.painter(), center, radius, picture.right() - center.x, t.accent, room);
+                        }
+                        crate::looks::vinyl::paint_picture_shadow(ui.painter(), picture, if entry.picture.round { side / 2.0 } else { t.radius });
+                    }
                     paint_picture(ui, t, &entry.picture, picture, t.radius, source);
                     ring(ui, t, picture, entry.picture.round, t.radius);
                     if response.hovered() {
-                        let radius = if entry.picture.round { card / 2.0 } else { t.radius };
+                        let radius = if entry.picture.round { side / 2.0 } else { t.radius };
                         ui.painter().rect_stroke(picture.expand(3.0), radius + 3.0, egui::Stroke::new(2.0, t.line), egui::StrokeKind::Middle);
                     }
                     let align = if entry.picture.round { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
@@ -139,4 +153,83 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
         });
     }
     out
+}
+
+/// Vinyl's bin on a wide window (vinyl.css .card-grid:has(.album-card)): albums as sleeves
+/// standing in rows 104 apart, each showing its title on a paper tab and the top of its cover,
+/// the row in front hiding the rest; a hovered sleeve is lifted out, whole, in front.
+fn sleeves(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], source: &mut dyn Pictures, clicked: &mut dyn FnMut(egui::Response, usize)) {
+    use crate::looks::vinyl::{self, BIN_GAP, BIN_ROW};
+    let room = vinyl::room(t.dark);
+    let width = ui.available_width() - 8.0;
+    let bin = vinyl::bin(width);
+    let rows = entries.len().div_ceil(bin.columns);
+    // The last row stands whole, with 110 under it (padding-bottom): room for a few more rows.
+    let whole = vinyl::sleeve(egui::Pos2::ZERO, bin.card, false).bottom;
+    let extra = ((whole - BIN_ROW + 110.0) / BIN_ROW).ceil() as usize;
+    let lifted_id = ui.scope_id().with("vinyl-lifted");
+    let lifted: Option<usize> = ui.data(|d| d.get_temp(lifted_id)).flatten();
+    let mut hovered = None;
+    // Rows exactly BIN_ROW apart (show_rows adds the spacing to each): no strip between them
+    // that answers to nothing.
+    ui.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical().id_salt("browse-sleeves").auto_shrink([false, false]).show_rows(ui, BIN_ROW, rows + extra, |ui, range| {
+        let mut front = None;
+        for row in range {
+            let (line, _) = ui.allocate_exact_size(egui::vec2(width, BIN_ROW), egui::Sense::hover());
+            if row >= rows {
+                continue;
+            }
+            for column in 0..bin.columns {
+                let i = row * bin.columns + column;
+                let Some(entry) = entries.get(i) else { break };
+                let at = line.min + egui::vec2(column as f32 * (bin.card + BIN_GAP), 0.0);
+                if lifted == Some(i) {
+                    // Drawn last, in front of the rows before it.
+                    front = Some((i, entry, at));
+                    continue;
+                }
+                let s = vinyl::sleeve(at, bin.card, false);
+                // A sleeve answers where it shows: down to the sleeve in front, or all of it.
+                let covered = entries.get(i + bin.columns).is_some();
+                let shows = vinyl::sleeve_hit(at, bin.card, BIN_ROW, covered, false);
+                let response = ui.interact(shows, ui.scope_id().with(("sleeve", i)), egui::Sense::click());
+                paint_sleeve(ui, t, &room, entry, &s, false, source);
+                if response.hovered() {
+                    hovered = Some(i);
+                }
+                clicked(response, i);
+            }
+        }
+        if let Some((i, entry, at)) = front {
+            let s = vinyl::sleeve(at, bin.card, true);
+            let whole = vinyl::sleeve_hit(at, bin.card, BIN_ROW, false, true);
+            let response = ui.interact(whole, ui.scope_id().with(("sleeve", i)), egui::Sense::click());
+            paint_sleeve(ui, t, &room, entry, &s, true, source);
+            if response.hovered() {
+                hovered = Some(i);
+            }
+            clicked(response, i);
+        }
+    });
+    if hovered != lifted {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| d.insert_temp(lifted_id, hovered));
+}
+
+/// A sleeve in the bin: its title on a paper tab, the cover and the line under it.
+fn paint_sleeve(ui: &mut egui::Ui, t: &Tokens, room: &crate::looks::vinyl::Room, entry: &Entry, s: &crate::looks::vinyl::Sleeve, lifted: bool, source: &mut dyn Pictures) {
+    let painter = ui.painter();
+    painter.add(egui::epaint::Shadow { offset: [0, -1], blur: 3, spread: 0, color: egui::Color32::from_black_alpha(31) }.as_shape(s.tab, 2.0));
+    painter.rect_filled(s.tab, egui::CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, room.paper);
+    let title = crate::looks::studio::line(painter, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text, s.tab.width() - 16.0);
+    painter.galley(egui::pos2(s.tab.left() + 8.0, s.tab.center().y - title.size().y / 2.0), title, t.text);
+    crate::looks::vinyl::paint_picture_shadow(painter, s.picture, t.radius);
+    paint_picture(ui, t, &entry.picture, s.picture, t.radius, source);
+    if lifted {
+        ui.painter().rect_stroke(s.picture.expand(3.0), t.radius + 3.0, egui::Stroke::new(2.0, t.line), egui::StrokeKind::Middle);
+    }
+    let meta = crate::looks::studio::line(ui.painter(), &entry.details, egui::FontId::new(12.5, egui::FontFamily::Proportional), t.muted, s.picture.width());
+    ui.painter().galley(egui::pos2(s.picture.left(), s.meta), meta, t.muted);
 }

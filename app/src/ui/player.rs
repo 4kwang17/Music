@@ -43,6 +43,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     let width = ui.available_width();
     // Studio's desk: hardware keys, a timeline ruler and a channel fader.
     let console = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
+    // Vinyl's plinth: a square red start/stop button, a brushed strip and a pitch fader.
+    let plinth = crate::looks::vinyl::in_room(t, ui.ctx()).then(|| crate::looks::vinyl::room(t.dark));
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
@@ -95,12 +97,18 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if icons::button(ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
                     out.previous = true;
                 }
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 40.0), egui::Sense::click());
-                ui.painter().rect_filled(rect, 16.0, t.accent);
-                let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(22.0, 22.0));
-                icons::paint(ui.painter(), if playing { Icon::Pause } else { Icon::Play }, icon, t.on_accent);
-                if response.on_hover_text(if playing { "Pause" } else { "Play" }).clicked() {
-                    out.toggle_play = true;
+                if plinth.is_some() {
+                    if crate::looks::vinyl::play_button(ui, playing).clicked() {
+                        out.toggle_play = true;
+                    }
+                } else {
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 40.0), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 16.0, t.accent);
+                    let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(22.0, 22.0));
+                    icons::paint(ui.painter(), if playing { Icon::Pause } else { Icon::Play }, icon, t.on_accent);
+                    if response.on_hover_text(if playing { "Pause" } else { "Play" }).clicked() {
+                        out.toggle_play = true;
+                    }
                 }
                 if icons::button(ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
                     out.next = true;
@@ -119,15 +127,22 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 let mut value = drag.seeking.unwrap_or(position as f64);
                 let max = duration.unwrap_or(0).max(1) as f64;
                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
-                let response = match &console {
-                    Some(g) => {
+                let response = match (&console, &plinth) {
+                    (Some(g), _) => {
                         let size = egui::vec2(ui.spacing().slider_width, 18.0);
                         let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 0.0, duration.is_some());
                         let share = duration.map(|_| (value / max) as f32);
                         crate::looks::studio::paint_ruler(ui, &response, t, g, share);
                         response
                     }
-                    None => {
+                    (None, Some(r)) => {
+                        let size = egui::vec2(ui.spacing().slider_width, 18.0);
+                        let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
+                        let share = duration.map(|_| (value / max) as f32);
+                        crate::looks::vinyl::paint_strip(ui, &response, t, r, share);
+                        response
+                    }
+                    (None, None) => {
                         let slider = egui::Slider::new(&mut value, 0.0..=max).show_value(false).trailing_fill(true);
                         ui.add_enabled(duration.is_some(), slider)
                     }
@@ -147,18 +162,25 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             let mut value = volume;
             ui.spacing_mut().slider_width = 96.0;
             let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
-            let slider = match &console {
-                Some(g) => {
+            let slider = match (&console, &plinth) {
+                (Some(g), _) => {
                     let mut level = value as f64;
                     let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(200.0, 28.0), 7.0, !lossless);
                     value = level as f32;
                     crate::looks::studio::paint_fader(ui, response.rect, t, g, value, !lossless);
                     response
                 }
-                None => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
+                (None, Some(_)) => {
+                    let mut level = value as f64;
+                    let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 22.0), 6.0, !lossless);
+                    value = level as f32;
+                    crate::looks::vinyl::paint_fader(ui, response.rect, t, value, !lossless);
+                    response
+                }
+                (None, None) => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
-            // The desk's fader is drawn dimmed in an enabled ui, so its note shows on hover.
-            let slider = match (lossless, console.is_some()) {
+            // The desk's and the plinth's faders are drawn dimmed in an enabled ui, so their note shows on hover.
+            let slider = match (lossless, console.is_some() || plinth.is_some()) {
                 (true, true) => slider.on_hover_text(full),
                 (true, false) => slider.on_disabled_hover_text(full),
                 _ => slider,

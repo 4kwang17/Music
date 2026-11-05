@@ -55,12 +55,26 @@ pub struct Size {
     pub after: f32,
     /// The sung line's own colour (else the text colour).
     pub sung: Option<egui::Color32>,
+    /// The sung line is underlined in red pencil (Vinyl).
+    pub pencil: bool,
+    /// The lines' font.
+    pub face: Face,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None };
+/// A lyrics list's font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Face {
+    Ui,
+    /// The record font at its normal weight, the sung line bolder (Vinyl's booklet).
+    RecordText,
+    /// The record font, bold (Vinyl's view on the plinth).
+    Record,
+}
+
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui };
 /// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
-pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE) };
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -94,7 +108,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
         if lines.is_empty() {
             // Plain lyrics: the words, then that they aren't synced.
             if let LyricsShown::Ready(dto) = shown {
-                ui.label(RichText::new(&dto.text).color(t.text).size(size.text));
+                let words = RichText::new(&dto.text).color(t.text).size(size.text);
+                ui.label(if size.face == Face::Ui { words } else { words.family(crate::fonts::record_text()) });
                 ui.add_space(size.gap);
                 ui.label(RichText::new("Not synced").color(t.muted).size(12.5));
             }
@@ -110,8 +125,25 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     (false, false) => t.text.gamma_multiply(size.rest),
                 };
                 let text = RichText::new(if line.text.is_empty() { "♪" } else { &line.text }).color(color).size(size.text);
+                let text = match (size.face, is_sung) {
+                    (Face::Ui, _) => text,
+                    (Face::RecordText, false) => text.family(crate::fonts::record_text()),
+                    (Face::RecordText, true) | (Face::Record, _) => text.family(crate::fonts::record()),
+                };
                 let text = if is_sung { text.strong() } else { text };
-                let response = ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
+                let label = egui::Label::new(text).wrap().sense(egui::Sense::click());
+                let response = if is_sung && size.pencil {
+                    // Underlined in red pencil, a wavy line under each of its rows (vinyl.css .lyric.sung).
+                    let (at, galley, response) = label.layout_in_ui(ui);
+                    for row in &galley.rows {
+                        let rect = row.rect().translate(at.to_vec2());
+                        crate::looks::vinyl::paint_pencil(ui.painter(), rect.left(), rect.right(), rect.bottom() + 1.0, 8.0, 1.5);
+                    }
+                    ui.painter().galley(at, galley, color);
+                    response
+                } else {
+                    ui.add(label)
+                };
                 if response.clicked() {
                     state.follow.resume();
                     out.seek = Some(line.at_ms);

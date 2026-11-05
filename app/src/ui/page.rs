@@ -40,7 +40,17 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
     icons::paint(ui.painter(), Icon::Back, back.shrink(8.0), t.text);
     out.back = response.clicked();
 
-    let picture = egui::Rect::from_min_size(egui::pos2(back.right() + 20.0, rect.top() + 18.0), egui::vec2(132.0, 132.0));
+    // Vinyl: wider gaps, for the record that peeks out of the page's sleeve (vinyl.css .page-head).
+    let vinyl = (t.look == music_backend::settings::Look::Vinyl).then(|| crate::looks::vinyl::room(t.dark));
+    let gap = if vinyl.is_some() { 52.0 } else { 20.0 };
+    let picture = egui::Rect::from_min_size(egui::pos2(back.right() + gap, rect.top() + 18.0), egui::vec2(132.0, 132.0));
+    if let Some(room) = &vinyl {
+        if !header.picture.round {
+            let (center, radius) = crate::looks::vinyl::sleeve_disc(picture, 0.24, false);
+            crate::looks::vinyl::paint_sleeve_disc(ui.painter(), center, radius, picture.right() - center.x, t.accent, room);
+        }
+        crate::looks::vinyl::paint_picture_shadow(ui.painter(), picture, if header.picture.round { 66.0 } else { t.radius_large });
+    }
     // The page's picture uses the large radius (styles.css .page-cover); artists stay round.
     paint_picture(ui, t, header.picture, picture, t.radius_large, source);
     crate::ui::browse::ring(ui, t, picture, header.picture.round, t.radius_large);
@@ -50,7 +60,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
     }
     out.picture = Some(picture);
 
-    let info = egui::Rect::from_min_max(egui::pos2(picture.right() + 20.0, picture.top()), egui::pos2(rect.right() - 24.0, picture.bottom()));
+    let info = egui::Rect::from_min_max(egui::pos2(picture.right() + gap, picture.top()), egui::pos2(rect.right() - 24.0, picture.bottom()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(info).layout(egui::Layout::bottom_up(egui::Align::Min)));
     child.horizontal(|ui| {
         let play = egui::Button::new(RichText::new("Play").color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
