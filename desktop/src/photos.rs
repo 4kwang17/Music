@@ -12,8 +12,8 @@ use music_core::artwork::{
 use music_core::{TrackId, write_cover};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
-use tauri::http::Response;
-use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::Response;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Manager};
 
 use crate::backend::{

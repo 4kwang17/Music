@@ -10,8 +10,8 @@ use music_core::{
     AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, find_cover, write_tags,
 };
 use serde::Serialize;
-use tauri::http::Response;
-use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::Response;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::cutout::{OrtSegmenter, Segmenter};
@@ -41,6 +41,25 @@ pub struct Paths {
     pub config_dir: PathBuf,
     /// Other-language names for search and display (aliases.rs).
     pub aliases_file: PathBuf,
+}
+
+impl Paths {
+    /// The app's files in `config_dir` and `cache_dir`.
+    pub fn in_dirs(config_dir: PathBuf, cache_dir: PathBuf) -> Paths {
+        Paths {
+            settings_file: config_dir.join("settings.json"),
+            cache_file: cache_dir.join("library-cache.json"),
+            aliases_file: config_dir.join("aliases.json"),
+            cache_dir,
+            config_dir,
+        }
+    }
+
+    /// The folders Tauri gives an app called `identifier` on this system (its
+    /// `app_config_dir` and `app_cache_dir`); None where the system has none.
+    pub fn for_identifier(identifier: &str) -> Option<Paths> {
+        Some(Paths::in_dirs(dirs::config_dir()?.join(identifier), dirs::cache_dir()?.join(identifier)))
+    }
 }
 
 pub struct AppState {
@@ -296,15 +315,7 @@ pub fn apply_color_mode(app: &AppHandle, mode: ColorMode) {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let cache_dir = app.path().app_cache_dir()?;
-    let config_dir = app.path().app_config_dir()?;
-    let paths = Paths {
-        settings_file: config_dir.join("settings.json"),
-        cache_file: cache_dir.join("library-cache.json"),
-        aliases_file: config_dir.join("aliases.json"),
-        cache_dir,
-        config_dir,
-    };
+    let paths = Paths::for_identifier(&app.config().identifier).ok_or(tauri::Error::UnknownPath)?;
     let settings = settings::load(&paths.settings_file);
     let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
     let paths_models = paths.cache_dir.join("models");
@@ -852,6 +863,19 @@ mod tests {
         for gone in ["hasVideo", "videoUrl", "videoOffsetMs", "youtubeId"] {
             assert!(!json.contains(gone), "{gone}");
         }
+    }
+
+    #[test]
+    fn paths_match_tauris_folders() {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = "com.musicplayer.desktop".into();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let paths = Paths::for_identifier(&app.config().identifier).unwrap();
+        assert_eq!(paths.config_dir, app.path().app_config_dir().unwrap());
+        assert_eq!(paths.cache_dir, app.path().app_cache_dir().unwrap());
+        assert_eq!(paths.settings_file, paths.config_dir.join("settings.json"));
+        assert_eq!(paths.cache_file, paths.cache_dir.join("library-cache.json"));
+        assert_eq!(paths.aliases_file, paths.config_dir.join("aliases.json"));
     }
 
     #[test]

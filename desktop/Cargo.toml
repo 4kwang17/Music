@@ -17,6 +17,10 @@ souvlaki = "0.8"
 # The web page for phones on the home network (host/)
 tiny_http = "0.12"
 tauri = { version = "2.12", features = [] }
+# Responses for the cover: and artwork: addresses (the type tauri::http re-exports)
+http = "1"
+# The app's folders, as Tauri finds them (backend.rs Paths)
+dirs = "7"
 tauri-plugin-dialog = "2.8"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
@@ -41,4 +45,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 music-core = { path = "../core", features = ["test-util"] }
+# Its mock app: the folders Paths must match (backend.rs tests)
+tauri = { version = "2.12", features = ["test"] }
 tempfile = "3"

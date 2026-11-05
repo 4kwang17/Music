@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::Path;
 
-use tauri::http::Response;
-use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::Response;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 
 /// Serve a picture file, or 404. Its address carries the photo version, so
 /// caching it for long is safe.
@@ -25,7 +25,7 @@ mod tests {
     use std::fs;
 
     use music_core::testutil::solid_png;
-    use tauri::http::header::CONTENT_TYPE;
+    use http::header::CONTENT_TYPE;
 
     use super::*;
 
