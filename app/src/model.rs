@@ -100,6 +100,14 @@ impl Model {
     }
 }
 
+/// Alt+↑/↓ on a playlist page: where the rows at `positions` (ascending) go, and their keys
+/// there (selected again after the move); `None` at the ends or when nothing would change.
+pub fn nudge_plan(positions: &[usize], delta: isize, count: usize) -> Option<(usize, Vec<u64>)> {
+    use music_backend::view::playlists::{keeps_order, nudge_target};
+    let to = nudge_target(positions, delta, count)?;
+    (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
+}
+
 /// A tab's noun, one and many (main.js NOUNS).
 fn nouns(tab: Tab) -> (&'static str, &'static str) {
     match tab {
@@ -171,6 +179,12 @@ pub struct Model {
     /// The groups tab's search (the Songs tab's is the song list's own).
     group_query: String,
     page: Option<OpenPage>,
+    /// A playlist rename on its way: (old, new).
+    renaming: Option<(String, String)>,
+    /// Unreadable playlist files already reported.
+    unreadable_shown: std::collections::HashSet<String>,
+    /// Counts changes to the groups and photos (the browse tab's cached entries).
+    groups_version: u64,
 }
 
 /// An open page: its group (to find it again after the library changes) and its songs.
@@ -270,13 +284,20 @@ impl Model {
             photo_version: 0,
             group_query: String::new(),
             page: None,
+            renaming: None,
+            unreadable_shown: std::collections::HashSet::new(),
+            groups_version: 0,
         }
     }
 
     /// The playlists in the music folder (`playlists-changed`).
-    pub fn set_playlists(&mut self, dto: PlaylistsDto) {
+    /// Returns the playlists that couldn't be read, each named once (main.js setPlaylists).
+    pub fn set_playlists(&mut self, dto: PlaylistsDto) -> Vec<String> {
+        let new: Vec<String> = dto.unreadable.iter().filter(|name| self.unreadable_shown.insert((*name).clone())).cloned().collect();
         self.playlists_dto = Some(dto);
-        self.regroup(false);
+        self.regroup_playlists();
+        self.refind_page(false);
+        new
     }
 
     /// Which photos exist (`photos-changed`).
@@ -551,7 +572,8 @@ impl Model {
         matches!(&self.page, Some(OpenPage { group: PageGroup::Playlist(g), .. }) if g.name == name)
     }
 
-    /// A renamed playlist's open page follows it to its new name (main.js renamePlaylist).
+    /// A rename of the playlist `old` to `new` is on its way: its open page follows it, whichever
+    /// comes first, the playlists changing or the rename's answer (main.js renamePlaylist).
     pub fn follow_rename(&mut self, old: &str, new: &str) {
         if let Some(OpenPage { group: PageGroup::Playlist(g), .. }) = &mut self.page
             && g.name == old
@@ -559,6 +581,12 @@ impl Model {
             g.name = new.to_string();
             g.key = name_key(new);
         }
+        self.renaming = Some((old.to_string(), new.to_string()));
+    }
+
+    /// The rename's answer came: the playlists from now on have the name it left.
+    pub fn rename_done(&mut self) {
+        self.renaming = None;
     }
 
     /// The scanning flag (Edit… is off while a scan runs).
@@ -593,19 +621,42 @@ impl Model {
         self.albums = group_albums(&self.tracks, &naming);
         self.artists = group_artists(&self.tracks, &naming);
         self.genres = group_genres(&self.tracks, &naming);
+        self.regroup_playlists();
+        self.refind_page(renumbered);
+    }
+
+    /// The playlists' groups again (the playlists, songs, aliases or language changed).
+    fn regroup_playlists(&mut self) {
         let shown: HashMap<TrackId, ShownTrack> = self.songs.rows().iter().map(|t| (t.track.id, t.clone())).collect();
         self.playlists = self.playlists_dto.as_ref().map(|dto| playlist_groups(dto, &shown)).unwrap_or_default();
+        self.groups_version += 1;
+    }
+
+    /// The open page's group in the groups made anew, or the page closes (main.js refreshPage).
+    fn refind_page(&mut self, renumbered: bool) {
         let Some(page) = self.page.take() else { return };
         let found = match &page.group {
             PageGroup::Album(g) => find_group(GroupKind::Albums, g, &self.albums).map(|i| PageGroup::Album(self.albums[i].clone())),
             PageGroup::Artist(g) => find_group(GroupKind::Artists, g, &self.artists).map(|i| PageGroup::Artist(self.artists[i].clone())),
             PageGroup::Genre(g) => find_group(GroupKind::Genres, g, &self.genres).map(|i| PageGroup::Genre(self.genres[i].clone())),
-            PageGroup::Playlist(g) => find_group(GroupKind::Playlists, g, &self.playlists).map(|i| PageGroup::Playlist(self.playlists[i].clone())),
+            PageGroup::Playlist(g) => {
+                // A rename on its way: the page has the new name; until the playlists say so, it's under the old one.
+                let old = self.renaming.as_ref().filter(|(_, new)| *new == g.name).map(|(old, _)| PlaylistGroup { name: old.clone(), ..g.clone() });
+                find_group(GroupKind::Playlists, g, &self.playlists)
+                    .or_else(|| old.and_then(|old| find_group(GroupKind::Playlists, &old, &self.playlists)))
+                    .map(|i| PageGroup::Playlist(self.playlists[i].clone()))
+            }
         };
         let Some(group) = found else { return };
         let mut songs = page.songs;
         match (&mut songs, &group) {
-            (PageSongs::Playlist(list), PageGroup::Playlist(g)) => list.set_rows(g.rows.clone(), true, false),
+            (PageSongs::Playlist(list), PageGroup::Playlist(g)) => {
+                list.set_rows(g.rows.clone(), true, false);
+                // Rows are places in the playlist: when it changed, the same places may be other songs.
+                if !matches!(&page.group, PageGroup::Playlist(old) if old.revision == g.revision) {
+                    list.clear_selection();
+                }
+            }
             (PageSongs::Songs(list), _) => list.set_rows(self.songs_of(&group), false, renumbered),
             _ => return,
         }
@@ -1134,5 +1185,83 @@ mod tests {
         // The backend lists playlists A–Z, case aside (backend/src/playlists.rs); the menu keeps that.
         m.set_playlists(PlaylistsDto { playlists: vec![playlist("ambient"), playlist("Jazz"), playlist("Rock")], unreadable: vec![] });
         assert_eq!(m.add_to_playlist_items(), ["New playlist…", "ambient", "Jazz", "Rock"]);
+    }
+
+    fn road_trip(revision: u64, ids: &[TrackId]) -> PlaylistsDto {
+        use music_backend::playlists::{EntryDto, PlaylistDto};
+        let entries = ids.iter().map(|&id| EntryDto { track_id: Some(id), label: String::new(), duration_ms: None }).collect();
+        PlaylistsDto { playlists: vec![PlaylistDto { name: "Road Trip".into(), revision, entries }], unreadable: vec![] }
+    }
+
+    fn renamed(dto: PlaylistsDto, name: &str) -> PlaylistsDto {
+        let mut dto = dto;
+        dto.playlists[0].name = name.into();
+        dto
+    }
+
+    #[test]
+    fn a_renamed_playlists_page_follows_it_whichever_arrives_first() {
+        let mut m = albums_library();
+        m.set_playlists(road_trip(1, &[0, 1]));
+        m.open_page(Tab::Playlists, 0);
+        m.follow_rename("Road Trip", "Long Drive");
+        // The backend's playlists-changed comes before the rename's own answer.
+        m.set_playlists(renamed(road_trip(1, &[0, 1]), "Long Drive"));
+        assert!(m.page_is_playlist("Long Drive"), "the page followed");
+        m.set_playlists(renamed(road_trip(1, &[0, 1]), "Long Drive"));
+        assert!(m.page_is_playlist("Long Drive"));
+    }
+
+    #[test]
+    fn a_changed_playlist_drops_the_page_selection() {
+        let mut m = albums_library();
+        m.set_playlists(road_trip(1, &[0, 1, 2]));
+        m.open_page(Tab::Playlists, 0);
+        let selected = |m: &mut Model| match &m.page().unwrap().songs {
+            PageSongs::Playlist(list) => list.selected_keys(),
+            _ => panic!("a playlist"),
+        };
+        let select = |m: &mut Model| {
+            if let PageSongs::Playlist(list) = &mut m.page().unwrap().songs {
+                list.click_row(1, false, false);
+            }
+        };
+        select(&mut m);
+        m.set_playlists(road_trip(1, &[0, 1, 2]));
+        assert_eq!(selected(&mut m), vec![1], "the same revision: kept");
+        // Row 1 was removed: place 1 is another song now.
+        m.set_playlists(road_trip(2, &[0, 2]));
+        assert_eq!(selected(&mut m), Vec::<u64>::new(), "a new revision: the selection goes");
+    }
+
+    #[test]
+    fn a_page_follows_its_group_after_an_alias_change() {
+        use music_backend::aliases::Alias;
+        let mut m = albums_library();
+        m.open_page(Tab::Artists, 1); // Yorushika
+        m.set_aliases(vec![Alias { en: Some("Yorushika".into()), kr: Some("요루시카".into()), jp: Some("ヨルシカ".into()) }]);
+        let page = m.page().expect("still open");
+        let PageSongs::Songs(list) = &page.songs else { panic!("an artist's songs") };
+        let mut ids: Vec<u32> = list.rows().iter().map(|t| t.track.id).collect();
+        ids.sort();
+        assert_eq!(ids, vec![0, 1], "Yorushika's songs, not another artist's");
+    }
+
+    #[test]
+    fn nudging_moves_one_place_and_keeps_the_rows_selected() {
+        assert_eq!(nudge_plan(&[1, 2], 1, 5), Some((2, vec![2, 3])));
+        assert_eq!(nudge_plan(&[1, 2], -1, 5), Some((0, vec![0, 1])));
+        assert_eq!(nudge_plan(&[0], -1, 5), None, "the top");
+        assert_eq!(nudge_plan(&[3, 4], 1, 5), None, "the bottom");
+        assert_eq!(nudge_plan(&[], 1, 5), None);
+    }
+
+    #[test]
+    fn unreadable_playlists_are_reported_once() {
+        let mut m = albums_library();
+        let with = |names: &[&str]| PlaylistsDto { playlists: vec![], unreadable: names.iter().map(|n| n.to_string()).collect() };
+        assert_eq!(m.set_playlists(with(&["Bad"])), ["Bad"]);
+        assert_eq!(m.set_playlists(with(&["Bad", "Worse"])), ["Worse"]);
+        assert_eq!(m.set_playlists(with(&["Bad"])), Vec::<String>::new());
     }
 }

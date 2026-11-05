@@ -21,8 +21,8 @@ pub struct Done {
     pub toast: Option<String>,
     /// Close the playlist page with this name (it was deleted).
     pub close: Option<String>,
-    /// The playlist page with this name follows it to its new name.
-    pub renamed: Option<(String, String)>,
+    /// A rename's answer (it worked or not).
+    pub renamed: bool,
 }
 
 impl Done {

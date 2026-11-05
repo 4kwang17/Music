@@ -83,6 +83,12 @@ pub fn applies_in_view(action: Action) -> bool {
     )
 }
 
+/// Whether the window's own keys apply: not while a dialog (`dialog`) or a menu is open, which
+/// handle their keys themselves (main.js; menu.js stops the keys it uses).
+pub fn keys_free(ctx: &eframe::egui::Context, dialog: bool) -> bool {
+    !dialog && !eframe::egui::Popup::is_any_open(ctx)
+}
+
 /// What has the keyboard: a text field, another widget (Tab moved there), or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyFocus {
@@ -165,6 +171,29 @@ mod tests {
         assert_eq!(action(Key::L, NONE, true), None, "typing an l");
         assert_eq!(action(Key::L, COMMAND, false), None);
         assert_eq!(action(Key::L, Modifiers::ALT, false), None);
+    }
+
+    #[test]
+    fn an_open_right_click_menu_keeps_the_keys() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let at = egui::pos2(50.0, 50.0);
+        let pointer = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        let frames = [vec![egui::Event::PointerMoved(at)], vec![pointer(true)], vec![pointer(false)], vec![], vec![]];
+        assert!(keys_free(&ctx, false));
+        assert!(!keys_free(&ctx, true), "a dialog has them");
+        for events in frames {
+            let input = egui::RawInput { events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let row = ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0)), egui::Sense::click());
+                row.context_menu(|ui| {
+                    ui.label("Play next");
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(!keys_free(&ctx, false), "the menu has them");
     }
 
     #[test]

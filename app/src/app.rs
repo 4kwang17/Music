@@ -120,9 +120,7 @@ impl MusicApp {
             folder = library.root_name.clone();
             model.set_library(library);
         }
-        if let Ok(playlists) = backend.get_playlists() {
-            model.set_playlists(playlists);
-        }
+        let unreadable = backend.get_playlists().map(|playlists| model.set_playlists(playlists)).unwrap_or_default();
         if let Ok(photos) = backend.get_photos() {
             model.set_photos(photos);
         }
@@ -145,7 +143,21 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 }
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        app.report_unreadable(&cc.egui_ctx, unreadable);
+        app
+    }
+
+    /// Say which playlist files couldn't be read (each once; main.js setPlaylists).
+    fn report_unreadable(&mut self, ctx: &egui::Context, names: Vec<String>) {
+        for name in names {
+            self.show_toast(ctx, &format!("Couldn't read the playlist {name}"));
+        }
+    }
+
+    fn set_playlists(&mut self, ctx: &egui::Context, playlists: music_backend::playlists::PlaylistsDto) {
+        let unreadable = self.model.set_playlists(playlists);
+        self.report_unreadable(ctx, unreadable);
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -190,8 +202,9 @@ impl MusicApp {
     /// Do what the keyboard asks (keys.rs).
     fn apply_keys(&mut self, ctx: &egui::Context) {
         use crate::keys::{Action, action};
-        // A dialog has the keyboard (main.js).
-        if self.name_dialog.is_some() || self.confirm.is_some() {
+        // A dialog or an open menu has the keyboard (main.js; menu.js stops the keys it handles):
+        // Esc closes the menu, the arrows move in it, not in the list behind it.
+        if !crate::keys::keys_free(ctx, self.name_dialog.is_some() || self.confirm.is_some()) {
             return;
         }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
@@ -379,7 +392,7 @@ impl MusicApp {
             }
             Choice::Delete => {
                 if let PageGroup::Playlist(g) = &group {
-                    self.confirm = Some(crate::ui::dialogs::ConfirmDialog { text: format!("Delete {}? Its songs stay in your library.", g.name), action: "Delete", playlist: g.name.clone() });
+                    self.confirm = Some(crate::ui::dialogs::ConfirmDialog::delete(&g.name));
                 }
             }
             _ => {}
@@ -437,16 +450,21 @@ impl MusicApp {
                             }
                             Err(error) => crate::jobs::Done::toast(error),
                         }),
-                        NameFor::Rename(old) if old != name => self.jobs.run_free(ctx, move |b| match b.rename_playlist(old.clone(), name.clone()) {
-                            Ok(playlists) => crate::jobs::Done { playlists: Some(playlists), renamed: Some((old, name)), ..Default::default() },
-                            Err(error) => crate::jobs::Done::toast(error),
-                        }),
+                        NameFor::Rename(old) if old != name => {
+                            // Its page follows it now: the playlists may change before the answer comes.
+                            self.model.follow_rename(&old, &name);
+                            self.jobs.run_free(ctx, move |b| {
+                                let mut done = crate::jobs::Done::playlists(b.rename_playlist(old, name));
+                                done.renamed = true;
+                                done
+                            });
+                        }
                         NameFor::Rename(_) => {}
                     }
                 }
             }
         }
-        if let Some(dialog) = &self.confirm {
+        if let Some(dialog) = &mut self.confirm {
             match crate::ui::dialogs::confirm(ctx, t, dialog) {
                 Answer::Waiting => {}
                 Answer::Cancel => self.confirm = None,
@@ -469,12 +487,8 @@ impl MusicApp {
             return;
         }
         let count = self.model.page().map_or(0, |p| p.songs.counts().1);
-        let Some(to) = music_backend::view::playlists::nudge_target(&positions, delta, count) else { return };
-        if music_backend::view::playlists::keeps_order(&positions, to) {
-            return;
-        }
+        let Some((to, moved)) = crate::model::nudge_plan(&positions, delta, count) else { return };
         self.jobs.run(ctx, move |b| {
-            let moved: Vec<u64> = (0..positions.len()).map(|i| (to + i) as u64).collect();
             let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
             if done.playlists.is_some() {
                 done.select = Some((name, moved));
@@ -495,8 +509,8 @@ impl MusicApp {
     /// Apply the changes that finished (jobs.rs).
     fn take_jobs(&mut self, ctx: &egui::Context) {
         for done in self.jobs.take() {
-            if let Some((old, new)) = &done.renamed {
-                self.model.follow_rename(old, new);
+            if done.renamed {
+                self.model.rename_done();
             }
             if let Some(name) = &done.close
                 && self.model.page_is_playlist(name)
@@ -504,11 +518,11 @@ impl MusicApp {
                 self.model.close_page();
             }
             if let Some(playlists) = done.playlists {
-                self.model.set_playlists(playlists);
+                self.set_playlists(ctx, playlists);
             } else if done.reload
                 && let Ok(playlists) = self.backend.get_playlists()
             {
-                self.model.set_playlists(playlists);
+                self.set_playlists(ctx, playlists);
             }
             if let Some((name, keys)) = done.select {
                 // The moved songs stay selected, at their new places, and in view.
@@ -627,7 +641,7 @@ impl MusicApp {
         });
     }
 
-    fn take_events(&mut self) {
+    fn take_events(&mut self, ctx: &egui::Context) {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
             match event {
@@ -637,11 +651,16 @@ impl MusicApp {
                         self.model.set_library(library);
                         self.covers.clear();
                     }
+                    // The backend reads the playlists again before a new library: their songs
+                    // are the new scan's (otherwise the old ids would name other songs meanwhile).
+                    if let Ok(playlists) = self.backend.get_playlists() {
+                        self.set_playlists(ctx, playlists);
+                    }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
                 Event::PlaylistsChanged => {
                     if let Ok(playlists) = self.backend.get_playlists() {
-                        self.model.set_playlists(playlists);
+                        self.set_playlists(ctx, playlists);
                     }
                 }
                 Event::PhotosChanged => {
@@ -979,7 +998,7 @@ impl eframe::App for MusicApp {
     /// repaint: the OS's media controls and the backend's events are kept up there, not in `ui`.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.main.run_pending();
-        self.take_events();
+        self.take_events(ctx);
         self.take_jobs(ctx);
         // --dialog: once the playlists are read.
         if let Some(which) = self.args.dialog.clone() {
@@ -989,7 +1008,7 @@ impl eframe::App for MusicApp {
             match (which.as_str(), first) {
                 ("new", _) => self.name_dialog = Some(NameDialog::new(NameFor::New { ids: Vec::new(), generation })),
                 ("rename", Some(name)) => self.name_dialog = Some(NameDialog::new(NameFor::Rename(name))),
-                ("delete", Some(name)) => self.confirm = Some(ConfirmDialog { text: format!("Delete {name}? Its songs stay in your library."), action: "Delete", playlist: name }),
+                ("delete", Some(name)) => self.confirm = Some(ConfirmDialog::delete(&name)),
                 _ => {}
             }
             if self.name_dialog.is_some() || self.confirm.is_some() || which == "new" {

@@ -63,6 +63,14 @@ pub struct ConfirmDialog {
     pub action: &'static str,
     /// The playlist to delete.
     pub playlist: String,
+    /// Cancel has had the focus put on it (it opens there, as dialogs.js: Enter cancels).
+    focused: bool,
+}
+
+impl ConfirmDialog {
+    pub fn delete(name: &str) -> ConfirmDialog {
+        ConfirmDialog { text: format!("Delete {name}? Its songs stay in your library."), action: "Delete", playlist: name.to_string(), focused: false }
+    }
 }
 
 /// What the person did in a dialog this frame.
@@ -82,7 +90,8 @@ fn modal(ctx: &egui::Context, id: &str, t: &Tokens, content: impl FnOnce(&mut eg
     if shown.should_close() && shown.inner == Answer::Waiting { Answer::Cancel } else { shown.inner }
 }
 
-fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool) -> Answer {
+/// Cancel and the action; `focus_cancel` puts the keyboard on Cancel.
+fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool, focus_cancel: bool) -> Answer {
     let mut answer = Answer::Waiting;
     ui.add_space(16.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -90,7 +99,11 @@ fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool) -> Answer
         if ui.add_enabled(enabled, primary).clicked() {
             answer = Answer::Done;
         }
-        if ui.add(egui::Button::new("Cancel").fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0))).clicked() {
+        let cancel = ui.add(egui::Button::new("Cancel").fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0)));
+        if focus_cancel {
+            cancel.request_focus();
+        }
+        if cancel.clicked() {
             answer = Answer::Cancel;
         }
     });
@@ -114,17 +127,18 @@ pub fn name(ctx: &egui::Context, t: &Tokens, dialog: &mut NameDialog) -> Answer 
             ui.label(RichText::new(problem).size(12.5).color(t.muted));
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let answer = buttons(ui, t, dialog.action, dialog.ready().is_some());
+        let answer = buttons(ui, t, dialog.action, dialog.ready().is_some(), false);
         if enter && dialog.ready().is_some() { Answer::Done } else { answer }
     })
 }
 
 /// Draw the confirm dialog.
-pub fn confirm(ctx: &egui::Context, t: &Tokens, dialog: &ConfirmDialog) -> Answer {
+/// Draw the confirm dialog; Enter presses the focused button (Cancel, when it opens).
+pub fn confirm(ctx: &egui::Context, t: &Tokens, dialog: &mut ConfirmDialog) -> Answer {
+    let focus_cancel = !std::mem::replace(&mut dialog.focused, true);
     modal(ctx, "confirm-dialog", t, |ui| {
         ui.label(RichText::new(&dialog.text).size(14.5).color(t.text));
-        let answer = buttons(ui, t, dialog.action, true);
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) { Answer::Done } else { answer }
+        buttons(ui, t, dialog.action, true, focus_cancel)
     })
 }
 
@@ -161,6 +175,28 @@ mod tests {
         assert_eq!((rename.title, rename.action, rename.text.as_str()), ("Rename playlist", "Save", "Rock"));
         rename.check(checker);
         assert_eq!(rename.ready().as_deref(), Some("Rock"), "its own name is fine");
+    }
+
+    #[test]
+    fn enter_in_the_delete_dialog_cancels_unless_delete_has_the_focus() {
+        use music_backend::settings::{Accent, Look};
+        let t = crate::theme::tokens(Look::Material, false, Accent::Own);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let run = |dialog: &mut ConfirmDialog, events: Vec<Vec<egui::Event>>| {
+            let ctx = egui::Context::default();
+            let mut last = Answer::Waiting;
+            for events in events {
+                let input = egui::RawInput { events, ..Default::default() };
+                ctx.run_ui(input, |ui| last = confirm(ui.ctx(), &t, dialog)).textures_delta.clear();
+                if last != Answer::Waiting {
+                    break;
+                }
+            }
+            last
+        };
+        let enter = || vec![key(egui::Key::Enter)];
+        assert_eq!(run(&mut ConfirmDialog::delete("Road Trip"), vec![vec![], vec![], enter(), vec![]]), Answer::Cancel, "it opens on Cancel");
+        assert_eq!(run(&mut ConfirmDialog::delete("Road Trip"), vec![vec![], vec![], vec![key(egui::Key::Tab)], vec![], enter(), vec![]]), Answer::Done, "Tab to Delete, then Enter");
     }
 
     #[test]

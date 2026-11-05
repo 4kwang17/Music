@@ -279,6 +279,13 @@ impl<R: ListRow> SongList<R> {
         }
     }
 
+    /// Nothing selected or focused.
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.focus = None;
+        self.anchor = None;
+    }
+
     /// Select the rows with these keys (the moved rows at their new places); focus the first.
     pub fn select_keys(&mut self, keys: &[u64]) {
         self.selected = keys.iter().copied().collect();
