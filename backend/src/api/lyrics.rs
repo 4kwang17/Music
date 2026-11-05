@@ -21,7 +21,7 @@ const GONE: &str = "That song is no longer in the library";
 /// How long to wait for the background pass's answer for the song on screen.
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(20);
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineDto {
     pub at_ms: u64,
@@ -29,7 +29,7 @@ pub struct LineDto {
 }
 
 /// A song's lyrics as the UI shows them.
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LyricsDto {
     pub track_id: TrackId,

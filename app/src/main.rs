@@ -13,6 +13,7 @@ mod frost;
 mod instance;
 mod keys;
 mod model;
+mod nowplaying;
 mod perf;
 mod place;
 mod theme;
