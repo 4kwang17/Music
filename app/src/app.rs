@@ -185,6 +185,9 @@ impl MusicApp {
         });
         for (key, mods) in pressed {
             let Some(act) = action(key, mods, typing) else { continue };
+            if self.view_open && !crate::keys::applies_in_view(act) {
+                continue;
+            }
             // Enter still presses a focused button.
             if act == Action::PlaySelected && focus == crate::keys::KeyFocus::Widget {
                 continue;

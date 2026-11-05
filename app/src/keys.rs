@@ -57,6 +57,15 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
     })
 }
 
+/// Whether `action` applies while the full-window lyrics cover the library: playback keys do,
+/// the list's keys don't (the list is hidden; Enter would replace what's playing from it).
+pub fn applies_in_view(action: Action) -> bool {
+    !matches!(
+        action,
+        Action::PlaySelected | Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last | Action::SelectAll | Action::FocusSearch
+    )
+}
+
 /// What has the keyboard: a text field, another widget (Tab moved there), or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyFocus {
@@ -139,5 +148,15 @@ mod tests {
         assert_eq!(action(Key::L, NONE, true), None, "typing an l");
         assert_eq!(action(Key::L, COMMAND, false), None);
         assert_eq!(action(Key::L, Modifiers::ALT, false), None);
+    }
+
+    #[test]
+    fn the_hidden_list_ignores_its_keys_while_the_view_is_open() {
+        for action in [Action::PlaySelected, Action::Move(1), Action::Extend(-1), Action::Page(1), Action::First, Action::Last, Action::SelectAll, Action::FocusSearch] {
+            assert!(!applies_in_view(action), "{action:?}");
+        }
+        for action in [Action::PlayPause, Action::Seek(5000), Action::Previous, Action::Next, Action::Escape, Action::LyricsView] {
+            assert!(applies_in_view(action), "{action:?}");
+        }
     }
 }
