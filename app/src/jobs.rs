@@ -23,6 +23,12 @@ pub struct Done {
     pub close: Option<String>,
     /// A rename's answer (it worked or not).
     pub renamed: bool,
+    /// Look again started for this many songs (Settings shows it).
+    pub look_again: Option<usize>,
+    /// The language (first) couldn't be saved: show names in the one before (second) again.
+    pub language_back: Option<(music_backend::settings::Language, music_backend::settings::Language)>,
+    /// Ask for the playing song's lyrics again (lookups were turned on).
+    pub relookup: bool,
 }
 
 impl Done {

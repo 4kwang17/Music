@@ -55,6 +55,11 @@ impl Backend {
     /// Saved at once; the window applies the color mode.
     pub fn set_appearance(&self, color_mode: String, accent: String, look: String, character: String) -> Result<SettingsDto, String> {
         let appearance = settings::parse_appearance(&color_mode, &accent, &look, &character)?;
+        self.save_appearance(appearance)
+    }
+
+    /// Use `appearance` (a UI that has it as values, not names). Saved at once.
+    pub fn save_appearance(&self, appearance: settings::Appearance) -> Result<SettingsDto, String> {
         update_settings(self, |settings| settings.appearance = appearance);
         backend::save_settings_now(self).map_err(|e| format!("Couldn't save the appearance: {e}"))?;
         Ok(settings_dto(self))
@@ -121,6 +126,35 @@ mod tests {
         for gone in videos.into_iter().chain(extras) {
             assert!(!json.contains(&format!("\"{gone}\"")), "{gone}");
         }
+    }
+
+    #[test]
+    fn save_appearance_keeps_and_saves_the_choice() {
+        use crate::settings::{Accent, Appearance, Character, ColorMode, Look};
+        let (dir, backend, _) = crate::backend::testing::started();
+        let chosen = Appearance { color_mode: ColorMode::Dark, accent: Accent::Teal, look: Look::Konosuba, character: Character::Aqua };
+        let dto = backend.save_appearance(chosen).unwrap();
+        assert_eq!(dto.appearance, chosen);
+        let saved = std::fs::read_to_string(dir.path().join("config").join("settings.json")).unwrap();
+        assert!(saved.contains("\"konosuba\"") && saved.contains("\"aqua\""), "{saved}");
+    }
+
+    #[test]
+    fn settings_saved_at_once_from_many_threads_all_succeed_and_the_last_wins() {
+        use crate::settings::{Accent, Appearance};
+        let (dir, backend, _) = crate::backend::testing::started();
+        let accents = [Accent::Rose, Accent::Teal, Accent::Sky, Accent::Lime];
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let backend = std::sync::Arc::clone(&backend);
+                std::thread::spawn(move || (0..40).all(|_| backend.save_appearance(Appearance { accent: accents[i % 4], ..Appearance::default() }).is_ok()))
+            })
+            .collect();
+        assert!(threads.into_iter().all(|t| t.join().unwrap()), "every save succeeded");
+        let last = backend.save_appearance(Appearance { accent: Accent::Violet, ..Appearance::default() }).unwrap();
+        assert_eq!(last.appearance.accent, Accent::Violet);
+        let saved = std::fs::read_to_string(dir.path().join("config").join("settings.json")).unwrap();
+        assert!(saved.contains("\"violet\""), "the file has the last choice");
     }
 
     #[test]

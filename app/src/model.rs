@@ -610,6 +610,11 @@ impl Model {
         self.renaming = None;
     }
 
+    /// Songs without a genre (Settings → Advanced; main.js genresSetting).
+    pub fn songs_without_genre(&self) -> usize {
+        music_backend::view::genres::genre_lookups(&self.tracks).iter().map(|l| l.track_ids.len()).sum()
+    }
+
     /// The scanning flag (Edit… is off while a scan runs).
     pub fn scanning(&self) -> bool {
         self.scanning

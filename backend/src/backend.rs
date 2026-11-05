@@ -581,6 +581,10 @@ pub fn save_settings_if_dirty(state: &AppState) {
 /// Write the settings now. When that fails they stay marked unsaved, so a
 /// later save tries again.
 pub fn save_settings_now(state: &AppState) -> std::io::Result<()> {
+    // One save at a time, from the snapshot to the rename: saves from several threads (a UI
+    // choice, the background saver) land in order, and none renames another's temporary file.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = lock(&SAVING);
     state.settings_dirty.store(false, Ordering::SeqCst);
     let settings = lock(&state.settings).clone();
     let saved = settings::save(&state.paths.settings_file, &settings);
