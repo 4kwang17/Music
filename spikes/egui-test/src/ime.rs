@@ -34,7 +34,7 @@ impl eframe::App for Ime {
         }
         // Keep drawing so the status file stays fresh for the typing script.
         ctx.request_repaint();
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::proportional(20.0));
             ui.heading("Type Korean and Japanese (IBus)");
             ui.label("Search box:");

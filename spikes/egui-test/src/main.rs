@@ -8,6 +8,7 @@
 mod gfx;
 mod ime;
 mod stats;
+mod trace;
 #[cfg(feature = "video")]
 mod video;
 
@@ -133,6 +134,9 @@ struct App {
     shot: Option<PathBuf>,
     closing: bool,
     last_log: Instant,
+    frame_no: u64,
+    trace: trace::Trace,
+    last_sung: Option<usize>,
 }
 
 impl App {
@@ -157,10 +161,15 @@ fn fade(color: Color32, alpha: f32) -> Color32 {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let prev_cpu_ms = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
+        let built = Instant::now();
+        let atlas_before = ctx.fonts(|f| f.font_atlas_fill_ratio());
+        self.frame_no += 1;
         self.stats.frame();
         let now = Instant::now();
+        let interval_ms = (now - self.last_frame).as_secs_f32() * 1000.0;
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         self.engine.tick();
@@ -192,6 +201,7 @@ impl eframe::App for App {
         if !self.closing && ctx.input(|i| i.key_pressed(egui::Key::Escape)) || !self.closing && self.seconds.is_some_and(|s| self.started.elapsed() >= Duration::from_secs(s)) {
             let s = self.stats.summary();
             println!("final: {:.1} fps, median {:.1} ms, worst {:.1} ms, {} dropped frames in the last 5 s, CPU {:.0}% of a core", s.fps, s.median_ms, s.worst_ms, s.dropped, s.cpu);
+            println!("final: {}", self.trace.summary(self.started.elapsed().as_secs_f32() - 2.0));
             self.closing = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -361,6 +371,24 @@ impl eframe::App for App {
 
         // The backdrop turns all the time, as in the app: draw every frame.
         ctx.request_repaint();
+
+        // What this frame did, for the hitch trace (counted after the first 2 s).
+        let sung = self.sung_index();
+        let upload = std::mem::take(&mut self.gfx.lock().unwrap().uploads) > 0;
+        let note = trace::Note {
+            n: self.frame_no,
+            interval_ms,
+            ui_ms: built.elapsed().as_secs_f32() * 1000.0,
+            prev_cpu_ms,
+            new_line: sung != self.last_sung,
+            atlas: ctx.fonts(|f| f.font_atlas_fill_ratio()) != atlas_before,
+            upload,
+            median_ms: self.stats.summary().median_ms,
+        };
+        self.last_sung = sung;
+        self.trace.counting = self.started.elapsed() >= Duration::from_secs(2);
+        let gfx = self.gfx.lock().unwrap();
+        self.trace.push(note, |n| gfx.gpu_ms.iter().find(|(f, _)| *f == n).map(|(_, ms)| *ms));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -390,6 +418,7 @@ impl App {
     fn paint_gpu(&mut self, painter: &egui::Painter, slot: egui::layers::ShapeIdx, screen: Rect, cards: Vec<gfx::Card>, video_rect: Option<Rect>, playing: bool) {
         let gfx = self.gfx.clone();
         let time_s = self.started.elapsed().as_secs_f32();
+        let frame_no = self.frame_no;
         #[cfg(feature = "video")]
         let video = self.video.clone();
         #[cfg(feature = "video")]
@@ -418,11 +447,12 @@ impl App {
                     glow: 0.0,
                 });
             }
-            let frame = gfx::Frame { time_s, cards, bg: BG, accent: ACCENT };
+            let frame = gfx::Frame { number: frame_no, time_s, cards, bg: BG, accent: ACCENT };
             gfx.lock().unwrap().paint(gl, &info, glow_painter.intermediate_fbo(), &frame);
         });
         // Under everything egui draws this frame
         painter.set(slot, egui::PaintCallback { rect: screen, callback: Arc::new(callback) });
+
     }
 }
 
@@ -522,6 +552,9 @@ fn main() -> eframe::Result {
                 shot: args.shot.clone(),
                 closing: false,
                 last_log: Instant::now(),
+                frame_no: 0,
+                trace: trace::Trace::new(),
+                last_sung: None,
             }))
         }),
     )

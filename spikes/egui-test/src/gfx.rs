@@ -5,6 +5,8 @@
 //! Blur is dual Kawase on half-size targets: a few cheap passes, whatever the
 //! radius, which is how native compositors (KDE's, for one) blur.
 
+use std::collections::VecDeque;
+
 use eframe::egui_glow::ShaderVersion;
 use eframe::glow::{self, HasContext};
 
@@ -318,6 +320,8 @@ pub enum Source {
 
 /// What one frame draws.
 pub struct Frame {
+    /// The frame's number, to match the GPU's timing to it later.
+    pub number: u64,
     pub time_s: f32,
     pub cards: Vec<Card>,
     pub bg: [f32; 3],
@@ -340,6 +344,13 @@ pub struct Gfx {
     back: Option<Chain>,
     veiled: Option<Target>,
     frost: Option<Chain>,
+    /// Timer queries in flight: (query, frame number).
+    pending: VecDeque<(glow::Query, u64)>,
+    spare: Vec<glow::Query>,
+    /// GPU time of this layer per frame (ms), newest last.
+    pub gpu_ms: VecDeque<(u64, f32)>,
+    /// Our render targets were (re)made; the trace reads and clears it.
+    pub uploads: u32,
 }
 
 /// Blur levels: the backdrop's blur(72px) and the pane's blur(28px), at half size.
@@ -381,6 +392,10 @@ impl Gfx {
                 back: None,
                 veiled: None,
                 frost: None,
+                pending: VecDeque::new(),
+                spare: Vec::new(),
+                gpu_ms: VecDeque::new(),
+                uploads: 0,
             }
         }
     }
@@ -407,6 +422,7 @@ impl Gfx {
             self.frost = Some(Chain::new(gl, hw, hh, FROST_LEVELS));
         }
         self.size = (w, h);
+        self.uploads += 1;
     }
 
     unsafe fn pass(&self, gl: &glow::Context, target: &Target) {
@@ -439,6 +455,7 @@ impl Gfx {
         self.resize(gl, w, h);
         let ppp = info.pixels_per_point;
         let view = [w as f32, h as f32];
+        let query = unsafe { self.begin_timing(gl) };
         let (back, veiled, frost) = (self.back.as_ref().unwrap(), self.veiled.as_ref().unwrap(), self.frost.as_ref().unwrap());
         unsafe {
             gl.disable(glow::SCISSOR_TEST);
@@ -507,6 +524,31 @@ impl Gfx {
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
             }
             gl.bind_vertex_array(None);
+            if let Some(query) = query {
+                gl.end_query(glow::TIME_ELAPSED);
+                self.pending.push_back((query, frame.number));
+            }
+        }
+    }
+
+    /// Collect finished timings, then start timing this frame's layer.
+    unsafe fn begin_timing(&mut self, gl: &glow::Context) -> Option<glow::Query> {
+        unsafe {
+            while let Some(&(query, n)) = self.pending.front() {
+                if gl.get_query_parameter_u32(query, glow::QUERY_RESULT_AVAILABLE) == 0 {
+                    break;
+                }
+                let ns = gl.get_query_parameter_u32(query, glow::QUERY_RESULT);
+                self.gpu_ms.push_back((n, ns as f32 / 1e6));
+                self.pending.pop_front();
+                self.spare.push(query);
+            }
+            while self.gpu_ms.len() > 64 {
+                self.gpu_ms.pop_front();
+            }
+            let query = self.spare.pop().or_else(|| gl.create_query().ok())?;
+            gl.begin_query(glow::TIME_ELAPSED, query);
+            Some(query)
         }
     }
 }

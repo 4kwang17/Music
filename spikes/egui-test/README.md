@@ -51,3 +51,25 @@ with ibus-hangul (two-set, switch key Right Super) and Mozc:
 
 Decision: egui on Wayland as planned; no X11 fallback needed.
 Noticed: egui receives the same `Preedit` again every frame while composing (harmless here).
+
+### Hitches (Task 2)
+
+`--seconds N` now also prints each hitch (a frame over 1.5× the median) with the two frames
+before it: CPU time building the frame (`ui`), the GPU time of our layer (a timer query),
+and whether a lyric line started, egui's glyph atlas grew, or our targets were rebuilt.
+
+One clean 20 s run of the lyrics view, Intel GPU, 2026-11-05 (four more were covered by
+other windows and don't count): 143.7 fps, median 6.9 ms, worst 14.0 ms.
+
+| Cause | Hitches per 5 s |
+|---|---|
+| New lyric line / new glyphs | 0 |
+| Our CPU work (`ui` ≤ 0.4 ms on every hitch) | 0 |
+| Our GPU layer | 0.6, all in the first 3 s (first use of the blur passes: 8–10 ms) |
+| Our textures rebuilt | 0 |
+| Nothing of ours busy: one missed refresh (14 ms) | 3.3 |
+| Total | 3.9 (goal: ≤ 5) |
+
+For phase 3: draw the blur passes once before the view shows (first use costs 8–10 ms of GPU).
+Open: egui's own tessellation and painting aren't in the `ui` time; eframe's
+`frame.info().cpu_usage` would show them if the missed refreshes ever grow.
