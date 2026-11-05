@@ -9,6 +9,7 @@ use music_backend::Event;
 
 use crate::Args;
 use crate::events::{self, MainQueue, MainRunner};
+use crate::perf::{self, Stats};
 
 pub struct MusicApp {
     backend: Arc<Backend>,
@@ -16,8 +17,10 @@ pub struct MusicApp {
     main: MainRunner,
     #[allow(dead_code)] // the media controls take it (later)
     queue: MainQueue,
-    #[allow(dead_code)] // measuring options (later)
     args: Args,
+    stats: Stats,
+    /// `MUSIC_PERF=1`: the numbers on screen, drawing every frame.
+    overlay: bool,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -37,7 +40,11 @@ impl MusicApp {
         let (events_tx, events) = events::channel(ctx);
         let (queue, main) = MainQueue::new(ctx);
         let backend = backend::start(paths, events_tx, args.folder.clone());
-        MusicApp { backend, events, main, queue, args }
+        if let Some(seconds) = args.seconds {
+            perf::quit_after(ctx, seconds);
+        }
+        let stats = Stats::new(std::time::Instant::now());
+        MusicApp { backend, events, main, queue, args, stats, overlay: perf::overlay_on() }
     }
 
     fn take_events(&mut self) {
@@ -47,14 +54,25 @@ impl MusicApp {
 
 impl eframe::App for MusicApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.stats.frame(std::time::Instant::now());
         self.main.run_pending();
         self.take_events();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.label("Music Player");
         });
+        if self.overlay {
+            let summary = self.stats.summary(std::time::Instant::now());
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("perf")));
+            let font = egui::FontId::monospace(12.0);
+            painter.text(egui::pos2(8.0, 8.0), egui::Align2::LEFT_TOP, summary.to_string(), font, egui::Color32::from_rgb(255, 80, 80));
+            ui.ctx().request_repaint();
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.args.seconds.is_some() {
+            println!("{}", self.stats.summary(std::time::Instant::now()));
+        }
         backend::save_settings_if_dirty(&self.backend);
     }
 }
