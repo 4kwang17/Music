@@ -107,8 +107,14 @@ pub fn suggest(ui: &mut egui::Ui, t: &Tokens, field: &egui::Response, names: &[&
     if names.is_empty() || !(field.has_focus() || field.lost_focus()) {
         return None;
     }
+    // Esc closes the list (a datalist's), not the dialog: the field lets go of the keyboard.
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        field.surrender_focus();
+        return None;
+    }
     let mut picked = None;
-    let area = egui::Area::new(field.id.with("suggest")).order(egui::Order::Foreground).fixed_pos(field.rect.left_bottom() + egui::vec2(0.0, 2.0));
+    // Above the dialog, which a click inside brings to the front of its own order.
+    let area = egui::Area::new(field.id.with("suggest")).order(egui::Order::Tooltip).fixed_pos(field.rect.left_bottom() + egui::vec2(0.0, 2.0));
     area.show(ui.ctx(), |ui| {
         egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.line)).corner_radius(t.radius).inner_margin(4).show(ui, |ui| {
             ui.set_width(field.rect.width() - 8.0);

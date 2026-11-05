@@ -53,7 +53,8 @@ pub fn show(ctx: &egui::Context, t: &Tokens, editor: &mut AliasEditor) -> AliasA
                             let field_w = ((ui.available_width() - 28.0 - 3.0 * (20.0 + 2.0 * 10.0)) / 3.0).max(40.0);
                             for (c, label) in COLUMNS.into_iter().enumerate() {
                                 kit::boxed_label(ui, egui::vec2(20.0, 30.0), RichText::new(label).size(11.5).strong().color(t.muted));
-                                let edit = egui::TextEdit::singleline(&mut editor.rows[i].texts[c]).desired_width(field_w).margin(egui::vec2(8.0, 6.0)).interactive(!saving);
+                                let uid = editor.rows[i].uid;
+                                let edit = egui::TextEdit::singleline(&mut editor.rows[i].texts[c]).id_salt(("alias-field", uid, c)).desired_width(field_w).margin(egui::vec2(8.0, 6.0)).interactive(!saving);
                                 let field = ui.add(edit).on_hover_text(format!("{label} name"));
                                 if problem.is_some() {
                                     ui.painter().rect_stroke(field.rect, t.radius, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);

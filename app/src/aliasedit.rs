@@ -6,6 +6,8 @@ use music_backend::aliases::Alias;
 use music_backend::view::naming::{DialogEntry, Lang, dialog_problems, find_name, row_matches, script_column};
 
 pub struct AliasRow {
+    /// Its own number, so its fields keep their state when rows are added, deleted or hidden.
+    pub uid: u64,
     /// As typed, by `Lang::ALL`'s order.
     pub texts: [String; 3],
     /// Added now (shown on top; checked after the saved rows).
@@ -14,7 +16,9 @@ pub struct AliasRow {
 
 impl AliasRow {
     fn of(alias: &Alias, fresh: bool) -> AliasRow {
-        AliasRow { texts: Lang::ALL.map(|lang| lang.of(alias).unwrap_or("").to_string()), fresh }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let uid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        AliasRow { uid, texts: Lang::ALL.map(|lang| lang.of(alias).unwrap_or("").to_string()), fresh }
     }
 
     /// The row as an alias: names trimmed, blanks as none.

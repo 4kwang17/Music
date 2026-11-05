@@ -60,16 +60,14 @@ impl MusicApp {
                     crate::edit::Saving::Close => self.edit = None,
                     crate::edit::Saving::Save { aliases, edit } => {
                         let (ids, generation) = (form.ids.clone(), form.generation);
-                        let writes = edit.is_some();
-                        if writes {
-                            self.writes += 1;
-                        }
+                        // Saving aliases counts too (editor.js onSaving).
+                        self.writes += 1;
                         self.jobs.run_free(ctx, move |b| {
                             // The aliases first: they can be refused, and then nothing is written.
                             let saved = match aliases.map(|rows| b.save_aliases(rows)) {
                                 Some(Err(error)) => {
                                     let error = if error.is_empty() { "Couldn't save the aliases".to_string() } else { error };
-                                    return Done { writing: writes.then_some(false), ..Done::reply(Reply::Edited { aliases: None, result: Err(error) }) };
+                                    return Done { writing: Some(false), ..Done::reply(Reply::Edited { aliases: None, result: Err(error) }) };
                                 }
                                 Some(Ok(saved)) => Some(saved),
                                 None => None,
@@ -78,7 +76,7 @@ impl MusicApp {
                                 Some(edit) => b.edit_tracks(ids, edit, generation).map(Some),
                                 None => Ok(None),
                             };
-                            Done { writing: writes.then_some(false), ..Done::reply(Reply::Edited { aliases: saved, result }) }
+                            Done { writing: Some(false), ..Done::reply(Reply::Edited { aliases: saved, result }) }
                         });
                     }
                 }
@@ -318,9 +316,10 @@ impl MusicApp {
         self.find_genres = Some(find);
         self.genre_run.store(run, Ordering::Relaxed);
         let (current, notify) = (std::sync::Arc::clone(&self.genre_run), self.jobs.notifier(ctx));
+        // Started here, not on the thread, so a close just before can't stop this run's lookups.
+        let backend_run = self.backend.new_genre_run();
         // The rows looked up one by one, while this run lasts.
         self.jobs.run_free(ctx, move |b| {
-            let backend_run = b.new_genre_run();
             for (index, query) in queries.into_iter().enumerate() {
                 if current.load(Ordering::Relaxed) != run {
                     break;
@@ -332,14 +331,11 @@ impl MusicApp {
         });
     }
 
-    fn close_find_genres(&mut self, ctx: &egui::Context) {
+    fn close_find_genres(&mut self) {
         self.find_genres = None;
         self.genre_run.store(0, std::sync::atomic::Ordering::Relaxed);
         // The lookup on its way stops asking stores.
-        self.jobs.run_free(ctx, |b| {
-            b.new_genre_run();
-            Done::default()
-        });
+        self.backend.new_genre_run();
     }
 
     fn find_genres_dialog(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
@@ -347,10 +343,10 @@ impl MusicApp {
         let Some(find) = &mut self.find_genres else { return };
         match crate::ui::findgenres::show(ctx, t, find) {
             GenresAnswer::Waiting => {}
-            GenresAnswer::Cancel => self.close_find_genres(ctx),
+            GenresAnswer::Cancel => self.close_find_genres(),
             GenresAnswer::Save => {
                 let (edits, generation) = (find.edits(), find.generation);
-                self.close_find_genres(ctx);
+                self.close_find_genres();
                 if edits.is_empty() {
                     return;
                 }

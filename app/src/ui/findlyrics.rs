@@ -42,6 +42,8 @@ const BODY: f32 = 300.0;
 pub fn show(ctx: &egui::Context, t: &Tokens, find: &mut FindLyrics, player: &Player) -> Vec<Act> {
     let mut acts = Vec::new();
     let any_field_focused = ctx.memory(|m| m.focused().is_some());
+    // Read before the dialog takes Esc for closing: in the sync step it only leaves the step.
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let (_, close) = kit::modal(ctx, "find-lyrics-dialog", t, 720.0, |ui| {
         kit::title(ui, t, "Find lyrics");
         if !find.own && !find.syncing {
@@ -80,12 +82,16 @@ pub fn show(ctx: &egui::Context, t: &Tokens, find: &mut FindLyrics, player: &Pla
     if !any_field_focused {
         ctx.input_mut(|i| {
             if find.syncing {
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
-                    acts.push(Act::Tap);
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace) {
-                    acts.push(Act::Undo);
-                }
+                // A held key doesn't repeat (findlyrics.js e.repeat); its repeats are taken too.
+                i.events.retain(|e| match e {
+                    egui::Event::Key { key: key @ (egui::Key::Space | egui::Key::Backspace), pressed: true, repeat, modifiers, .. } if modifiers.is_none() => {
+                        if !repeat {
+                            acts.push(if *key == egui::Key::Space { Act::Tap } else { Act::Undo });
+                        }
+                        false
+                    }
+                    _ => true,
+                });
             } else if !find.own {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
                     acts.push(Act::Step(1));
@@ -101,7 +107,6 @@ pub fn show(ctx: &egui::Context, t: &Tokens, find: &mut FindLyrics, player: &Pla
     }
     if close {
         // Esc leaves the sync step; a click outside closes the dialog.
-        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         acts.push(if find.syncing && esc { Act::LeaveSync } else { Act::Close });
     }
     acts
@@ -125,7 +130,11 @@ fn fields(ui: &mut egui::Ui, t: &Tokens, find: &mut FindLyrics, acts: &mut Vec<A
                 if focus && first {
                     out.response.request_focus();
                 }
-                enter |= out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                // Enter searches and the field keeps the keyboard, so Enter again searches again.
+                if out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    enter = true;
+                    out.response.request_focus();
+                }
             });
         }
         ui.vertical(|ui| {
@@ -246,7 +255,7 @@ fn sync_step(ui: &mut egui::Ui, t: &Tokens, find: &mut FindLyrics, player: &Play
         ui.set_width(ui.available_width());
         egui::ScrollArea::vertical().id_salt("find-sync-lines").max_height(BODY - 30.0 - 8.0 - 44.0 - 10.0).auto_shrink([false, false]).show(ui, |ui| {
             for (i, line) in lines.iter().enumerate() {
-                let current = i == next.min(last);
+                let current = i == next;
                 let fill = if current { t.select } else { egui::Color32::TRANSPARENT };
                 let row = egui::Frame::new().fill(fill).corner_radius(t.radius_small).inner_margin(egui::Margin::symmetric(9, 5)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -262,7 +271,7 @@ fn sync_step(ui: &mut egui::Ui, t: &Tokens, find: &mut FindLyrics, player: &Play
                     acts.push(Act::Retap(i));
                 }
                 // Centered, so the lines after it can be read ahead.
-                if current && reveal {
+                if i == next.min(last) && reveal {
                     response.scroll_to_me(Some(egui::Align::Center));
                 }
             }
@@ -324,4 +333,71 @@ fn actions(ui: &mut egui::Ui, t: &Tokens, find: &FindLyrics, acts: &mut Vec<Act>
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music_backend::backend::TrackDto;
+    use music_backend::settings::{Accent, Look};
+    use music_backend::view::sync::SyncLine;
+
+    fn key(key: egui::Key, repeat: bool) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE }
+    }
+
+    fn dialog() -> FindLyrics {
+        let song = TrackDto { id: 1, title: "Rain".into(), artist: None, album: None, album_artist: None, track_no: None, disc_no: None, duration_ms: None, genre: None, file: "rain.flac".into(), folder: String::new() };
+        let mut find = FindLyrics::open(&song);
+        find.song_lines_loaded(find.opened, vec![SyncLine { text: "one".into(), at_ms: None }, SyncLine { text: "two".into(), at_ms: None }]);
+        find
+    }
+
+    /// Draw `find` once per frame of `frames`; the acts of each frame.
+    fn run(find: &mut FindLyrics, frames: Vec<Vec<egui::Event>>) -> Vec<Vec<Act>> {
+        let ctx = egui::Context::default();
+        let t = crate::theme::tokens(Look::Material, false, Accent::Own);
+        let player = Player { position_ms: 1000, playing: true, on_the_song: true };
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
+        frames
+            .into_iter()
+            .map(|events| {
+                let mut acts = Vec::new();
+                ctx.run_ui(egui::RawInput { events, screen_rect: screen, ..Default::default() }, |ui| acts = show(ui.ctx(), &t, find, &player)).textures_delta.clear();
+                acts
+            })
+            .collect()
+    }
+
+    #[test]
+    fn esc_in_the_sync_step_leaves_it_and_keeps_the_dialog() {
+        let mut find = dialog();
+        find.open_sync();
+        let acts = run(&mut find, vec![vec![], vec![key(egui::Key::Escape, false)]]);
+        assert_eq!(acts[1], [Act::LeaveSync]);
+    }
+
+    #[test]
+    fn a_held_space_taps_once() {
+        let mut find = dialog();
+        find.open_sync();
+        let frames = vec![vec![], vec![key(egui::Key::Space, false)], vec![key(egui::Key::Space, true)], vec![key(egui::Key::Backspace, false)], vec![key(egui::Key::Backspace, true)]];
+        let acts = run(&mut find, frames);
+        assert_eq!(acts[1], [Act::Tap]);
+        assert!(acts[2].is_empty(), "{:?}", acts[2]);
+        assert_eq!(acts[3], [Act::Undo]);
+        assert!(acts[4].is_empty(), "{:?}", acts[4]);
+    }
+
+    #[test]
+    fn enter_in_the_title_searches_again() {
+        let mut find = dialog();
+        let hit = music_backend::api::lyrics::FoundDto { id: 1, title: "Rain".into(), artist: "Ada".into(), album: None, duration_ms: None, synced: false, preview: vec![], source: "lrclib" };
+        let ticket = find.search().ticket;
+        find.searched(ticket, Ok(vec![hit]));
+        let enter = || vec![key(egui::Key::Enter, false)];
+        let acts = run(&mut find, vec![vec![], enter(), vec![], enter()]);
+        assert_eq!(acts[1], [Act::Search]);
+        assert_eq!(acts[3], [Act::Search], "the field keeps the keyboard; Enter doesn't use a result");
+    }
 }
