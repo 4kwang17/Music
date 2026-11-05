@@ -10,7 +10,7 @@ use music_backend::settings::Appearance;
 use music_backend::view::naming::resolve_language;
 use music_core::PlayerState;
 
-use crate::model::{Empty, Model, Tab};
+use crate::model::{Model, Tab};
 
 use crate::Args;
 use crate::events::{self, MainQueue, MainRunner};
@@ -41,6 +41,9 @@ pub struct MusicApp {
     /// Whether the window's kept position was checked against the monitor (first frame).
     placed: bool,
     covers: crate::covers::Covers,
+    photos: crate::photos::Photos,
+    /// Cards or a list, per browse tab.
+    views: music_backend::settings::Views,
     lyrics: crate::nowplaying::LyricsLoader,
     /// The song whose lyrics were asked for (`None` inside: nothing playing).
     lyrics_for: Option<Option<music_core::TrackId>>,
@@ -98,9 +101,9 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab) = {
+        let (appearance, language, panel_tab, views) = {
             let settings = backend::lock(&backend.settings);
-            (settings.appearance, settings.language, settings.panel_tab)
+            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone())
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -110,9 +113,20 @@ impl MusicApp {
             folder = library.root_name.clone();
             model.set_library(library);
         }
+        if let Ok(playlists) = backend.get_playlists() {
+            model.set_playlists(playlists);
+        }
+        if let Ok(photos) = backend.get_photos() {
+            model.set_photos(photos);
+        }
+        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::Songs);
+        if let Some(index) = args.page {
+            model.open_page(tab, index);
+        }
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
+        let photos = crate::photos::Photos::new(Arc::clone(&backend));
         let playback = crate::worker::Worker::new(Arc::clone(&backend));
         // The OS's media keys and now playing: their callbacks run on this (the UI) thread.
         let ui = music_backend::media::MediaUi {
@@ -126,7 +140,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, views, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -161,9 +175,9 @@ impl MusicApp {
         }
     }
 
-    /// Search for `text`; a new search starts at the top of the list (tracklist.js setQuery).
+    /// Search for `text` where the person is; a new search starts at the top of the list (tracklist.js setQuery).
     fn search(&mut self, text: &str) {
-        if self.model.set_query(text) && !self.model.visible().is_empty() {
+        if self.model.search(self.tab, text) {
             self.scroll_to = Some(0);
         }
     }
@@ -370,6 +384,16 @@ impl MusicApp {
                     }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
+                Event::PlaylistsChanged => {
+                    if let Ok(playlists) = self.backend.get_playlists() {
+                        self.model.set_playlists(playlists);
+                    }
+                }
+                Event::PhotosChanged => {
+                    if let Ok(photos) = self.backend.get_photos() {
+                        self.model.set_photos(photos);
+                    }
+                }
                 Event::PlayerState(state) => {
                     self.player = Some(state);
                     self.position_at = std::time::Instant::now();
@@ -392,15 +416,16 @@ impl MusicApp {
 impl MusicApp {
     /// The top bar: the folder, the tabs (unless a look shows them elsewhere), search, the status line.
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
-        let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
+        let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, query: self.model.query(), status: &status, focus_search: focus, show_tabs };
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
         }
         if let Some(tab) = bar.tab {
             self.tab = tab;
+            self.model.close_page();
         }
         if let Some(query) = bar.query {
             self.search(&query);
@@ -414,14 +439,17 @@ impl MusicApp {
         self.apply_player(out);
     }
 
-    /// The library's list (the Songs tab for now), or what it says instead.
+    /// The library: an open page, the Songs list, or a browse tab's groups; or what it says instead.
     fn library(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
-        let empty = match self.tab {
-            Tab::Songs => self.model.empty(),
-            // Albums, Artists, Genres and Playlists come in a later phase.
-            _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
-        };
-        match empty {
+        if self.model.page_open() {
+            self.page(ui, t, current, offset);
+            return;
+        }
+        if self.tab != Tab::Songs {
+            self.browse(ui, t);
+            return;
+        }
+        match self.model.empty() {
             Some(empty) => {
                 if crate::ui::empty::show(ui, &empty, t) {
                     match empty.action.as_deref() {
@@ -438,6 +466,39 @@ impl MusicApp {
                     self.play_list(ids, start);
                 }
             }
+        }
+    }
+
+    /// A browse tab: its groups as cards or a list (Settings' views).
+    fn browse(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
+        use music_backend::settings::View;
+        let tab = self.tab;
+        let view = match tab {
+            Tab::Albums => self.views.albums,
+            Tab::Artists => self.views.artists,
+            Tab::Genres => self.views.genres,
+            _ => self.views.playlists,
+        };
+        let entries = self.model.entries(tab, view == View::List);
+        let empty = self.model.group_empty(tab);
+        let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind: photo_kind(tab), version: self.model.photos().1 };
+        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, &mut source, &mut |_, _| {});
+        if let Some(index) = out.open {
+            self.model.open_page(tab, index);
+            self.scroll_to = Some(0);
+        }
+    }
+
+    /// An open page: its songs.
+    fn page(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        let scroll_to = self.scroll_to.take();
+        let Some(page) = self.model.page() else { return };
+        let out = match &mut page.songs {
+            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page"),
+            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page"),
+        };
+        if let Some((ids, start)) = out.play {
+            self.play_list(ids, start);
         }
     }
 
@@ -717,6 +778,33 @@ pub fn paths(args: &Args) -> Paths {
     match &args.data {
         Some(dir) => Paths::in_dirs(dir.join("config"), dir.join("cache")),
         None => Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders"),
+    }
+}
+
+/// Where a browse tab's pictures come from: covers, and the tab's kind of photo.
+struct Source<'a> {
+    covers: &'a mut crate::covers::Covers,
+    photos: &'a mut crate::photos::Photos,
+    kind: music_core::artwork::PhotoKind,
+    version: u64,
+}
+
+impl crate::ui::browse::Pictures for Source<'_> {
+    fn cover(&mut self, ctx: &egui::Context, id: music_core::TrackId) -> Option<egui::TextureHandle> {
+        self.covers.get(ctx, id)
+    }
+    fn photo(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
+        self.photos.get(ctx, self.kind, key, self.version)
+    }
+}
+
+/// The kind of photo a tab's groups have (albums have covers only).
+fn photo_kind(tab: Tab) -> music_core::artwork::PhotoKind {
+    use music_core::artwork::PhotoKind;
+    match tab {
+        Tab::Genres => PhotoKind::Genre,
+        Tab::Playlists => PhotoKind::Playlist,
+        _ => PhotoKind::Artist,
     }
 }
 

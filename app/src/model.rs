@@ -46,6 +46,47 @@ impl Tab {
     }
 }
 
+/// One group as a browse tab shows it: its name, the line under it and its picture.
+pub struct Entry {
+    pub title: String,
+    pub details: String,
+    pub picture: music_backend::view::pictures::Picture,
+}
+
+impl Model {
+    /// `tab`'s groups after its search, as cards or rows (`list`) show them (browse.js entry, details).
+    pub fn entries(&self, tab: Tab, list: bool) -> Vec<Entry> {
+        use music_backend::view::pictures::picture_of;
+        let songs = |n: usize| format_count(n, "song", "songs");
+        let photos = &self.photos;
+        match self.groups(tab) {
+            GroupsView::Albums(groups) => groups
+                .into_iter()
+                .map(|g| Entry {
+                    title: g.title.clone(),
+                    details: if list { format!("{}, {}", g.artist, songs(g.track_ids.len())) } else { g.artist.clone() },
+                    picture: picture_of(g, photos),
+                })
+                .collect(),
+            GroupsView::Artists(groups) => groups
+                .into_iter()
+                .map(|g| {
+                    let mut details = songs(g.track_ids.len());
+                    if g.album_count > 0 {
+                        details = format!("{details}, {}", format_count(g.album_count, "album", "albums"));
+                    }
+                    Entry { title: g.name.clone(), details, picture: picture_of(g, photos) }
+                })
+                .collect(),
+            GroupsView::Genres(groups) => groups.into_iter().map(|g| Entry { title: g.name.clone(), details: songs(g.track_ids.len()), picture: picture_of(g, photos) }).collect(),
+            GroupsView::Playlists(groups) => groups
+                .into_iter()
+                .map(|g| Entry { title: g.name.clone(), details: format!("{}, {}", songs(g.song_count), format_duration(g.duration_ms)), picture: picture_of(g, photos) })
+                .collect(),
+        }
+    }
+}
+
 /// A tab's noun, one and many (main.js NOUNS).
 fn nouns(tab: Tab) -> (&'static str, &'static str) {
     match tab {
@@ -347,6 +388,44 @@ impl Model {
             PageGroup::Playlist(g) => (g.name.clone(), None, format_count(count, "song", "songs")),
         };
         Some((title, subtitle, format!("{counts}, {}", format_duration(duration))))
+    }
+
+    /// The search field's text where the person is: a page's, the Songs tab's, or a browse tab's.
+    pub fn search_text(&self, tab: Tab) -> &str {
+        match (&self.page, tab) {
+            (Some(page), _) => page.songs.query(),
+            (None, Tab::Songs) => self.songs.query(),
+            (None, _) => &self.group_query,
+        }
+    }
+
+    /// Search where the person is; true when it changed the search.
+    pub fn search(&mut self, tab: Tab, text: &str) -> bool {
+        match (&mut self.page, tab) {
+            (Some(page), _) => page.songs.set_query(text),
+            (None, Tab::Songs) => self.songs.set_query(text),
+            (None, _) => self.set_group_query(text),
+        }
+    }
+
+    /// The status line where the person is.
+    pub fn status_line(&self, tab: Tab) -> String {
+        match (&self.page, tab) {
+            (Some(_), _) => self.page_status(),
+            (None, Tab::Songs) => self.status(),
+            (None, _) => self.group_status(tab),
+        }
+    }
+
+    /// The status line on a page ("2 songs", "1 of 2 songs"; main.js renderStatus).
+    pub fn page_status(&self) -> String {
+        if self.scanning {
+            return self.status();
+        }
+        let Some(page) = &self.page else { return String::new() };
+        let (shown, total) = page.songs.counts();
+        let all = format_count(total, "song", "songs");
+        if normalize_query(page.songs.query()).is_empty() { all } else { format!("{} of {all}", format_number(shown)) }
     }
 
     /// Build the groups again (the songs, aliases, language or playlists changed), and keep the
@@ -826,6 +905,15 @@ mod tests {
     }
 
     #[test]
+    fn a_page_counts_its_songs() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1);
+        assert_eq!(m.page_status(), "2 songs");
+        m.page().unwrap().songs.set_query("rain");
+        assert_eq!(m.page_status(), "1 of 2 songs");
+    }
+
+    #[test]
     fn an_open_page_follows_its_group_after_a_rescan() {
         let mut m = albums_library();
         m.open_page(Tab::Albums, 1); // Elma
@@ -850,5 +938,17 @@ mod tests {
         m.open_page(Tab::Albums, 0); // Bootleg
         m.set_library(LibraryDto { generation: 2, ..library(vec![track(0, "Rain", Some("Yorushika"))]) });
         assert!(!m.page_open());
+    }
+
+    #[test]
+    fn card_lines_read_as_in_the_web_ui() {
+        let m = albums_library();
+        let details = |tab, list| m.entries(tab, list).into_iter().map(|e| (e.title, e.details)).collect::<Vec<_>>();
+        assert_eq!(details(Tab::Albums, false)[1], ("Elma".into(), "Yorushika".into()));
+        assert_eq!(details(Tab::Albums, true)[1], ("Elma".into(), "Yorushika, 2 songs".into()));
+        assert_eq!(details(Tab::Artists, false)[1], ("Yorushika".into(), "2 songs, 1 album".into()));
+        assert_eq!(details(Tab::Genres, false)[1], ("No genre".into(), "2 songs".into()));
+        let artist = &m.entries(Tab::Artists, false)[1];
+        assert!(artist.picture.round, "artists are round");
     }
 }

@@ -1,5 +1,6 @@
 //! The window's parts.
 
+pub mod browse;
 pub mod empty;
 pub mod icons;
 pub mod lyrics;

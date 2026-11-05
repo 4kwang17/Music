@@ -1,6 +1,7 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -15,6 +16,7 @@ mod keys;
 mod model;
 mod nowplaying;
 mod perf;
+mod photos;
 mod songlist;
 mod place;
 mod theme;
@@ -45,6 +47,10 @@ pub struct Args {
     pub play: bool,
     /// Open the full-window lyrics at start (checking how it looks).
     pub view: bool,
+    /// Start on this tab ("albums", …) (checking how it looks).
+    pub tab: Option<String>,
+    /// Open the page of this group on that tab, counted from 0 (checking how it looks).
+    pub page: Option<usize>,
 }
 
 fn args() -> Args {
@@ -58,6 +64,8 @@ fn args() -> Args {
             "--shot" => args.shot = it.next().map(PathBuf::from),
             "--play" => args.play = true,
             "--view" => args.view = true,
+            "--tab" => args.tab = it.next(),
+            "--page" => args.page = it.next().and_then(|v| v.parse().ok()),
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

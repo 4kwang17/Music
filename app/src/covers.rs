@@ -83,7 +83,7 @@ impl Covers {
 }
 
 /// The picture shrunk to fit [`SIDE`].
-fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
     let image = image::load_from_memory(bytes).ok()?;
     let image = if image.width() > SIDE || image.height() > SIDE { image.thumbnail(SIDE, SIDE) } else { image };
     let rgba = image.to_rgba8();
