@@ -2,31 +2,32 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Settle the three risks the egui UI can't start without (Korean IME, egui's small hitches, loading
-libmpv at run time), then move everything in `desktop/src/` that isn't Tauri glue into a new `music-backend`
+**Goal:** Settle the risks the egui UI can't start without (Korean IME, egui's small hitches), remove the video
+features everywhere (spec §12, amended 2026-11-05), then move everything in `desktop/src/` that isn't Tauri glue into a new `music-backend`
 crate, with the Tauri app behaving exactly as before on Linux, Windows and macOS.
 
-**Architecture:** Phase 0 works in the throwaway `spikes/egui-test/`. Phase 1 first removes the Tauri ties
+**Architecture:** Phase 0 works in the throwaway `spikes/egui-test/`; Task 3 removes video from today's app.
+Phase 1 first removes the Tauri ties
 inside `desktop/` (the `http` crate for responses, `Paths` without Tauri, an `Events` trait, an `Arc<Backend>`
 instead of `AppHandle`, command bodies as `Backend` methods), each step leaving the app working; then a pure
-move puts those modules into `backend/`. `desktop/` keeps only Tauri setup, command wrappers, mpv's window and
-WebKit settings.
+move puts those modules into `backend/`. `desktop/` keeps only Tauri setup, command wrappers and WebKit glue.
 
-**Tech Stack:** Rust 2024, Tauri 2.12, egui/eframe 0.37 (glow), libmpv, `http` 1, `dirs` 6, `libloading` 0.8.
+**Tech Stack:** Rust 2024, Tauri 2.12, egui/eframe 0.37 (glow), `http` 1, `dirs` 6.
 
-**Spec:** `docs/superpowers/specs/2026-11-04-linux-egui-ui-design.md` (§4.1, §7, §8 phases 0–1). Later plans
+**Spec:** `docs/superpowers/specs/2026-11-04-linux-egui-ui-design.md` (§4.1, §7, §8 phases 0–1, §12). Later plans
 cover phases 2–6 and are written after this one lands, using what the gates found.
 
 ## Global Constraints
 
-- Windows and macOS keep the Tauri/WebKit app; its behaviour and the web UI (`desktop/ui/`, `desktop/web/`)
-  don't change. No file under `desktop/ui/` or `desktop/web/` is edited by this plan.
+- Windows and macOS keep the Tauri/WebKit app. Apart from Task 3's removal of the video features, its behaviour
+  and the web UI (`desktop/ui/`, `desktop/web/`) don't change: no file under `desktop/ui/` or `desktop/web/` is
+  edited by Tasks 4–9.
 - `music-backend` must not depend on `tauri` (checked: `cargo tree -p music-backend -e normal | grep -c tauri`
   prints `0`).
 - Events keep their names and JSON exactly: the web UI listens for `player-state`, `player-position`,
   `player-error`, `library-scan`, `library-changed`, `playlists-changed`, `photos-changed`, `lyrics-changed`,
   `lyrics-progress`, `lyrics-files`, `lyrics-recognized`, `timing-progress`, `timing-model`,
-  `picture-changed`, `cutout-model`, `youtube-tools`, `youtube-jobs`.
+  `picture-changed`, `cutout-model` (after Task 3 removes `youtube-tools` and `youtube-jobs`).
 - Commands keep their names, arguments, return types, and whether they are `async` (a non-async Tauri command
   runs on the main thread; turning an async one sync would freeze the window).
 - Data stays in the same folders: Tauri's `app_config_dir()` / `app_cache_dir()` for `com.musicplayer.desktop`.
@@ -110,22 +111,93 @@ The spike had 2–12 hitches per 5 s in the lyrics view (worst 14–28 ms at a 6
   compositor's.
 - [ ] **Step 6: Commit** — `spike(egui): trace hitches`.
 
-### Task 3: libmpv loaded at run time
+### Task 3: Remove the video features everywhere
+
+Amendment 2026-11-05 (spec §12): the person removed all video, YouTube included, on all three systems. This
+replaces the libmpv gate. It runs on the app as it is today, before the backend moves.
 
 **Files:**
-- Modify: `spikes/egui-test/Cargo.toml` (add `libloading = "0.8"`; the `video` feature no longer links mpv)
-- Modify: `spikes/egui-test/src/video.rs` (replace `#[link(name = "mpv")] extern` with a function table)
+- Delete: `desktop/src/youtube/`, `desktop/src/videolinks.rs`, `desktop/src/mpv.rs`, `desktop/src/video.rs`
+  (its `requested` range parser and that parser's tests move to `desktop/src/host/mod.rs`),
+  `core/src/fingerprint.rs`, `desktop/ui/js/video.js`, `desktop/ui/js/youtube.js`,
+  `desktop/ui-dev/tests/video.test.mjs`, `desktop/ui-dev/tests/youtube.test.mjs`,
+  `desktop/ui-dev/fixtures/test-clip.webm`
+- Modify (Rust): `core/src/lib.rs`, `core/src/library.rs` (`Track.video`, `video_offset_ms`, `video_for` go;
+  `is_video` stays), `core/src/engine.rs` (`refresh_library_moving` folds into `refresh_library`),
+  `tui/src/app.rs`, `desktop/src/main.rs`, `desktop/src/commands.rs`, `desktop/src/backend.rs`,
+  `desktop/src/settings.rs`, `desktop/src/photos.rs`, `desktop/src/host/mod.rs`, `desktop/Cargo.toml`
+- Modify (web): `desktop/ui/index.html`, `desktop/ui/js/main.js` (has a raw NUL in a string: search it with
+  `grep -a`), `desktop/ui/js/api.js`, `desktop/ui/js/lyrics.js`, `desktop/ui/js/settings.js`,
+  `desktop/ui/js/tracklist.js`, `desktop/ui/styles.css`, `desktop/ui/looks/{bluearchive,dj,vinyl}.css`,
+  `desktop/ui-dev/mock-tauri.js`, `desktop/ui-dev/tests/{lyrics,tracklist}.test.mjs`
+- Modify: `README.md`
 
-- [ ] **Step 1: Load libmpv with `libloading`**: a `struct Api` of the `unsafe extern "C" fn` pointers the
-  spike calls today, loaded from `$MUSIC_LIBMPV` if set, else `libmpv.so.2`, else `libmpv.so`. Failing to load
-  returns `Err(String)` naming the files tried; the spike then prints `videos off: <error>` and runs the lyrics
-  view.
-- [ ] **Step 2: Check it still plays**: `cargo run --release --features video -- --video --fast --seconds 20`
-  → `mpv: vaapi decoder, 60 video fps` and window fps in the measured 65–74 range on Intel.
-- [ ] **Step 3: Check it starts without libmpv**:
-  `MUSIC_LIBMPV=libmpv-missing.so cargo run --release --features video -- --video --seconds 5` → prints
-  `videos off:` and exits normally after 5 s; `ldd target/release/egui-test | grep -c mpv` prints `0`.
-- [ ] **Step 4: Record** in README `## Gates`, then commit — `spike(egui): load libmpv at run time`.
+**Interfaces:**
+- Produces (for Tasks 5–8): no `youtube`, `video`, `videolinks` or `mpv` modules; no commands `youtube_*`,
+  `set_video_features`, `set_show_videos`, `set_gemini_key`, `mpv_video`; no events `youtube-tools`,
+  `youtube-jobs`; `Settings` without `video_features`, `show_videos`, `gemini_key`; `SettingsDto` without
+  `video_features`, `show_videos`, `mpv`, `gemini_key_saved`; `TrackDto` without `has_video`, `video_url`,
+  `video_offset_ms`, `youtube_id`; `music_core::Track` without `video`, `video_offset_ms`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```rust
+// desktop/src/settings.rs
+#[test]
+fn saving_drops_the_old_video_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    fs::write(&file, r#"{"volume":0.3,"videoFeatures":false,"showVideos":false,"geminiKey":"k"}"#).unwrap();
+    save(&file, &load(&file)).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    for gone in ["videoFeatures", "showVideos", "geminiKey"] {
+        assert!(!saved.contains(gone), "{gone} still saved");
+    }
+    assert_eq!(load(&file).volume, 0.3);
+}
+
+// desktop/src/backend.rs (tests)
+#[test]
+fn the_window_hears_nothing_about_videos() {
+    let track = TrackDto::from(&a_track_with_a_video_file_beside_it());
+    let json = serde_json::to_string(&track).unwrap();
+    for gone in ["hasVideo", "videoUrl", "videoOffsetMs", "youtubeId"] {
+        assert!(!json.contains(gone), "{gone}");
+    }
+}
+
+// core/src/library.rs
+#[test]
+fn a_video_beside_the_song_is_not_a_song() {
+    // a.opus, a.video.webm, b.video.MP4 in a folder → one track, a.opus
+}
+```
+
+  `a_track_with_a_video_file_beside_it()` builds a `Track` for a `.opus` whose `<stem>.video.mp4` exists in a
+  temp folder. Also extend the existing `settings_dto_*` test: the `SettingsDto` JSON has none of
+  `videoFeatures`, `showVideos`, `mpv`, `geminiKeySaved`.
+- [ ] **Step 2: Run** `cargo test -p music-desktop -- saving_drops the_window_hears settings_dto` → FAIL on the
+  field assertions (`a_video_beside_the_song_is_not_a_song` passes today: it pins behaviour that must stay).
+- [ ] **Step 3: Remove the web side.** No more calls to the removed commands, no video elements, no YouTube
+  tab, no Video features / Show videos / Gemini key rows, no video filter, no big video or lyrics strip; the
+  lyrics view shows the cover. Delete the two test files and the clip; drop the removed functions' cases from
+  the lyrics and tracklist tests.
+  Run `node --test "desktop/ui-dev/tests/*.test.mjs"` → all pass;
+  `grep -rnai "video\|youtube\|gemini\|mpv" desktop/ui desktop/ui-dev` → nothing.
+- [ ] **Step 4: Remove the Rust side** in `desktop/` and `core/` as listed, and every dependency nothing uses
+  any more (check each of `desktop/Cargo.toml`'s with `grep -rn "<crate>::\|use <crate>"` before removing).
+  `requested` and its tests move to `host/`.
+- [ ] **Step 5: Run** `cargo build -p music-desktop -p music-tui 2>&1 | grep -c warning` → `0`;
+  `cargo test -p music-core -p music-desktop -p music-tui 2>&1 | grep "test result"` → all pass, Step 1's
+  tests included; `grep -rni "video\|youtube\|gemini\|mpv" desktop/src core/src tui/src --include=*.rs` →
+  only `is_video` and its `VIDEO_EXTENSIONS` in `core/src/library.rs` and Shazam's `("video", "v3")` query
+  parameter.
+- [ ] **Step 6: README**: remove **Video features**, **Videos on Linux**, the YouTube tab and every other
+  video mention; the tab list loses YouTube.
+- [ ] **Step 7: Run the app** `cargo run --release -p music-desktop` for 20 s: the library loads, a song plays,
+  the lyrics view (L) opens with the cover, Settings has no video rows, no errors in the terminal.
+- [ ] **Step 8: Commit** — `feat!: remove the video and YouTube features` (body: the files left on disk, per
+  spec §12).
 
 ---
 
@@ -188,8 +260,7 @@ fn paths_match_tauris_folders() {
     `LibraryScan(ScanProgress)`, `LibraryChanged`, `PlaylistsChanged`, `PhotosChanged`,
     `LyricsChanged(LyricsChanged)`, `LyricsProgress(LyricsProgress)`, `LyricsFiles(LyricsFiles)`,
     `LyricsRecognized(LyricsRecognized)`, `TimingProgress(TimingProgress)`, `TimingModel(TimingModel)`,
-    `PictureChanged(PictureChanged)`, `CutoutModel(CutoutModel)`, `YouTubeTools(ToolsDto)`,
-    `YouTubeJobs(YouTubeJobs)`.
+    `PictureChanged(PictureChanged)`, `CutoutModel(CutoutModel)`.
   - `impl Event { pub fn name(&self) -> &'static str; pub fn payload(&self) -> serde_json::Value }` —
     names as in Global Constraints; the three unit variants' payload is `Value::Null` (what `emit(name, ())`
     sends today).
@@ -197,7 +268,7 @@ fn paths_match_tauris_folders() {
   - `#[cfg(test)] #[derive(Default)] pub struct Recorder(Mutex<Vec<Event>>)` implementing `Events`, with
     `pub fn names(&self) -> Vec<&'static str>`.
   - The payload structs move here unchanged (fields, `Serialize`, renames), gaining `Debug` where they lack
-    it (including `JobDto`), except `CutoutModel`, which owns its strings (`state: String`,
+    it, except `CutoutModel`, which owns its strings (`state: String`,
     `error: Option<String>`) instead of borrowing.
 - Consumes: nothing yet; Task 6 wires it in.
 
@@ -237,13 +308,12 @@ state, emit events, and keep both alive in background threads. One `Arc<Backend>
 
 **Files:**
 - Modify: `desktop/src/backend.rs` (`Backend`, `start`, every `&AppHandle` → `&Arc<Backend>`, every
-  `app.emit(..)` → `backend.events.send(Event::..)`, `WindowNotify`/`YouTubeNotify` hold `Weak<Backend>`)
+  `app.emit(..)` → `backend.events.send(Event::..)`, `WindowNotify` holds `Weak<Backend>`)
 - Modify: `desktop/src/media.rs` (`MediaState` becomes a field of `AppState`; `init(backend, window)`)
 - Modify: `desktop/src/photos.rs`, `desktop/src/host/control.rs` (`AppSource(Weak<Backend>)`)
 - Modify: `desktop/src/commands.rs` (mechanically: `State<'_, AppState>` → `State<'_, Arc<Backend>>`,
   `app.state::<AppState>()` → the backend, `app.emit` → `events.send`)
-- Create: `desktop/src/webview.rs` (`TauriEvents`, `apply_color_mode`, `allow_local_files` moved from
-  `backend.rs` and `video.rs`)
+- Create: `desktop/src/webview.rs` (`TauriEvents`, `apply_color_mode` moved from `backend.rs`)
 - Modify: `desktop/src/main.rs` (setup builds the backend)
 - Test: `desktop/src/backend/testing.rs` (`#[cfg(test)] pub(crate) mod testing;` in `backend.rs`)
 
@@ -256,9 +326,9 @@ state, emit events, and keep both alive in background threads. One `Arc<Backend>
     calls `start_with_output(.., AudioOutput::open_default().map_err(|e| format!("{e:#}")))`.
   - `pub fn start_with_output(paths: Paths, events: Arc<dyn Events>, root_arg: Option<PathBuf>,
     output: Result<AudioOutput, String>) -> Arc<Backend>`: builds `AppState` inside `Arc::new_cyclic`
-    (closures given to the lyrics pass, cutter and YouTube capture the `Weak` and do nothing when it no longer
+    (closures given to the lyrics pass and the cutter capture the `Weak` and do nothing when it no longer
     upgrades, as `try_state` does today), then, once the `Arc` exists, does what `setup` does after
-    `app.manage` today (settings into the lyrics pass, timing, ticker, first scan, YouTube queue, hosting) in
+    `app.manage` today (settings into the lyrics pass, timing, ticker, first scan, hosting) in
     the same order.
   - Functions that took `&AppHandle` take `&Arc<Backend>`: `start_scan`, `start_timing`, `emit_state`,
     `with_engine`, `edit_tracks`, `cover_response_for`, `photos::artwork_response_for`,
@@ -268,7 +338,7 @@ state, emit events, and keep both alive in background threads. One `Arc<Backend>
   - `webview::TauriEvents(AppHandle)` implementing `Events` as `app.emit(event.name(), event.payload())`.
   - `webview::apply_color_mode(app: &AppHandle, mode: ColorMode)` (moved unchanged).
   - `testing::started() -> (TempDir, Arc<Backend>, Arc<Recorder>)`: a temp config/cache, `settings.json`
-    with `{"lyricsOnline": false, "videoFeatures": false}`, a music folder with one 1 s
+    with `{"lyricsOnline": false}` (no lookups go out), a music folder with one 1 s
     `music_core::testutil::write_wav` file, `start_with_output(.., Ok(music_core::testutil::virtual_output()))`,
     and returns once `library-changed` was recorded (panics after 5 s).
   - Tauri state is `app.manage(backend)` with type `Arc<Backend>`; `RunEvent::Exit` reads it the same way.
@@ -291,7 +361,7 @@ fn starting_scans_the_folder_and_says_so() {
 - [ ] **Step 3: Implement** `Backend` and `start_with_output`, then convert the listed functions and modules.
   `setup` in `main.rs` becomes: paths → `backend::start(paths, Arc::new(TauriEvents(handle)),
   std::env::args().nth(1).map(PathBuf::from))` → `apply_color_mode` with the loaded setting →
-  `allow_local_files` → `app.manage(backend.clone())` → `media::init(&backend, window handle)`.
+  `app.manage(backend.clone())` → `media::init(&backend, window handle)`.
 - [ ] **Step 4: Run** `cargo test -p music-desktop` → all pass. `grep -rn "AppHandle\|Emitter\|try_state"
   desktop/src --include=*.rs | grep -v "commands.rs\|main.rs\|webview.rs"` → nothing.
 - [ ] **Step 5: Run the app** `cargo run --release -p music-desktop` for 20 s and play a song: the list fills,
@@ -306,7 +376,7 @@ fn starting_scans_the_folder_and_says_so() {
   timing command, `lyrics_dto`, `found_dto`, `netease_dto`, `chosen_lyrics`, `closest_first`,
   `queries_with`, `recognized_credit`, `state_dto` and their tests), `player.rs` (get_state, play_context …
   jump_to_context, set_shown_names), `settings.rs` (get_settings, set_* settings, aliases, set_view,
-  set_appearance, genres), `youtube.rs`, `host.rs`
+  set_appearance, genres), `host.rs`
 - Modify: `desktop/src/commands.rs` (wrappers only), `desktop/src/backend.rs` (`keep_own_lyrics` etc. stay
   where they are; `api/` calls them)
 - Test: `desktop/src/api/player.rs`, `desktop/src/api/playlists.rs` test modules
@@ -318,7 +388,6 @@ fn starting_scans_the_folder_and_says_so() {
   - The file pickers stay in `commands.rs` only: `pick_image`, `pick_images`, `pick_lyrics_file`.
   - `choose_folder` stays a command: it picks, then calls the new
     `Backend::open_folder(self: &Arc<Self>, folder: PathBuf)` (what it does after picking today).
-  - `mpv_video` stays in desktop (mpv.rs is Tauri-side).
   - `set_appearance` returns the `SettingsDto`; the wrapper then calls `webview::apply_color_mode`.
   - The ten commands that wrap their work in `tauri::async_runtime::spawn_blocking` keep doing so in the
     wrapper; the `Backend` method is the plain blocking work inside it.
@@ -369,8 +438,8 @@ diff <(git show HEAD:desktop/src/commands.rs | wrappers) <(wrappers < desktop/sr
 - Create: `backend/Cargo.toml`, `backend/src/lib.rs`
 - Move (`git mv desktop/src/X backend/src/X`): `aliases.rs audio16k.rs backend.rs backend/ api/ cutout.rs
   cutter.rs events.rs genres.rs host/ lobby.rs pictures.rs lyrics/ media.rs model.rs photos.rs playlists.rs
-  recognize/ settings.rs textmatch.rs timing/ youtube/ video.rs videolinks.rs`
-- Stay in `desktop/src/`: `main.rs`, `commands.rs`, `mpv.rs`, `webview.rs`
+  recognize/ settings.rs textmatch.rs timing/`
+- Stay in `desktop/src/`: `main.rs`, `commands.rs`, `webview.rs`
 - Modify: `Cargo.toml` (workspace `members` and `default-members` gain `"backend"`), `desktop/Cargo.toml`
 - Modify: `backend/src/host/mod.rs` (`include_str!` paths: `../../../desktop/web/…`,
   `../../../desktop/ui/js/groups.js`, `…/format.js`; the files themselves don't move)
@@ -383,7 +452,7 @@ diff <(git show HEAD:desktop/src/commands.rs | wrappers) <(wrappers < desktop/sr
 - `backend/Cargo.toml`: every `desktop` dependency except `tauri*`, `tauri-build` and `webkit2gtk`; `libc`
   under `cfg(target_os = "linux")` and `windows-sys` under `cfg(windows)` as today (model.rs uses them);
   dev-dependencies `music-core` with `test-util`, `tempfile`. `desktop/Cargo.toml` keeps `tauri*`,
-  `webkit2gtk`, `libc` (mpv.rs), `serde`, `serde_json`, `http` and gains `music-backend = { path =
+  `webkit2gtk` (if anything still uses it after Task 3), `serde`, `serde_json`, `http` and gains `music-backend = { path =
   "../backend" }`. `paths_match_tauris_folders` stays in `desktop` (it needs Tauri).
 
 - [ ] **Step 1: Move the files** with `git mv` (so history follows) and write the two `Cargo.toml`s and
@@ -414,7 +483,7 @@ diff <(git show HEAD:desktop/src/commands.rs | wrappers) <(wrappers < desktop/sr
   - Lyrics show and highlight; Find lyrics… searches.
   - Edit… one song's title, then edit it back.
   - Create, rename and delete a playlist.
-  - YouTube tab: a search returns results.
+  - No YouTube tab, no video anywhere, and Settings has no video rows.
   - Hosting on: the phone page opens and plays.
   - A second launch focuses the running window.
 - [ ] **Step 2: Run the Linux column myself** where it can be scripted (build, start, `playerctl`, phone page
