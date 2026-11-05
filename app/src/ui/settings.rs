@@ -104,19 +104,21 @@ fn button_row(ui: &mut egui::Ui, t: &Tokens, label: &str, button: &str, enabled:
 fn swatches(ui: &mut egui::Ui, t: &Tokens, current: music_backend::settings::Accent, dark: bool, own: (Color32, Color32)) -> Option<music_backend::settings::Accent> {
     let mut chosen = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+        // 26-point swatches 8 apart (styles.css .swatches).
+        ui.spacing_mut().item_spacing.x = 8.0;
         for (accent, name) in ACCENTS {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
-            let circle = rect.shrink(2.0);
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+            let circle = rect;
             let painter = ui.painter();
             match swatch(accent, dark) {
                 Some(color) => {
                     painter.circle_filled(circle.center(), 13.0, color);
                 }
                 None => {
-                    // The look's own: its accent and the colour on it, half and half.
+                    // The look's own: its accent on the right half, the colour on it on the left
+                    // (conic-gradient from 12 o'clock, clockwise).
                     painter.circle_filled(circle.center(), 13.0, own.1);
-                    let half: Vec<egui::Pos2> = (0..=16).map(|i| circle.center() + egui::Vec2::angled(std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 16.0) * 13.0).collect();
+                    let half: Vec<egui::Pos2> = (0..=16).map(|i| circle.center() + egui::Vec2::angled(-std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 16.0) * 13.0).collect();
                     painter.add(egui::Shape::convex_polygon(half, own.0, egui::Stroke::NONE));
                 }
             }
@@ -133,42 +135,41 @@ fn swatches(ui: &mut egui::Ui, t: &Tokens, current: music_backend::settings::Acc
     chosen
 }
 
+/// The tile background's gradient as a texture, made once per look and colour mode.
+fn gradient_texture(ctx: &egui::Context, p: &Preview) -> egui::TextureHandle {
+    let id = egui::Id::unique(("look-gradient", format!("{:?}{}", p.bg, p.diagonal)));
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let (w, h) = (96usize, 72usize);
+    let pixels = (0..w * h).map(|i| crate::prefs::gradient_at(p, (i % w) as f32 + 0.5, (i / w) as f32 + 0.5, w as f32, h as f32)).collect();
+    let image = egui::ColorImage::new([w, h], pixels);
+    let texture = ctx.load_texture("look-gradient", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    texture
+}
+
 /// One look tile's drawing (previews.css): window, panel, title, line, play button, playback line.
 pub fn paint_preview(painter: &egui::Painter, rect: egui::Rect, p: &Preview) {
     let at = |x: f32, y: f32| rect.min + egui::vec2(rect.width() * x, rect.height() * y);
-    let window = egui::epaint::RectShape::filled(rect, 8.0, p.bg[0].1);
     if p.bg.len() == 1 {
-        painter.add(window);
+        painter.rect_filled(rect, 8.0, p.bg[0].1);
     } else {
-        // A gradient: a mesh through the stops (top to bottom, or corner to corner).
-        let mut mesh = egui::Mesh::default();
-        let (w, h) = (rect.width(), rect.height());
-        for (i, (offset, color)) in p.bg.iter().enumerate() {
-            let (a, b) = if p.diagonal {
-                // 135deg: lines of equal colour run from bottom-left to top-right.
-                let d = offset * (w + h);
-                (rect.min + egui::vec2(d.min(w), (d - w).max(0.0)), rect.min + egui::vec2((d - h).max(0.0), d.min(h)))
-            } else {
-                (at(0.0, *offset), at(1.0, *offset))
-            };
-            mesh.colored_vertex(a, *color);
-            mesh.colored_vertex(b, *color);
-            if i > 0 {
-                let k = (i as u32) * 2;
-                mesh.add_triangle(k - 2, k - 1, k);
-                mesh.add_triangle(k - 1, k, k + 1);
-            }
-        }
-        painter.add(window);
-        painter.add(mesh);
+        // A gradient: drawn once into a small texture (4:3, as every tile), then filling the
+        // rounded window, so its corners clip as CSS's overflow: hidden does.
+        let texture = gradient_texture(painter.ctx(), p);
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.add(egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE).with_texture(texture.id(), uv));
     }
     painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
     let panel = egui::Rect::from_min_max(at(0.10, 0.14), at(0.90, 0.74));
     painter.rect_filled(panel, p.radius, p.surface);
     let (title_y, line_y) = if p.meters.is_some() { (0.44, 0.58) } else { (0.24, 0.38) };
     if let Some([centre, middle, rim]) = p.meters {
+        // CSS background-position: (box − image) × %, so 6% and 34% across, 8% down.
         for x in [0.06, 0.34] {
-            let meter = egui::Rect::from_min_size(panel.min + egui::vec2(panel.width() * x, panel.height() * 0.08), egui::vec2(panel.width() * 0.24, panel.height() * 0.30));
+            let at = panel.min + egui::vec2(panel.width() * (1.0 - 0.24) * x, panel.height() * (1.0 - 0.30) * 0.08);
+            let meter = egui::Rect::from_min_size(at, egui::vec2(panel.width() * 0.24, panel.height() * 0.30));
             painter.rect_filled(meter, 1.0, rim);
             painter.rect_filled(meter.shrink2(meter.size() * 0.18), 1.0, middle);
             painter.rect_filled(meter.shrink2(meter.size() * 0.34), 1.0, centre);

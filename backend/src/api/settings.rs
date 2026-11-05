@@ -140,6 +140,24 @@ mod tests {
     }
 
     #[test]
+    fn settings_saved_at_once_from_many_threads_all_succeed_and_the_last_wins() {
+        use crate::settings::{Accent, Appearance};
+        let (dir, backend, _) = crate::backend::testing::started();
+        let accents = [Accent::Rose, Accent::Teal, Accent::Sky, Accent::Lime];
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let backend = std::sync::Arc::clone(&backend);
+                std::thread::spawn(move || (0..40).all(|_| backend.save_appearance(Appearance { accent: accents[i % 4], ..Appearance::default() }).is_ok()))
+            })
+            .collect();
+        assert!(threads.into_iter().all(|t| t.join().unwrap()), "every save succeeded");
+        let last = backend.save_appearance(Appearance { accent: Accent::Violet, ..Appearance::default() }).unwrap();
+        assert_eq!(last.appearance.accent, Accent::Violet);
+        let saved = std::fs::read_to_string(dir.path().join("config").join("settings.json")).unwrap();
+        assert!(saved.contains("\"violet\""), "the file has the last choice");
+    }
+
+    #[test]
     fn settings_dto_reports_lossless() {
         let state = backend::test_state(Library::default(), 1);
         lock(&state.settings).lossless = true;

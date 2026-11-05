@@ -30,7 +30,8 @@ pub struct Drag {
     unmuted: Option<f32>,
 }
 
-pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&PlayerState>, cover: Option<egui::TextureHandle>, drag: &mut Drag) -> Output {
+/// `lossless`: exclusive output plays at full volume; the slider and Mute are off (player.js setLossless).
+pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&PlayerState>, cover: Option<egui::TextureHandle>, drag: &mut Drag, lossless: bool) -> Output {
     let mut out = Output::default();
     // Without a sound output, the bar only says so (styles.css .player.no-audio).
     if let Some(error) = &line.error {
@@ -123,14 +124,17 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
         });
         // The volume, and how the song reaches the speakers.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let volume = state.map_or(0.7, |s| s.volume);
+            let volume = if lossless { 1.0 } else { state.map_or(0.7, |s| s.volume) };
             let mut value = volume;
             ui.spacing_mut().slider_width = 96.0;
-            if ui.add(egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)).changed() {
+            let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
+            let slider = ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true));
+            let slider = if lossless { slider.on_disabled_hover_text(full) } else { slider };
+            if slider.changed() {
                 out.volume = Some(value);
             }
             let muted = volume <= 0.0;
-            if icons::button(ui, if muted { Icon::Mute } else { Icon::Volume }, 32.0, t.muted, egui::Color32::TRANSPARENT, if muted { "Unmute" } else { "Mute" }).clicked() {
+            if !lossless && icons::button(ui, if muted { Icon::Mute } else { Icon::Volume }, 32.0, t.muted, egui::Color32::TRANSPARENT, if muted { "Unmute" } else { "Mute" }).clicked() {
                 if muted {
                     out.volume = Some(drag.unmuted.take().unwrap_or(0.7));
                 } else {

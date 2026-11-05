@@ -48,6 +48,10 @@ pub struct MusicApp {
     channel: Arc<crate::events::ChannelEvents>,
     /// The open Settings dialog.
     settings: Option<crate::prefs::Prefs>,
+    /// Lossless (exclusive) output is on: the volume is full and locked.
+    lossless: bool,
+    /// The Language setting as last chosen.
+    language: music_backend::settings::Language,
     /// The open name dialog (a new playlist, a rename) or confirm dialog (a delete).
     name_dialog: Option<crate::ui::dialogs::NameDialog>,
     /// The browse entry whose menu is open, as it was when right-clicked.
@@ -115,9 +119,10 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab, views) = {
+        let (appearance, language, panel_tab, views, lossless) = {
             let settings = backend::lock(&backend.settings);
-            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone())
+            // Exclusive output exists only on Windows (SettingsDto lossless_available).
+            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows))
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -150,7 +155,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -452,8 +457,9 @@ impl MusicApp {
         use crate::ui::settings::Change;
         use crate::jobs::Done;
         let Some(prefs) = &mut self.settings else { return };
-        // Find genres waits for a scan (settings.js keeps the row current while open).
-        (prefs.genres_missing, prefs.busy) = (self.model.songs_without_genre(), self.model.scanning());
+        // Find genres waits for a scan (settings.js keeps the row current while open; the count
+        // is made again when the library changes).
+        prefs.busy = self.model.scanning();
         let dark = self.theme.is_some_and(|(_, dark)| dark);
         let own = crate::theme::tokens(prefs.settings.appearance.look, dark, music_backend::settings::Accent::Own);
         let changes = crate::ui::settings::show(ctx, t, prefs, dark, (own.accent, own.on_accent));
@@ -476,11 +482,12 @@ impl MusicApp {
                 Change::Language(language) => {
                     let before = prefs.settings.language;
                     prefs.settings.language = language;
+                    self.language = language;
                     self.model.set_language(resolve_language(language, &system_languages()));
                     // A failed save puts the language back (main.js chooseLanguage).
                     self.jobs.run_free(ctx, move |b| match b.set_language(language) {
                         Ok(_) => Done::default(),
-                        Err(_) => Done { language_back: Some(before), ..Done::toast("Couldn't save the Language setting") },
+                        Err(_) => Done { language_back: Some((language, before)), ..Done::toast("Couldn't save the Language setting") },
                     });
                 }
                 Change::View(tab, view) => {
@@ -498,6 +505,7 @@ impl MusicApp {
                 }
                 Change::Lossless(on) => {
                     prefs.settings.lossless = on;
+                    self.lossless = on && prefs.settings.lossless_available;
                     self.jobs.run_free(ctx, move |b| match b.set_lossless(on) {
                         Ok(_) => Done::default(),
                         Err(_) => Done::toast("Couldn't save the Lossless setting"),
@@ -505,17 +513,15 @@ impl MusicApp {
                 }
                 Change::LyricsOnline(on) => {
                     prefs.settings.lyrics_online = on;
-                    if !on {
-                        prefs.look_again = None;
-                    }
-                    self.jobs.run_free(ctx, move |b| match b.set_lyrics_online(on) {
-                        Ok(_) => Done::default(),
-                        Err(_) => Done::toast("Couldn't save the Lyrics setting"),
+                    // Turned on: the playing song's lyrics are looked up, once the backend has the setting.
+                    self.jobs.run_free(ctx, move |b| {
+                        let mut done = match b.set_lyrics_online(on) {
+                            Ok(_) => Done::default(),
+                            Err(_) => Done::toast("Couldn't save the Lyrics setting"),
+                        };
+                        done.relookup = on;
+                        done
                     });
-                    // Turned on: the playing song's lyrics are looked up now.
-                    if on {
-                        self.lyrics_for = None;
-                    }
                 }
                 Change::LyricsNetease(on) => {
                     prefs.settings.lyrics_netease = on;
@@ -643,11 +649,18 @@ impl MusicApp {
                 // The moved songs stay selected, at their new places, and in view.
                 self.scroll_to = self.model.select_in_playlist(&name, &keys).or(self.scroll_to);
             }
-            if let Some(before) = done.language_back {
+            // Back to the language before, unless another was chosen since (its own save decides).
+            if let Some((failed, before)) = done.language_back
+                && self.language == failed
+            {
+                self.language = before;
                 self.model.set_language(resolve_language(before, &system_languages()));
                 if let Some(prefs) = &mut self.settings {
                     prefs.settings.language = before;
                 }
+            }
+            if done.relookup {
+                self.lyrics_for = None;
             }
             if let (Some(count), Some(prefs)) = (done.look_again, &mut self.settings) {
                 prefs.look_again = Some(crate::prefs::look_again_text(Some(count)));
@@ -777,6 +790,9 @@ impl MusicApp {
                         self.folder = library.root_name.clone();
                         self.model.set_library(library);
                         self.covers.clear();
+                        if let Some(prefs) = &mut self.settings {
+                            prefs.genres_missing = self.model.songs_without_genre();
+                        }
                     }
                     // The backend reads the playlists again before a new library: their songs
                     // are the new scan's (otherwise the old ids would name other songs meanwhile).
@@ -849,7 +865,7 @@ impl MusicApp {
     fn player_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>) {
         let line = self.model.player_line(current, self.backend.audio_error.as_deref());
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
-        let out = crate::ui::player::show(ui, t, &line, self.player.as_ref(), cover, &mut self.drag);
+        let out = crate::ui::player::show(ui, t, &line, self.player.as_ref(), cover, &mut self.drag, self.lossless);
         self.apply_player(out);
     }
 

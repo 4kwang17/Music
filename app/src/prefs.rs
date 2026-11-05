@@ -171,6 +171,28 @@ pub fn preview(look: Look, dark: bool) -> Preview {
     }
 }
 
+/// The background's colour at (x, y) in a `w`×`h` tile, as CSS draws the gradient: top to bottom,
+/// or at 135deg (top-left to bottom-right, the gradient line as long as the box's diagonal reach).
+pub fn gradient_at(p: &Preview, x: f32, y: f32, w: f32, h: f32) -> Color32 {
+    let at = if p.diagonal {
+        // CSS: the line runs through the centre at 135deg; its length reaches both far corners.
+        let along = ((x - w / 2.0) + (y - h / 2.0)) * std::f32::consts::FRAC_1_SQRT_2;
+        let length = (w + h) * std::f32::consts::FRAC_1_SQRT_2;
+        along / length + 0.5
+    } else {
+        y / h
+    };
+    let at = at.clamp(0.0, 1.0);
+    let Some(next) = p.bg.iter().position(|(offset, _)| *offset >= at) else { return p.bg.last().map_or(Color32::TRANSPARENT, |s| s.1) };
+    if next == 0 {
+        return p.bg[0].1;
+    }
+    let ((o0, c0), (o1, c1)) = (p.bg[next - 1], p.bg[next]);
+    let share = if o1 > o0 { (at - o0) / (o1 - o0) } else { 1.0 };
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * share).round() as u8;
+    Color32::from_rgba_unmultiplied(mix(c0.r(), c1.r()), mix(c0.g(), c1.g()), mix(c0.b(), c1.b()), mix(c0.a(), c1.a()))
+}
+
 /// An accent swatch's colour (previews.css); `None` for the look's own, drawn from the look's tokens.
 pub fn swatch(accent: Accent, dark: bool) -> Option<Color32> {
     crate::theme::accent_colors(accent, dark).map(|(color, _)| color)
@@ -236,6 +258,21 @@ mod tests {
         assert_eq!(swatch(Accent::Amber, false), Some(hex(0x955200)));
         assert_eq!(swatch(Accent::Amber, true), Some(hex(0xffb547)));
         assert_eq!(swatch(Accent::Own, true), None);
+    }
+
+    #[test]
+    fn the_glass_gradient_runs_corner_to_corner() {
+        let glass = preview(Look::Glass, false);
+        let (w, h) = (100.0, 100.0);
+        assert_eq!(gradient_at(&glass, 0.0, 0.0, w, h), hex(0xb8c4ff), "top left: the first stop");
+        assert_eq!(gradient_at(&glass, w, h, w, h), hex(0xf6d6e8), "bottom right: the last");
+        // Bottom left of a square is halfway, between the stops at 0 and 0.55 (10/11 of the way).
+        let mid = gradient_at(&glass, 0.0, h, w, h);
+        let expect = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * (0.5 / 0.55)).round() as u8;
+        assert_eq!((mid.r(), mid.g(), mid.b()), (expect(0xb8, 0xe9), expect(0xc4, 0xec), expect(0xff, 0xf4)));
+        assert_eq!(gradient_at(&glass, w, 0.0, w, h), mid, "top right too");
+        let blue = preview(Look::Bluearchive, false);
+        assert_eq!(gradient_at(&blue, 37.0, 60.0, w, h), hex(0xeaf6ff), "top to bottom: 60% down is the middle stop");
     }
 
     #[test]
