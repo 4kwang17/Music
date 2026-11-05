@@ -615,6 +615,11 @@ impl Model {
         music_backend::view::genres::genre_lookups(&self.tracks).iter().map(|l| l.track_ids.len()).sum()
     }
 
+    /// The songs as in their files.
+    pub fn tracks(&self) -> &[music_backend::backend::TrackDto] {
+        &self.tracks
+    }
+
     /// The scanning flag (Edit… is off while a scan runs).
     pub fn scanning(&self) -> bool {
         self.scanning

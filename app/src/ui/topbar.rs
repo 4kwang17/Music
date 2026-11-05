@@ -29,10 +29,12 @@ pub struct Bar<'a> {
     pub focus_search: bool,
     /// False when the look draws the tabs elsewhere (Glass's pill).
     pub show_tabs: bool,
+    /// Music files are being written: the folder can't change meanwhile (main.js setWriting).
+    pub writing: bool,
 }
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
-    let Bar { folder, tab, page, query, status, focus_search, show_tabs } = *bar;
+    let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
     let mut out = Output::default();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -42,7 +44,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             .fill(egui::Color32::TRANSPARENT)
             .corner_radius(t.radius)
             .min_size(egui::vec2(0.0, 36.0));
-        let response = ui.add(folder_button.right_text("")).on_hover_text("Choose music folder");
+        let response = ui.add_enabled(!writing, folder_button.right_text("")).on_hover_text("Choose music folder");
         // The folder icon in front of the name.
         let icon = egui::Rect::from_center_size(egui::pos2(response.rect.left() - 2.0, response.rect.center().y), egui::vec2(20.0, 20.0));
         icons::paint(ui.painter(), Icon::Folder, icon, t.text);
