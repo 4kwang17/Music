@@ -173,7 +173,7 @@ impl MusicApp {
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
         // The look's fonts before the first frame: titles ask for the record font by name.
-        let look = args.look.as_deref().and_then(|name| crate::prefs::LOOKS.iter().find(|(_, n)| n.replace(' ', "").eq_ignore_ascii_case(name))).map_or(appearance.look, |(look, _)| *look);
+        let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
         let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
         app.report_unreadable(&cc.egui_ctx, unreadable);
@@ -196,10 +196,8 @@ impl MusicApp {
     fn keep_theme(&mut self, ctx: &egui::Context) {
         let mut a = self.appearance;
         // --look, --character and --dark: checking how a look draws, without saving it.
-        if let Some(name) = &self.args.look
-            && let Some((look, _)) = crate::prefs::LOOKS.iter().find(|(_, n)| n.eq_ignore_ascii_case(name) || n.replace(' ', "").eq_ignore_ascii_case(name))
-        {
-            a.look = *look;
+        if let Some(look) = self.args.look.as_deref().and_then(look_named) {
+            a.look = look;
         }
         if let Some(name) = &self.args.character
             && let Some((character, _)) = crate::prefs::CHARACTERS.iter().find(|(_, n)| n.eq_ignore_ascii_case(name))
@@ -1396,6 +1394,12 @@ fn window_handle(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> 
 #[cfg(not(windows))]
 fn window_handle(_cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
+}
+
+/// The look `--look` names ("vinyl", "bluearchive", "Blue Archive").
+fn look_named(name: &str) -> Option<music_backend::settings::Look> {
+    let name = name.replace(' ', "");
+    crate::prefs::LOOKS.iter().find(|(_, n)| n.replace(' ', "").eq_ignore_ascii_case(&name)).map(|(look, _)| *look)
 }
 
 /// A playback call for the worker.

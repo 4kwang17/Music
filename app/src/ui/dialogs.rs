@@ -93,7 +93,7 @@ pub enum Answer {
 }
 
 fn modal(ctx: &egui::Context, id: &str, t: &Tokens, content: impl FnOnce(&mut egui::Ui) -> Answer) -> Answer {
-    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_large).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
+    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
     let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
         ui.set_width(360.0);
         content(ui)

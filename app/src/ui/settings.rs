@@ -225,7 +225,7 @@ fn look_tiles(ui: &mut egui::Ui, t: &Tokens, current: Look, dark: bool) -> Optio
                 if on {
                     ui.painter().rect_stroke(picture.expand(2.0), 10.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
                 }
-                // The chosen look's name in bold (previews.css .look-name).
+                // The chosen look's name in bold (styles.css .look-tile input:checked ~ .look-name).
                 let family = if on { crate::fonts::bold() } else { egui::FontFamily::Proportional };
                 let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(12.5, family), if on { t.text } else { t.muted });
                 ui.painter().galley(egui::pos2(picture.center().x - galley.size().x / 2.0, picture.bottom() + 5.0), galley, t.text);
@@ -246,7 +246,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
     let mut changes = Vec::new();
     let s = &prefs.settings;
     let a = s.appearance;
-    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_large).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
+    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
     let screen = ctx.content_rect();
     let width = (screen.width() - 32.0).min(640.0);
     let shown = egui::Modal::new(egui::Id::unique("settings-dialog")).frame(frame).show(ctx, |ui| {

@@ -29,6 +29,17 @@ pub struct Tokens {
     pub glass: Option<Glass>,
     /// Buttons and fields are pills (Material, Glass); else they have the look's corners.
     pub pills: bool,
+    /// A dialog's corners (`--radius-dialog`).
+    pub radius_dialog: f32,
+    /// The look these are.
+    pub look: Look,
+}
+
+impl Tokens {
+    /// The corners of what's a pill in Material and Glass (tabs, chips): the look's own elsewhere.
+    pub fn pill(&self) -> f32 {
+        if self.pills { 999.0 } else { self.radius }
+    }
 }
 
 /// How a look lays the window out.
@@ -63,11 +74,23 @@ pub fn tokens(look: Look, dark: bool, accent: Accent) -> Tokens {
 
 /// The tokens of an appearance in light or dark (Konosuba's character picks its palette).
 pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
-    match a.look {
+    let mut t = match a.look {
         Look::Glass => glass(dark, a.accent),
         Look::Material => material(dark, a.accent),
         look => from_palette(palette(look, a.character, dark), dark, a.accent),
-    }
+    };
+    t.look = a.look;
+    t.radius_dialog = match a.look {
+        Look::Material => 28.0,
+        Look::Glass => 16.0,
+        Look::Vinyl => 3.0,
+        Look::Neon | Look::Konosuba => 10.0,
+        Look::Future => 0.0,
+        Look::Studio => 4.0,
+        Look::Dj => 6.0,
+        Look::Bluearchive => 8.0,
+    };
+    t
 }
 
 /// A look's colours (hex), `--select`'s share of the accent, and its corners (looks/*.css `:root`).
@@ -133,6 +156,8 @@ fn from_palette(p: Palette, dark: bool, accent: Accent) -> Tokens {
         shape: Shape::Standard,
         glass: None,
         pills: false,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -169,6 +194,8 @@ fn glass(dark: bool, accent: Accent) -> Tokens {
         shape: Shape::Floating,
         glass: Some(glass),
         pills: true,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -197,6 +224,8 @@ fn material(dark: bool, accent: Accent) -> Tokens {
         shape: Shape::Standard,
         glass: None,
         pills: true,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -247,7 +276,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
     visuals.panel_fill = t.bg;
     visuals.window_fill = t.surface;
     visuals.window_stroke = egui::Stroke::NONE;
-    visuals.window_corner_radius = round(28.0);
+    visuals.window_corner_radius = round(t.radius_dialog);
     visuals.menu_corner_radius = round(t.radius);
     visuals.extreme_bg_color = t.raised;
     visuals.faint_bg_color = t.surface;
@@ -372,5 +401,17 @@ mod tests {
         // A chosen accent replaces the look's own in every look.
         let a = music_backend::settings::Appearance { look: Look::Neon, accent: Accent::Teal, ..Default::default() };
         assert_eq!(tokens_of(a, false).accent, hex(0x0f766e));
+    }
+
+    #[test]
+    fn dialogs_have_each_looks_corners() {
+        let radius = |look| tokens(look, false, Accent::Own).radius_dialog;
+        let looks = [(Look::Material, 28.0), (Look::Glass, 16.0), (Look::Vinyl, 3.0), (Look::Neon, 10.0), (Look::Future, 0.0), (Look::Studio, 4.0), (Look::Dj, 6.0), (Look::Bluearchive, 8.0), (Look::Konosuba, 10.0)];
+        for (look, want) in looks {
+            assert_eq!(radius(look), want, "{look:?}");
+        }
+        assert_eq!(tokens(Look::Material, false, Accent::Own).pill(), 999.0);
+        assert_eq!(tokens(Look::Future, false, Accent::Own).pill(), 0.0);
+        assert_eq!(tokens(Look::Neon, true, Accent::Own).look, Look::Neon);
     }
 }

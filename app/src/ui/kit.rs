@@ -7,7 +7,7 @@ use crate::theme::Tokens;
 /// A modal dialog `width` wide (narrower in a small window), its frame as .dialog's.
 /// Gives what `content` gave and whether Esc or a click outside asked it to close.
 pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> (R, bool) {
-    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_large).inner_margin(egui::Margin { left: 24, right: 24, top: 22, bottom: 20 }).stroke(egui::Stroke::new(1.0, t.line));
+    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(egui::Margin { left: 24, right: 24, top: 22, bottom: 20 }).stroke(egui::Stroke::new(1.0, t.line));
     let width = (ctx.content_rect().width() - 32.0).min(width) - 48.0;
     let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
         ui.set_width(width);

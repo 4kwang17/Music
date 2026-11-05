@@ -204,13 +204,38 @@ pub fn bold() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
 
+/// The font of a card's title: the UI font at 600 (.card-title), Neon's record font.
+pub fn card_title(look: music_backend::settings::Look) -> FontFamily {
+    if look == music_backend::settings::Look::Neon { record() } else { bold() }
+}
+
+/// Whether `look`'s numbers are in its UI font (`--font-numbers: var(--font-ui)`). The CSS
+/// keeps their digits one width (tabular-nums), which egui can't ask of a font; such looks
+/// draw times in egui's monospace font, so they don't jump as they change.
+pub fn numbers_are_the_ui_font(look: music_backend::settings::Look) -> bool {
+    let fonts = look_fonts(look);
+    std::ptr::eq(fonts.numbers, fonts.ui) || fonts.numbers == fonts.ui
+}
+
+/// The font of numbers that stand still (the songs' lengths): the numbers font, or the UI font
+/// where the CSS's numbers are the UI font (only moving numbers need digits of one width).
+pub fn still_numbers(look: music_backend::settings::Look) -> FontFamily {
+    if numbers_are_the_ui_font(look) { FontFamily::Proportional } else { numbers() }
+}
+
+/// The system's Korean and Japanese fonts, read once.
+fn cjk_fonts() -> &'static [LoadedFont] {
+    static CJK: std::sync::OnceLock<Vec<LoadedFont>> = std::sync::OnceLock::new();
+    CJK.get_or_init(|| load(system_fonts(), &[], cjk_families()))
+}
+
 /// Use `look`'s fonts in the window, the system's Korean and Japanese fonts after each, and
 /// egui's own after them: the UI font (Proportional, and Monospace after egui's mono font),
 /// the record font at 600 (titles), the numbers font, and the UI font at 600 (bold).
 pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
     let db = system_fonts();
     let lists = look_fonts(look);
-    let cjk = load(db, &[], cjk_families());
+    let cjk = cjk_fonts().iter().map(|f| LoadedFont { family: f.family.clone(), bytes: f.bytes.clone(), index: f.index });
     let ui = pick(db, lists.ui, 400);
     let mut definitions = FontDefinitions::default();
     let mut add = |font: LoadedFont, name: String| {
@@ -220,7 +245,7 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
         name
     };
     let ui_name = ui.map(|f| add(f, "ui".into()));
-    let cjk_names: Vec<String> = cjk.into_iter().enumerate().map(|(i, font)| {
+    let cjk_names: Vec<String> = cjk.enumerate().map(|(i, font)| {
         let name = format!("cjk-{i}-{}", font.family);
         add(font, name)
     }).collect();
@@ -229,7 +254,13 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
         own.or_else(|| ui_name.clone()).into_iter().chain(cjk_names.iter().cloned()).collect()
     };
     let record = faces(RECORD, lists.record, 600);
-    let numbers = faces(NUMBERS, lists.numbers, 400);
+    let numbers = if numbers_are_the_ui_font(look) {
+        // egui's monospace font first: digits of one width (see numbers_are_the_ui_font).
+        let mono = definitions.families.get(&FontFamily::Monospace).and_then(|list| list.first().cloned());
+        mono.into_iter().chain(ui_name.clone()).chain(cjk_names.iter().cloned()).collect()
+    } else {
+        faces(NUMBERS, lists.numbers, 400)
+    };
     let bold = faces(BOLD, lists.ui, 600);
     let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
     let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
@@ -321,5 +352,19 @@ mod tests {
         let face = ttf_parser::Face::parse(&font.bytes, font.index).unwrap();
         assert!(face.weight().to_number() >= 600, "{} at {}", font.family, face.weight().to_number());
         assert!(pick(&db, look_fonts(Look::Future).numbers, 400).is_some(), "a mono font");
+    }
+
+    #[test]
+    fn card_titles_and_times_follow_the_css() {
+        use music_backend::settings::Look;
+        // .card-title is the UI font at 600; Neon alone sets it in its record font.
+        assert_eq!(card_title(Look::Vinyl), bold());
+        assert_eq!(card_title(Look::Material), bold());
+        assert_eq!(card_title(Look::Neon), record());
+        // Where --font-numbers is the UI font, times keep a font whose digits are all one width.
+        assert!(numbers_are_the_ui_font(Look::Material));
+        assert!(numbers_are_the_ui_font(Look::Vinyl));
+        assert!(!numbers_are_the_ui_font(Look::Future));
+        assert!(!numbers_are_the_ui_font(Look::Neon));
     }
 }

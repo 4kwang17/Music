@@ -117,7 +117,9 @@ pub fn show<R: ListRow>(
                     row.col(|ui| dim(ui, ""));
                     row.col(|ui| dim(ui, ""));
                 }
-                row.col(|ui| cell(ui, &format_time(song.duration_ms()), false));
+                row.col(|ui| {
+                    ui.add(egui::Label::new(RichText::new(format_time(song.duration_ms())).family(crate::fonts::still_numbers(t.look)).color(t.muted)).truncate());
+                });
                 let response = row.response();
                 if response.secondary_clicked() {
                     right_click = Some(r);
