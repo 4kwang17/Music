@@ -15,7 +15,11 @@ use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::cutout::{OrtSegmenter, Segmenter};
-use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
+use crate::events::{
+    CutoutModel, LyricsChanged, LyricsFiles, LyricsProgress, LyricsRecognized, PictureChanged, PlayerError, Position,
+    ScanProgress, TimingModel, TimingProgress,
+};
+use crate::cutter::{Cutter, MakeSegmenter, Notify};
 use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
 use crate::pictures::Pictures;
 use crate::genres::{self, GenreFinder};
@@ -271,24 +275,6 @@ pub struct LibraryDto {
     pub tracks: Vec<TrackDto>,
 }
 
-#[derive(Clone, Serialize)]
-pub struct ScanProgress {
-    pub done: usize,
-    pub total: usize,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Position {
-    pub position_ms: u64,
-    pub duration_ms: Option<u64>,
-}
-
-#[derive(Clone, Serialize)]
-pub struct PlayerError {
-    pub message: String,
-}
-
 /// Lock a mutex even if a thread panicked while holding it; the data is
 /// still usable for a music player.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -385,12 +371,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Serialize)]
-struct LyricsProgress {
-    checked: usize,
-    total: usize,
-}
-
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
 fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<Alias>) -> Lyricist {
@@ -408,21 +388,21 @@ fn start_lyrics(app: &AppHandle, cache_file: &Path, models: &Path, aliases: Vec<
         let state = found_app.state::<AppState>();
         let library = state.library.read().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(track) = library.tracks.iter().find(|t| t.path == path) {
-            let changed = crate::commands::LyricsChanged { track_id: track.id };
+            let changed = LyricsChanged { track_id: track.id };
             let _ = found_app.emit("lyrics-changed", changed);
         }
     });
     let files_app = app.clone();
     let on_files = Box::new(move |saved: usize, failed: usize| {
-        let _ = files_app.emit("lyrics-files", crate::commands::LyricsFiles { saved, failed });
+        let _ = files_app.emit("lyrics-files", LyricsFiles { saved, failed });
     });
     let recognized_app = app.clone();
     let on_recognized = Box::new(move |named: usize, asked: usize| {
-        let _ = recognized_app.emit("lyrics-recognized", crate::commands::LyricsRecognized { named, asked });
+        let _ = recognized_app.emit("lyrics-recognized", LyricsRecognized { named, asked });
     });
     let timing_app = app.clone();
     let on_timing = Box::new(move |timed: usize, total: usize, left: usize| {
-        let _ = timing_app.emit("timing-progress", crate::commands::TimingProgress { timed, total, left });
+        let _ = timing_app.emit("timing-progress", TimingProgress { timed, total, left });
     });
     Lyricist::start(
         cache_file,
@@ -450,18 +430,18 @@ pub fn start_timing(app: &AppHandle) {
             let percent = (done * 100 / total.max(1)) as i64;
             if percent != last {
                 last = percent;
-                let event = crate::commands::TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
+                let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
                 let _ = app.emit("timing-model", event);
             }
         };
         match state.lyrics.engine.ensure(&mut progress) {
             Ok(_) => {
-                let _ = app.emit("timing-model", crate::commands::TimingModel { state: "ready", progress: 1.0, error: None });
+                let _ = app.emit("timing-model", TimingModel { state: "ready", progress: 1.0, error: None });
                 let on = { let s = lock(&state.settings); s.lyrics_online && s.lyrics_timing };
                 state.lyrics.timer.set_enabled(on);
             }
             Err(e) => {
-                let _ = app.emit("timing-model", crate::commands::TimingModel { state: "failed", progress: 0.0, error: Some(e) });
+                let _ = app.emit("timing-model", TimingModel { state: "failed", progress: 0.0, error: Some(e) });
             }
         }
     });
@@ -745,19 +725,6 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
 /// What the cutout worker says, sent to the window as events.
 struct WindowNotify(AppHandle);
 
-#[derive(Clone, Serialize)]
-struct PictureChanged {
-    slot: String,
-    gallery: GalleryDto,
-}
-
-#[derive(Clone, Serialize)]
-struct CutoutModel<'a> {
-    state: &'a str,
-    progress: f64,
-    error: Option<&'a str>,
-}
-
 impl Notify for WindowNotify {
     fn picture_changed(&self, slot: &str) {
         let Some(state) = self.0.try_state::<AppState>() else { return };
@@ -767,7 +734,7 @@ impl Notify for WindowNotify {
     }
 
     fn model(&self, state: &str, progress: f64, error: Option<&str>) {
-        let _ = self.0.emit("cutout-model", CutoutModel { state, progress, error });
+        let _ = self.0.emit("cutout-model", CutoutModel { state: state.into(), progress, error: error.map(Into::into) });
     }
 }
 

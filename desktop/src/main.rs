@@ -5,6 +5,7 @@ mod aliases;
 mod audio16k;
 mod backend;
 mod commands;
+mod events;
 mod cutout;
 mod cutter;
 mod genres;

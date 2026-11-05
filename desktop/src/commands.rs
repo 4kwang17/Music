@@ -22,6 +22,7 @@ use crate::host::control::{self, HostDto};
 use crate::backend::{self, AppState, EditReport, LibraryDto, ScanOrigin, lock, with_engine};
 use crate::cutout::is_transparent;
 use crate::cutter::GalleryDto;
+use crate::events::{LyricsChanged, TimingModel};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::pictures;
 use crate::lyrics::names::Names;
@@ -753,12 +754,6 @@ pub async fn choose_lyrics(app: AppHandle, track_id: TrackId, choice: Option<Cho
     Ok(dto)
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LyricsChanged {
-    pub track_id: TrackId,
-}
-
 /// Look lyrics up online, or not. Saved at once.
 #[tauri::command]
 pub async fn set_lyrics_online(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
@@ -787,37 +782,6 @@ pub async fn look_again_lyrics(app: AppHandle) -> Result<usize, String> {
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// How the last sweep of `.lrc` files went.
-#[derive(Clone, Serialize)]
-pub struct LyricsFiles {
-    pub saved: usize,
-    pub failed: usize,
-}
-
-/// The timing pass's progress: songs timed, of those that are or were plain.
-#[derive(Clone, Serialize)]
-pub struct TimingProgress {
-    pub timed: usize,
-    pub total: usize,
-    /// Still waiting to be timed.
-    pub left: usize,
-}
-
-/// The timing models' download: "downloading" (with `progress` 0–1), "ready" or "failed".
-#[derive(Clone, Serialize)]
-pub struct TimingModel {
-    pub state: &'static str,
-    pub progress: f64,
-    pub error: Option<String>,
-}
-
-/// The recognizer's progress: songs Shazam named, of those it was asked about.
-#[derive(Clone, Serialize)]
-pub struct LyricsRecognized {
-    pub named: usize,
-    pub asked: usize,
 }
 
 /// Save lyrics as `.lrc` files beside the songs, or not. Saved at once;
