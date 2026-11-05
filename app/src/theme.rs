@@ -338,7 +338,8 @@ mod tests {
     fn every_looks_tokens_match_the_css() {
         use music_backend::settings::Character;
         // (look, character, dark): bg, surface, raised, line, text, muted, accent, on-accent; select alpha; radii.
-        let cases: [(Look, Character, bool, [u32; 8], f32, [f32; 3]); 20] = [
+        type Case = (Look, Character, bool, [u32; 8], f32, [f32; 3]);
+        let cases: [Case; 20] = [
             (Look::Vinyl, Character::Megumin, false, [0xf2ebe0, 0xfaf6ef, 0xe8dfd1, 0xdccfbb, 0x2a1f17, 0x6b5a4a, 0x8c2a2a, 0xfff6ea], 0.11, [2.0, 2.0, 2.0]),
             (Look::Vinyl, Character::Megumin, true, [0x18120e, 0x211912, 0x2b2118, 0x3a2c20, 0xf3e9da, 0xb9a58c, 0xe0b04a, 0x1e1508], 0.14, [2.0, 2.0, 2.0]),
             (Look::Neon, Character::Megumin, false, [0xffffff, 0xf6f4fb, 0xece8f7, 0xdcd5ee, 0x0d0a14, 0x5a5370, 0xc8006f, 0xffffff], 0.10, [6.0, 8.0, 8.0]),
