@@ -38,7 +38,7 @@ Options for checking (they don't change your settings):
 | 1 | Build | `cargo run --release -p music-app` builds and opens a window titled Music Player, with the app's icon | ✓ | | |
 | 2 | Your settings | Your music folder, volume, shuffle and repeat are as you left them; light or dark follows your setting | ✓ (folder, volume) | | |
 | 3 | Library | Your songs are listed; the status line says how many tracks | ✓ (11,000 test songs) | | |
-| 4 | Korean and Japanese | Titles in Korean and Japanese show as text, not boxes | ✓ | | |
+| 4 | Korean and Japanese | Titles in Korean and Japanese show as text, not boxes; search 夜に駆ける, 気 and 恋 too (kanji only a Japanese font has) | ✓ | | |
 | 5 | Playing | Double-click a song: it plays; the player bar shows it and its cover; pause, next, previous, seek, volume, mute, shuffle and repeat work | ✓ (play, next, pause through the media controls) | | |
 | 6 | Keyboard | Space plays and pauses; ↑/↓ and Shift+↑/↓ select; Enter plays; ←/→ skip 5 s; Ctrl+←/→ (⌘ on a Mac) previous/next; Ctrl+F (⌘F) goes to search; Esc clears it | | | |
 | 7 | Typing Korean and Japanese | In the search field, type 안녕 with the Korean keyboard and おんがく → 音楽 with the Japanese one: the letters being composed show in the field, the result is right, Backspace removes one letter | ✓ (phase 0 gate) | | |
