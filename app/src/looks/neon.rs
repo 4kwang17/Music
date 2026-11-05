@@ -351,7 +351,8 @@ pub fn glow_mesh(rect: Rect, radius: f32, glow: Glow, outward: bool) -> egui::Me
         }
         return mesh;
     }
-    let rings = ((glow.blur / 1.5).ceil() as usize).max(2);
+    // A ring every 3 points or so (the colour runs smoothly between them), at most 12.
+    let rings = ((glow.blur / 3.0).ceil() as usize).clamp(2, 12);
     let step = glow.blur / rings as f32;
     let per_ring = 4 * (SEGMENTS + 1);
     for k in 0..=rings {

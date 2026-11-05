@@ -100,7 +100,8 @@ impl MusicApp {
             // The jukebox: the surface at 92 %, 14 round at the top.
             let face = egui::Color32::from_rgba_unmultiplied(t.surface.r(), t.surface.g(), t.surface.b(), 235);
             ui.painter().rect_filled(c.library, egui::CornerRadius { nw: 14, ne: 14, sw: 14, se: 14 }, face);
-            let list = egui::Rect::from_min_max(c.library.min + egui::vec2(8.0, 4.0), c.library.max - egui::vec2(8.0, 6.0));
+            // In from its rounded edges as the shared library is from the window's.
+            let list = egui::Rect::from_min_max(c.library.min + egui::vec2(12.0, 6.0), c.library.max - egui::vec2(12.0, 6.0));
             let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
             list_ui.set_clip_rect(list);
             self.library(&mut list_ui, t, current, offset);
