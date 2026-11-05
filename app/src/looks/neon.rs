@@ -137,12 +137,16 @@ pub const STRIP_GAP: f32 = 8.0;
 pub const ROW: f32 = STRIP + STRIP_GAP;
 
 /// Whether the window is the club: Neon, 980 points wide or more.
-pub fn in_club_at(t: &Tokens, width: f32) -> bool {
-    t.look == music_backend::settings::Look::Neon && width >= WIDE
+/// The club needs this much height too: its marquee, signs and console take 360 points, and a
+/// page's header 168 more (the CSS has no such floor; below it the shared layout stays usable).
+pub const TALL: f32 = 700.0;
+
+pub fn in_club_at(t: &Tokens, size: egui::Vec2) -> bool {
+    t.look == music_backend::settings::Look::Neon && size.x >= WIDE && size.y >= TALL
 }
 
 pub fn in_club(t: &Tokens, ctx: &egui::Context) -> bool {
-    in_club_at(t, ctx.viewport_rect().width())
+    in_club_at(t, ctx.viewport_rect().size())
 }
 
 /// Where the club's parts go in `area` (the window above the console): the marquee along the
@@ -763,10 +767,17 @@ pub fn sign_tab(ui: &mut egui::Ui, t: &Tokens, label: &str, selected: bool, club
 
 /// A primary button (.button-primary) glowing at night in Neon; `add` draws the button.
 pub fn glowing(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
+    glowing_round(ui, t, t.radius, add)
+}
+
+/// [`glowing`] for a button with other corners (a pill); a button that's off doesn't glow.
+pub fn glowing_round(ui: &mut egui::Ui, t: &Tokens, radius: f32, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
     let Some(g) = glow(t.dark, t.accent).filter(|_| t.look == music_backend::settings::Look::Neon) else { return add(ui) };
     let slot = ui.painter().add(egui::Shape::Noop);
     let response = add(ui);
-    ui.painter().set(slot, glow_mesh(response.rect, t.radius, g, true));
+    if response.enabled() {
+        ui.painter().set(slot, glow_mesh(response.rect, radius, g, true));
+    }
     response
 }
 
@@ -843,9 +854,13 @@ mod tests {
     #[test]
     fn the_club_is_only_neon_on_wide_windows() {
         let neon = crate::theme::tokens(Look::Neon, true, Accent::Own);
-        assert!(in_club_at(&neon, 980.0));
-        assert!(!in_club_at(&neon, 979.0));
-        assert!(!in_club_at(&crate::theme::tokens(Look::Vinyl, true, Accent::Own), 1573.0));
+        assert!(in_club_at(&neon, egui::vec2(980.0, 960.0)));
+        assert!(!in_club_at(&neon, egui::vec2(979.0, 960.0)));
+        assert!(!in_club_at(&crate::theme::tokens(Look::Vinyl, true, Accent::Own), egui::vec2(1573.0, 960.0)));
+        // A short window keeps the shared layout: the marquee and console would leave the list
+        // (and a page's header) no room.
+        assert!(in_club_at(&neon, egui::vec2(1100.0, TALL)));
+        assert!(!in_club_at(&neon, egui::vec2(1100.0, 520.0)));
     }
 
     #[test]

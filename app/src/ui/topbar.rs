@@ -46,7 +46,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         // The row's width and the search field's, last frame: the field gives way when the row
         // doesn't fit (.search flex: 0 1 360px).
         let (measured, search_was): (f32, f32) = ui.data(|d| d.get_temp(measured_id)).unwrap_or((0.0, 0.0));
-        let search_width = (ui.available_width() - (measured - search_was)).clamp(120.0, 360.0);
+        let search_width = (ui.available_width() - (measured - search_was)).clamp(0.0, 360.0);
         if club {
             ui.add_space(crate::looks::neon::centred(ui.available_width(), measured - search_was + search_width));
         }
@@ -60,7 +60,11 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             .fill(egui::Color32::TRANSPARENT)
             .corner_radius(t.radius)
             .min_size(egui::vec2(0.0, 36.0));
-        let response = ui.add_enabled(!writing, folder_button.right_text("")).on_hover_text("Choose music folder");
+        // A long folder name is cut short with … (.folder-name), so the bar never runs off the edge.
+        let response = ui.scope(|ui| {
+            ui.set_max_width(240.0);
+            ui.add_enabled(!writing, folder_button.right_text("").truncate())
+        }).inner.on_hover_text("Choose music folder");
         // The folder icon in front of the name.
         let icon = egui::Rect::from_center_size(egui::pos2(response.rect.left() - 2.0, response.rect.center().y), egui::vec2(20.0, 20.0));
         icons::paint(ui.painter(), Icon::Folder, icon, t.text);
@@ -96,7 +100,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         ui.add_space(if club { 14.0 } else { 12.0 });
         let mut text = query.to_string();
         // The club's search is 360 wide (.search flex-basis), 12 in on each side.
-        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab, page)).desired_width(if club { search_width - 24.0 } else { 260.0 }).margin(egui::vec2(12.0, 6.0));
+        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab, page)).desired_width(if club { search_width } else { 260.0 }).margin(egui::vec2(12.0, 6.0));
         let response = ui.add(field);
         let search_used = response.rect.width();
         if focus_search {

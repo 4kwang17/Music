@@ -961,7 +961,8 @@ impl MusicApp {
                 }
             }
             None => {
-                self.page_rows = ((ui.available_height() / t.row_height) as usize).saturating_sub(2).max(1);
+                // A page is what shows under the column heads (about 40 points).
+                self.page_rows = (((ui.available_height() - 40.0) / t.row_height) as usize).max(1);
                 let progress = self.progress();
                 let song_menu = self.song_menu();
                 let mut chosen = None;
@@ -1263,7 +1264,7 @@ impl eframe::App for MusicApp {
         // Vinyl's lyrics view on the plinth is walnut, with no cover behind it either.
         let room = crate::looks::vinyl::in_room_at(&tokens, viewport.width());
         // Neon's club is on its wall, the lyrics view too: no cover behind it.
-        let club = crate::looks::neon::in_club_at(&tokens, viewport.width());
+        let club = crate::looks::neon::in_club_at(&tokens, viewport.size());
         let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);

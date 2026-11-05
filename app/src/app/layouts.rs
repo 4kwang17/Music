@@ -17,7 +17,7 @@ impl MusicApp {
             (Look::Glass, Some(glass)) if width >= 981.0 => self.floating(ui, t, &glass, current, offset),
             (Look::Studio, _) if crate::looks::studio::on_desk_at(t, width) => self.desk(ui, t, current, offset),
             (Look::Vinyl, _) if crate::looks::vinyl::in_room_at(t, width) => self.room(ui, t, current, offset),
-            (Look::Neon, _) if crate::looks::neon::in_club_at(t, width) => self.club(ui, t, current, offset),
+            (Look::Neon, _) if crate::looks::neon::in_club_at(t, ui.ctx().viewport_rect().size()) => self.club(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
