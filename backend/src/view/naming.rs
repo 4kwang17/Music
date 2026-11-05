@@ -97,12 +97,12 @@ fn names_of(alias: &Alias) -> Vec<String> {
 }
 
 /// Whether `key` (a name key) is in `text` (a name key): anywhere for CJK and
-/// Hangul names, else as whole words (no letter or digit on either side).
-fn name_in(key: &str, text: &str) -> bool {
+/// Hangul names (`anywhere`), else as whole words (no letter or digit on either side).
+fn name_in(key: &str, anywhere: bool, text: &str) -> bool {
     if key.is_empty() {
         return false;
     }
-    if unspaced(key) {
+    if anywhere {
         return text.contains(key);
     }
     text.match_indices(key).any(|(at, found)| {
@@ -117,11 +117,24 @@ pub struct AliasIndex {
     entries: Vec<IndexEntry>,
     /// A name's key → the first row holding it.
     by_name: HashMap<String, usize>,
+    /// Where alias_words looks, so a text is checked only against names that could be in it:
+    /// whole-word names by their first word, names found anywhere by their first character,
+    /// and the rest (starting with neither) always. Each holds (row, name) pairs.
+    by_first_word: HashMap<String, Vec<(usize, usize)>>,
+    by_first_char: HashMap<char, Vec<(usize, usize)>>,
+    always: Vec<(usize, usize)>,
+}
+
+/// The runs of letters and digits in `text`: the words a whole-word name can start at.
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
 struct IndexEntry {
     row: Alias,
     names: Vec<String>,
+    /// Each name's key, and whether it's in a script written without spaces (found anywhere).
+    matchers: Vec<(String, bool)>,
     /// What the row's names merge under, made of its names, whatever its place.
     key: String,
 }
@@ -129,7 +142,7 @@ struct IndexEntry {
 impl AliasIndex {
     pub fn new(rows: &[Alias]) -> AliasIndex {
         let mut by_name = HashMap::new();
-        let entries = rows
+        let entries: Vec<IndexEntry> = rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
@@ -139,10 +152,25 @@ impl AliasIndex {
                 }
                 let mut keys: Vec<String> = names.iter().map(|n| name_key(n)).collect::<HashSet<_>>().into_iter().collect();
                 keys.sort();
-                IndexEntry { row: row.clone(), names, key: format!("alias:{}", keys.join("\u{1}")) }
+                let matchers = names.iter().map(|n| name_key(n)).map(|k| { let anywhere = unspaced(&k); (k, anywhere) }).collect();
+                IndexEntry { row: row.clone(), names, matchers, key: format!("alias:{}", keys.join("\u{1}")) }
             })
             .collect();
-        AliasIndex { entries, by_name }
+        let (mut by_first_word, mut by_first_char, mut always) = (HashMap::new(), HashMap::new(), Vec::new());
+        for (row, entry) in entries.iter().enumerate() {
+            for (name, (key, anywhere)) in entry.matchers.iter().enumerate() {
+                let first = key.chars().next();
+                if *anywhere && let Some(first) = first {
+                    by_first_char.entry(first).or_insert_with(Vec::new).push((row, name));
+                } else if first.is_some_and(char::is_alphanumeric) {
+                    let word = words_of(key).next().expect("starts with a letter or digit").to_string();
+                    by_first_word.entry(word).or_insert_with(Vec::new).push((row, name));
+                } else {
+                    always.push((row, name));
+                }
+            }
+        }
+        AliasIndex { entries, by_name, by_first_word, by_first_char, always }
     }
 
     /// The row holding `name` as a whole name.
@@ -199,13 +227,26 @@ pub fn alias_words(index: &AliasIndex, texts: &[&str]) -> Vec<String> {
     if keys.is_empty() {
         return words;
     }
-    for entry in &index.entries {
-        let found: Vec<bool> = entry.names.iter().map(|name| keys.iter().any(|text| name_in(&name_key(name), text))).collect();
-        if !found.contains(&true) {
-            continue;
+    // The (row, name) pairs that could be in the texts, then the ones that are, by row.
+    let mut candidates: HashSet<(usize, usize)> = index.always.iter().copied().collect();
+    for text in &keys {
+        for word in words_of(text) {
+            candidates.extend(index.by_first_word.get(word).into_iter().flatten());
         }
-        for (name, found) in entry.names.iter().zip(found) {
-            if !found && !words.contains(name) {
+        for ch in text.chars() {
+            candidates.extend(index.by_first_char.get(&ch).into_iter().flatten());
+        }
+    }
+    let mut found: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (row, name) in candidates {
+        let (key, anywhere) = &index.entries[row].matchers[name];
+        if keys.iter().any(|text| name_in(key, *anywhere, text)) {
+            found.entry(row).or_default().push(name);
+        }
+    }
+    for (row, names_found) in found {
+        for (i, name) in index.entries[row].names.iter().enumerate() {
+            if !names_found.contains(&i) && !words.contains(name) {
                 words.push(name.clone());
             }
         }
@@ -698,5 +739,33 @@ mod tests {
         let rows = [alias(Some("Hatsune Miku"), Some("하츠네 미쿠"), Some("初音ミク"))];
         let result = apply_alias_edits(&rows, &[AliasEdit { name: "Miku".into(), alias: alias(Some("Miku"), None, Some("初音ミク")) }]);
         assert_eq!(result.problems, vec![Some("初音ミク is already in another alias".to_string())]);
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "timed in release: cargo test --release")]
+    fn showing_ten_thousand_songs_with_three_hundred_aliases_is_quicker_than_the_web_ui() {
+        let rows: Vec<Alias> = (0..300).map(|i| alias(Some(&format!("Artist {i}")), Some(&format!("가수 {i}")), Some(&format!("歌手{i}")))).collect();
+        let index = AliasIndex::new(&rows);
+        let songs: Vec<TrackDto> = (0..10_000)
+            .map(|i| TrackDto {
+                id: i,
+                title: format!("Song {i}"),
+                artist: Some(format!("Artist {}", i % 400)),
+                album: Some(format!("Album {}", i % 900)),
+                album_artist: None,
+                track_no: None,
+                disc_no: None,
+                duration_ms: None,
+                genre: Some("J-Pop".into()),
+                file: format!("{i}.flac"),
+                folder: String::new(),
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let shown: Vec<ShownTrack> = songs.iter().map(|t| shown_track(&index, Lang::Kr, t)).collect();
+        let took = start.elapsed();
+        assert_eq!(shown[7].artist.as_deref(), Some("가수 7"));
+        // The web UI takes about 1.2 s for this.
+        assert!(took < std::time::Duration::from_millis(1000), "{took:?}");
     }
 }
