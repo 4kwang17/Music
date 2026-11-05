@@ -36,6 +36,7 @@ impl MusicApp {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> MusicApp {
         let ctx = &cc.egui_ctx;
         still_style(ctx);
+        crate::fonts::install(ctx);
         let paths = Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders");
         let (events_tx, events) = events::channel(ctx);
         let (queue, main) = MainQueue::new(ctx);

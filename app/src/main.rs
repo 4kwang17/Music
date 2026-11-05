@@ -7,6 +7,7 @@
 
 mod app;
 mod events;
+mod fonts;
 mod perf;
 
 use std::path::PathBuf;
