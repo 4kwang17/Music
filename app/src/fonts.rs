@@ -39,23 +39,31 @@ pub struct LoadedFont {
 /// script still missing (Hangul, kana, Chinese characters), in order.
 pub fn load(db: &fontdb::Database, latin: &[&str], cjk: &[&str]) -> Vec<LoadedFont> {
     let mut fonts: Vec<LoadedFont> = latin.iter().find_map(|family| face(db, family)).into_iter().collect();
-    let covered = |fonts: &[LoadedFont], c: char| fonts.iter().any(|f| has_glyph(f, c));
-    for family in cjk {
-        let missing: Vec<char> = SCRIPTS.iter().copied().filter(|&c| !covered(&fonts, c)).collect();
-        if missing.is_empty() {
-            break;
-        }
-        if let Some(font) = face(db, family)
-            && missing.iter().any(|&c| has_glyph(&font, c))
-        {
-            fonts.push(font);
-        }
-    }
+    // The CJK fonts are read one by one, only until every script is covered.
+    let candidates = cjk.iter().filter_map(|family| face(db, family));
+    let cjk_fonts = choose(candidates, has_glyph);
+    fonts.extend(cjk_fonts);
     fonts
 }
 
-/// A letter of each script the CJK fonts are for: Hangul, kana, Chinese characters.
-const SCRIPTS: [char; 3] = ['가', 'あ', '音'];
+/// A letter of each script the CJK fonts are for: Hangul, kana, Chinese characters, and kanji
+/// only Japanese fonts have (a Korean font with kana lacks 駆 and 気: 夜に駆ける would show boxes).
+const SCRIPTS: [char; 5] = ['가', 'あ', '音', '駆', '気'];
+
+/// From `candidates` in order, the ones that add a script still missing.
+fn choose<F>(candidates: impl IntoIterator<Item = F>, has: impl Fn(&F, char) -> bool) -> Vec<F> {
+    let mut chosen: Vec<F> = Vec::new();
+    for font in candidates {
+        let missing: Vec<char> = SCRIPTS.iter().copied().filter(|&c| !chosen.iter().any(|f| has(f, c))).collect();
+        if missing.is_empty() {
+            break;
+        }
+        if missing.iter().any(|&c| has(&font, c)) {
+            chosen.push(font);
+        }
+    }
+    chosen
+}
 
 fn has_glyph(font: &LoadedFont, c: char) -> bool {
     ttf_parser::Face::parse(&font.bytes, font.index).is_ok_and(|face| face.glyph_index(c).is_some())
@@ -96,6 +104,20 @@ mod tests {
 
     fn face_has(font: &LoadedFont, c: char) -> bool {
         has_glyph(font, c)
+    }
+
+    /// A stand-in font: its name and the characters it has.
+    struct Fake(&'static str, &'static str);
+
+    #[test]
+    fn a_korean_font_with_kana_still_brings_the_japanese_one() {
+        // Malgun Gothic (and Apple SD Gothic Neo) have Hangul, kana and common kanji, but not
+        // Japanese-only forms such as 駆 (夜に駆ける) or 気; the Japanese font must come too.
+        let korean = Fake("Malgun Gothic", "가あ音");
+        let japanese = Fake("Yu Gothic UI", "あ音駆気");
+        let chinese = Fake("Microsoft YaHei UI", "音");
+        let chosen = choose([korean, japanese, chinese], |font: &Fake, c| font.1.contains(c));
+        assert_eq!(chosen.iter().map(|f| f.0).collect::<Vec<_>>(), ["Malgun Gothic", "Yu Gothic UI"]);
     }
 
     #[test]
