@@ -1,0 +1,6 @@
+//! What the window shows, worked out from the backend's data: grouping,
+//! names through aliases, search, sorting, tap to sync and the messages the
+//! UI says. Pure functions, ported from the web UI's JavaScript
+//! (`desktop/ui/js/`) for the egui app.
+
+pub mod text;
