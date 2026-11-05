@@ -9,6 +9,7 @@ mod app;
 mod covers;
 mod events;
 mod fonts;
+mod instance;
 mod keys;
 mod model;
 mod perf;
@@ -52,13 +53,24 @@ fn args() -> Args {
     args
 }
 
+/// The single-instance name (instance.rs).
+const INSTANCE: &str = "com.musicplayer.desktop.egui";
+
 fn main() -> eframe::Result {
     let args = args();
+    // A run with its own folders (--data) is a separate app; it doesn't claim the instance.
+    let listener = match args.data {
+        Some(_) => None,
+        None => match instance::claim(INSTANCE) {
+            instance::Claim::Second => return Ok(()),
+            instance::Claim::First(listener) => Some(listener),
+        },
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_title("Music Player")
         .with_app_id(APP_ID)
         .with_inner_size([1180.0, 760.0])
         .with_min_inner_size([820.0, 520.0]);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args)))))
+    eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args, listener)))))
 }

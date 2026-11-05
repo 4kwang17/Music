@@ -56,8 +56,12 @@ pub fn still_style(ctx: &egui::Context) {
 }
 
 impl MusicApp {
-    pub fn new(cc: &eframe::CreationContext, args: Args) -> MusicApp {
+    pub fn new(cc: &eframe::CreationContext, args: Args, listener: Option<crate::instance::Listener>) -> MusicApp {
         let ctx = &cc.egui_ctx;
+        if let Some(listener) = listener {
+            let ctx = ctx.clone();
+            listener.on_show(move || raise(&ctx));
+        }
         // Names sort in the system's language, as the web UI's did.
         music_backend::view::text::use_language(system_languages().first().map(String::as_str));
         still_style(ctx);
@@ -311,4 +315,12 @@ impl eframe::App for MusicApp {
 /// The system's preferred languages as BCP 47 tags, first first.
 pub fn system_languages() -> Vec<String> {
     sys_locale::get_locales().collect()
+}
+
+/// Bring the window to the front (a second launch, or the OS's media controls asked).
+pub fn raise(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.request_repaint();
 }
