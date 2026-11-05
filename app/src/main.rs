@@ -17,6 +17,7 @@ mod keys;
 mod model;
 mod nowplaying;
 mod perf;
+mod prefs;
 mod photos;
 mod songlist;
 mod place;
