@@ -29,21 +29,9 @@ pub struct Settings {
     /// Save lyrics as `.lrc` files beside the songs.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_files: bool,
-    /// Ask Shazam what songs still without lyrics are, then look them up by that name.
-    #[serde(deserialize_with = "or_true")]
-    pub lyrics_recognize: bool,
-    /// Time plain lyrics on this PC (off until the person turns it on: a large download).
-    #[serde(default)]
-    pub lyrics_timing: bool,
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
-    /// Serve the web page for phones on the home network (host/).
-    #[serde(deserialize_with = "or_default")]
-    pub host_on: bool,
-    /// The page's code and its devices' secret; made the first time hosting starts.
-    #[serde(deserialize_with = "or_default")]
-    pub host_access: Option<crate::host::Access>,
 }
 
 impl Default for Settings {
@@ -59,11 +47,7 @@ impl Default for Settings {
             lyrics_online: true,
             lyrics_netease: true,
             lyrics_files: true,
-            lyrics_recognize: true,
-            lyrics_timing: false,
             language: Language::System,
-            host_on: false,
-            host_access: None,
         }
     }
 }
@@ -339,17 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn hosting_stays_off_until_turned_on() {
-        assert!(!Settings::default().host_on);
-        let saved_earlier: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!saved_earlier.host_on);
-        assert_eq!(saved_earlier.host_access, None);
-        let broken: Settings = serde_json::from_str(r#"{"hostOn":"yes","hostAccess":7}"#).unwrap();
-        assert!(!broken.host_on);
-        assert_eq!(broken.host_access, None);
-    }
-
-    #[test]
     fn language_defaults_to_system_and_round_trips() {
         assert_eq!(Settings::default().language, Language::System);
         let missing: Settings = serde_json::from_str("{}").unwrap();
@@ -482,11 +455,7 @@ mod tests {
             lyrics_online: false,
             lyrics_netease: false,
             lyrics_files: false,
-            lyrics_recognize: false,
-            lyrics_timing: true,
             language: Language::Jp,
-            host_on: true,
-            host_access: Some(crate::host::Access { code: "123456".into(), token: "secret".into() }),
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
@@ -538,24 +507,5 @@ mod tests {
         assert!(missing.lyrics_files);
         let off = Settings { lyrics_files: false, ..Settings::default() };
         assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsFiles":false"#));
-    }
-
-    #[test]
-    fn lyrics_recognize_defaults_on() {
-        assert!(Settings::default().lyrics_recognize);
-        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
-        assert!(missing.lyrics_recognize);
-        let off = Settings { lyrics_recognize: false, ..Settings::default() };
-        assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsRecognize":false"#));
-    }
-
-    #[test]
-    fn lyrics_timing_defaults_off() {
-        assert!(!Settings::default().lyrics_timing);
-        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
-        assert!(!missing.lyrics_timing);
-        let on = Settings { lyrics_timing: true, ..Settings::default() };
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
-        assert!(back.lyrics_timing);
     }
 }

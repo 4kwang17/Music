@@ -14,14 +14,7 @@ use serde::Serialize;
 use http::Response;
 use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
 
-use crate::cutout::{OrtSegmenter, Segmenter};
-use crate::events::{
-    CutoutModel, Event, Events, LyricsChanged, LyricsFiles, LyricsProgress, LyricsRecognized, PictureChanged, PlayerError, Position,
-    ScanProgress, TimingModel, TimingProgress,
-};
-use crate::cutter::{Cutter, MakeSegmenter, Notify};
-use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
-use crate::pictures::Pictures;
+use crate::events::{Event, Events, LyricsChanged, LyricsFiles, LyricsProgress, PlayerError, Position, ScanProgress};
 use crate::genres::{self, GenreFinder};
 use crate::aliases::{Alias, AliasBook};
 use crate::lyrics::names::uses_names;
@@ -42,7 +35,7 @@ pub struct Paths {
     pub cache_file: PathBuf,
     /// Also holds the cover image handed to the OS media controls.
     pub cache_dir: PathBuf,
-    /// The app's config folder: settings.json and the looks' pictures (lobby.rs).
+    /// The app's config folder: settings.json and aliases.json.
     pub config_dir: PathBuf,
     /// Other-language names for search and display (aliases.rs).
     pub aliases_file: PathBuf,
@@ -91,12 +84,6 @@ pub struct AppState {
     pub lyrics: Lyricist,
     /// Looks genres up for Find genres.
     pub genres: Arc<GenreFinder>,
-    /// The looks' picture galleries (pictures.rs).
-    pub pictures: Arc<Pictures>,
-    /// Cuts the galleries' pictures out in the background (cutter.rs).
-    pub cutter: Cutter,
-    /// The web page for phones (host/): None while off, Err when it couldn't start.
-    pub host: Mutex<Option<Result<crate::host::Server, String>>>,
     /// What the OS media controls show (media.rs).
     pub media: MediaState,
 }
@@ -330,8 +317,8 @@ pub fn start(paths: Paths, events: Arc<dyn Events>, root_arg: Option<PathBuf>) -
 }
 
 /// Load the settings, open the engine on `output`, then start the lyrics pass,
-/// the cutout worker, the ticker, the first scan (of `root_arg`, else the saved
-/// folder, else the project's) and hosting if it's on.
+/// the ticker and the first scan (of `root_arg`, else the saved folder, else
+/// the project's).
 pub fn start_with_output(
     paths: Paths,
     events: Arc<dyn Events>,
@@ -339,13 +326,6 @@ pub fn start_with_output(
     output: Result<AudioOutput, String>,
 ) -> Arc<Backend> {
     let settings = settings::load(&paths.settings_file);
-    let pictures = Arc::new(Pictures::new(paths.config_dir.join("pictures")));
-    let paths_models = paths.cache_dir.join("models");
-    // Earlier versions kept one picture per look; they become each gallery's first.
-    if let Err(e) = pictures.migrate(&paths.config_dir) {
-        eprintln!("pictures: {e}");
-    }
-    pictures.tidy();
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     let aliases = crate::aliases::load(&paths.aliases_file);
     let root = settings::resolve_library_dir(root_arg, settings.library_dir.clone(), Some(music_core::project_music_dir()));
@@ -377,11 +357,8 @@ pub fn start_with_output(
             photo_version: AtomicU64::new(crate::photos::start_version()),
             file_writes: Mutex::new(()),
             playlists: RwLock::new(Playlists::default()),
-            lyrics: start_lyrics(me, &events, &lyrics_cache, &paths_models, aliases),
+            lyrics: start_lyrics(me, &events, &lyrics_cache, aliases),
             genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
-            cutter: start_cutter(me, &events, &pictures, paths_models),
-            pictures,
-            host: Mutex::new(None),
             media: MediaState::default(),
         },
         events: Arc::clone(&events),
@@ -392,23 +369,16 @@ pub fn start_with_output(
     lock(&backend.lyrics.cache).set_netease(netease);
     backend.lyrics.sidecars.set_enabled(lock(&backend.settings).lyrics_files);
     backend.lyrics.pass.set_enabled(lock(&backend.settings).lyrics_online);
-    let recognize = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_recognize };
-    backend.lyrics.recognizer.set_enabled(recognize);
-    let timing = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_timing };
-    if timing {
-        start_timing(&backend);
-    }
     start_ticker(&backend);
     if let Some(root) = root {
         start_scan(&backend, root, ScanOrigin::Startup);
     }
-    crate::host::control::start_if_on(&backend);
     backend
 }
 
 /// The lyrics pass, reporting its progress (at most every 500 ms) and each
 /// song whose lyrics it found.
-fn start_lyrics(me: &Weak<Backend>, events: &Arc<dyn Events>, cache_file: &Path, models: &Path, aliases: Vec<Alias>) -> Lyricist {
+fn start_lyrics(me: &Weak<Backend>, events: &Arc<dyn Events>, cache_file: &Path, aliases: Vec<Alias>) -> Lyricist {
     let progress_events = Arc::clone(events);
     let last = Mutex::new(None::<Instant>);
     let on_progress = Box::new(move |p: Progress| {
@@ -432,54 +402,7 @@ fn start_lyrics(me: &Weak<Backend>, events: &Arc<dyn Events>, cache_file: &Path,
     let on_files = Box::new(move |saved: usize, failed: usize| {
         files_events.send(Event::LyricsFiles(LyricsFiles { saved, failed }));
     });
-    let recognized_events = Arc::clone(events);
-    let on_recognized = Box::new(move |named: usize, asked: usize| {
-        recognized_events.send(Event::LyricsRecognized(LyricsRecognized { named, asked }));
-    });
-    let timing_events = Arc::clone(events);
-    let on_timing = Box::new(move |timed: usize, total: usize, left: usize| {
-        timing_events.send(Event::TimingProgress(TimingProgress { timed, total, left }));
-    });
-    Lyricist::start(
-        cache_file,
-        lyrics::LRCLIB,
-        lyrics::NETEASE,
-        lyrics::SHAZAM,
-        models,
-        aliases,
-        on_progress,
-        on_found,
-        on_files,
-        on_recognized,
-        on_timing,
-    )
-}
-
-/// The timing models, downloaded if needed (with `timing-model` events);
-/// then the timing pass runs. In the background.
-pub fn start_timing(backend: &Backend) {
-    let backend = backend.arc();
-    thread::spawn(move || {
-        let mut last = -1i64;
-        let mut progress = |done: u64, total: u64| {
-            let percent = (done * 100 / total.max(1)) as i64;
-            if percent != last {
-                last = percent;
-                let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
-                backend.send(Event::TimingModel(event));
-            }
-        };
-        match backend.lyrics.engine.ensure(&mut progress) {
-            Ok(_) => {
-                backend.send(Event::TimingModel(TimingModel { state: "ready", progress: 1.0, error: None }));
-                let on = { let s = lock(&backend.settings); s.lyrics_online && s.lyrics_timing };
-                backend.lyrics.timer.set_enabled(on);
-            }
-            Err(e) => {
-                backend.send(Event::TimingModel(TimingModel { state: "failed", progress: 0.0, error: Some(e) }));
-            }
-        }
-    });
+    Lyricist::start(cache_file, lyrics::LRCLIB, lyrics::NETEASE, aliases, on_progress, on_found, on_files)
 }
 
 /// Save the aliases (checked), use them for lyrics lookups at once, and look
@@ -574,8 +497,6 @@ pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
         let infos: Vec<TrackInfo> = tracks.tracks.iter().map(lyrics::track_info).collect();
         state.lyrics.sidecars.set_names(&infos);
         state.lyrics.sweep.set_library(tracks.root.clone(), infos.iter().map(|t| t.path.clone()).collect());
-        state.lyrics.recognizer.set_library(infos.clone());
-        state.lyrics.timer.set_library(infos.clone());
         state.lyrics.pass.set_library(infos);
         state.scanning.store(false, Ordering::SeqCst);
 
@@ -757,53 +678,10 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
     response.expect("static response parts are valid")
 }
 
-/// What the cutout worker says, sent to the window as events. A picture
-/// changed before the backend is up has nothing to show it yet.
-struct WindowNotify {
-    backend: Weak<Backend>,
-    events: Arc<dyn Events>,
-}
-
-impl Notify for WindowNotify {
-    fn picture_changed(&self, slot: &str) {
-        let Some(backend) = self.backend.upgrade() else { return };
-        if let Ok(gallery) = backend.cutter.gallery(slot) {
-            backend.send(Event::PictureChanged(PictureChanged { slot: slot.to_string(), gallery }));
-        }
-    }
-
-    fn model(&self, state: &str, progress: f64, error: Option<&str>) {
-        let model = CutoutModel { state: state.into(), progress, error: error.map(Into::into) };
-        self.events.send(Event::CutoutModel(model));
-    }
-}
-
-/// Start the cutout worker; the model downloads into `models` the first time
-/// a picture needs cutting.
-fn start_cutter(me: &Weak<Backend>, events: &Arc<dyn Events>, pictures: &Arc<Pictures>, models: PathBuf) -> Cutter {
-    let make: MakeSegmenter = Box::new(move |progress| {
-        let file = model::ensure_model(&models, MODEL_URL, MODEL_SIZE, MODEL_SHA256, progress)?;
-        Ok(Box::new(OrtSegmenter::load(&file)?) as Box<dyn Segmenter>)
-    });
-    let notify = WindowNotify { backend: me.clone(), events: Arc::clone(events) };
-    Cutter::start(Arc::clone(pictures), make, Arc::new(notify))
-}
-
-/// Tells nobody (tests).
-#[cfg(test)]
-pub(crate) struct Silent;
-
-#[cfg(test)]
-impl Notify for Silent {
-    fn picture_changed(&self, _slot: &str) {}
-    fn model(&self, _state: &str, _progress: f64, _error: Option<&str>) {}
-}
-
 /// App state for tests: `library` loaded as scan `generation`, from its root,
 /// and no sound output.
 #[cfg(test)]
 pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
-    let pictures = Arc::new(Pictures::new(std::env::temp_dir().join("music-test-pictures-unused")));
     AppState {
         engine: Mutex::new(None),
         root: Mutex::new(Some(library.root.clone())),
@@ -822,19 +700,12 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
             &PathBuf::new(),
             "http://127.0.0.1:9",
             "http://127.0.0.1:9",
-            "http://127.0.0.1:9",
-            &PathBuf::new(),
             Vec::new(),
             Box::new(|_| {}),
             Arc::new(|_| {}),
             Box::new(|_, _| {}),
-            Box::new(|_, _| {}),
-            Box::new(|_, _, _| {}),
         ),
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
-        pictures: Arc::clone(&pictures),
-        cutter: Cutter::start(pictures, Box::new(|_| Err("no model in tests".into())), Arc::new(Silent)),
-        host: Mutex::new(None),
         media: MediaState::default(),
         paths: Paths {
             settings_file: PathBuf::new(),

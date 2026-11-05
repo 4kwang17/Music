@@ -34,7 +34,7 @@ pub enum Source {
     Own,
     /// NetEase Cloud Music, by its song id.
     Netease(u64),
-    /// Plain lyrics timed on this PC (timing/).
+    /// Plain lyrics timed on this PC by earlier versions; still read so those lyrics stay.
     Timed,
 }
 

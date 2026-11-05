@@ -116,13 +116,3 @@ test("fromText drops section headers, reads colon stamps and applies the offset"
   ]);
 });
 
-test("fill times every line at once, and re-tapping still works", () => {
-  const sync = createSync(fromText("One\nTwo\nThree"));
-  sync.fill([1000, 4000, 8000]);
-  assert.deepEqual(times(sync), [1000, 4000, 8000]);
-  assert.equal(sync.complete(), true);
-  assert.equal(sync.next(), 3, "nothing left to tap");
-  sync.retapFrom(1);
-  sync.tap(5000);
-  assert.deepEqual(times(sync), [1000, 5000, 8000]);
-});

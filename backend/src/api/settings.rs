@@ -1,13 +1,9 @@
 //! Settings the window shows and changes, aliases, and Find genres.
 
-use std::collections::BTreeMap;
-
 use super::update_settings;
 use crate::aliases;
 use crate::backend::{self, AppState, Backend, lock};
-use crate::cutter::GalleryDto;
 use crate::genres::{GenreFound, GenreQuery};
-use crate::pictures;
 use crate::settings::{self, Appearance, Language, View, Views};
 use serde::Serialize;
 
@@ -25,27 +21,14 @@ pub struct SettingsDto {
     /// Songs whose `.lrc` the last sweep saved, and couldn't.
     pub lyrics_files_saved: usize,
     pub lyrics_files_failed: usize,
-    pub lyrics_recognize: bool,
-    /// Songs Shazam named, of those it was asked about.
-    pub lyrics_recognized_named: usize,
-    pub lyrics_recognized_asked: usize,
-    pub lyrics_timing: bool,
-    /// Songs timed on this PC, of those that are or were plain.
-    pub lyrics_timed: usize,
-    pub lyrics_timing_total: usize,
-    pub lyrics_timing_left: usize,
     pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
-    /// The looks' picture galleries, by slot (pictures.rs).
-    pub pictures: BTreeMap<String, GalleryDto>,
 }
 
 pub fn settings_dto(state: &AppState) -> SettingsDto {
     let progress = state.lyrics.pass.progress();
-    let (named, asked) = state.lyrics.recognizer.progress();
-    let (timed, timing_total, timing_left) = state.lyrics.timer.progress();
     let settings = lock(&state.settings);
     SettingsDto {
         views: settings.views.clone(),
@@ -57,20 +40,9 @@ pub fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_files: settings.lyrics_files,
         lyrics_files_saved: state.lyrics.sidecars.counts().0,
         lyrics_files_failed: state.lyrics.sidecars.counts().1,
-        lyrics_recognize: settings.lyrics_recognize,
-        lyrics_recognized_named: named,
-        lyrics_recognized_asked: asked,
-        lyrics_timing: settings.lyrics_timing,
-        lyrics_timed: timed,
-        lyrics_timing_total: timing_total,
-        lyrics_timing_left: timing_left,
         language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
-        pictures: pictures::SLOTS
-            .iter()
-            .filter_map(|slot| state.cutter.gallery(slot).ok().map(|gallery| (slot.to_string(), gallery)))
-            .collect(),
     }
 }
 
@@ -137,36 +109,16 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use music_core::Library;
 
     use super::*;
 
     #[test]
-    fn settings_dto_lists_pictures() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = crate::backend::test_state(Library::default(), 1);
-        let pictures = Arc::new(crate::pictures::Pictures::new(dir.path().join("pictures")));
-        state.cutter = crate::cutter::Cutter::start(
-            Arc::clone(&pictures),
-            Box::new(|_| Err("no model".into())),
-            Arc::new(crate::backend::Silent),
-        );
-        state.pictures = Arc::clone(&pictures);
-        let png = music_core::testutil::solid_png(4, [1, 2, 3]);
-        let id = pictures.add("darkness", &png).unwrap();
-        let dto = settings_dto(&state).pictures;
-        assert_eq!(dto.keys().collect::<Vec<_>>(), ["aqua", "bluearchive", "darkness", "megumin"]);
-        assert!(dto["bluearchive"].items.is_empty() && dto["bluearchive"].chosen.is_none());
-        assert_eq!(dto["darkness"].chosen.as_deref(), Some(id.as_str()));
-        assert_eq!(dto["darkness"].items[0].state, "ready");
-    }
-
-    #[test]
-    fn settings_dto_says_nothing_about_videos() {
+    fn settings_dto_says_nothing_about_removed_features() {
         let json = serde_json::to_string(&settings_dto(&backend::test_state(music_core::Library::default(), 1))).unwrap();
-        for gone in ["videoFeatures", "showVideos", "mpv", "geminiKeySaved"] {
+        let videos = ["videoFeatures", "showVideos", "mpv", "geminiKeySaved"];
+        let extras = ["lyricsRecognize", "lyricsTiming", "lyricsTimed", "pictures", "hostOn", "host"];
+        for gone in videos.into_iter().chain(extras) {
             assert!(!json.contains(&format!("\"{gone}\"")), "{gone}");
         }
     }

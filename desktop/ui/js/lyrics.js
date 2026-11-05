@@ -148,12 +148,9 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
       if (state === "unreachable") parts.push(button("button-secondary lyrics-retry", "Retry"));
       if (state === "off") parts.push(button("link-button lyrics-settings", "Settings"));
     }
-    // Where the lyrics came from, and the name Shazam heard the song as (so a wrong match shows).
+    // Where the lyrics came from.
     const credit = { lrclib: "Lyrics: LRCLIB", netease: "Lyrics: NetEase", timed: "Timed on this PC" }[dto?.source];
-    const heard = dto?.recognized;
-    if (credit && heard) parts.push(el("p", "lyrics-credit", `${credit} · recognized as ${heard}`));
-    else if (credit) parts.push(el("p", "lyrics-credit", credit));
-    else if (heard) parts.push(el("p", "lyrics-credit", `Recognized as ${heard}`));
+    if (credit) parts.push(el("p", "lyrics-credit", credit));
     return parts;
   }
 

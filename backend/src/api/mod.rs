@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering;
 
 use crate::backend::{AppState, Settings, lock};
 
-mod host;
 mod library;
 pub mod lyrics;
 mod photos;

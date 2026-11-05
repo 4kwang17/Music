@@ -5,7 +5,6 @@
 use music_core::{PlayerState, TrackId};
 use serde::Serialize;
 
-use crate::cutter::GalleryDto;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -19,11 +18,6 @@ pub enum Event {
     LyricsChanged(LyricsChanged),
     LyricsProgress(LyricsProgress),
     LyricsFiles(LyricsFiles),
-    LyricsRecognized(LyricsRecognized),
-    TimingProgress(TimingProgress),
-    TimingModel(TimingModel),
-    PictureChanged(PictureChanged),
-    CutoutModel(CutoutModel),
 }
 
 impl Event {
@@ -40,11 +34,6 @@ impl Event {
             Event::LyricsChanged(_) => "lyrics-changed",
             Event::LyricsProgress(_) => "lyrics-progress",
             Event::LyricsFiles(_) => "lyrics-files",
-            Event::LyricsRecognized(_) => "lyrics-recognized",
-            Event::TimingProgress(_) => "timing-progress",
-            Event::TimingModel(_) => "timing-model",
-            Event::PictureChanged(_) => "picture-changed",
-            Event::CutoutModel(_) => "cutout-model",
         }
     }
 
@@ -59,11 +48,6 @@ impl Event {
             Event::LyricsChanged(p) => json(p),
             Event::LyricsProgress(p) => json(p),
             Event::LyricsFiles(p) => json(p),
-            Event::LyricsRecognized(p) => json(p),
-            Event::TimingProgress(p) => json(p),
-            Event::TimingModel(p) => json(p),
-            Event::PictureChanged(p) => json(p),
-            Event::CutoutModel(p) => json(p),
         }
     }
 }
@@ -137,52 +121,12 @@ pub struct LyricsFiles {
     pub failed: usize,
 }
 
-/// The timing pass's progress: songs timed, of those that are or were plain.
-#[derive(Clone, Debug, Serialize)]
-pub struct TimingProgress {
-    pub timed: usize,
-    pub total: usize,
-    /// Still waiting to be timed.
-    pub left: usize,
-}
-
-/// The timing models' download: "downloading" (with `progress` 0–1), "ready" or "failed".
-#[derive(Clone, Debug, Serialize)]
-pub struct TimingModel {
-    pub state: &'static str,
-    pub progress: f64,
-    pub error: Option<String>,
-}
-
-/// The recognizer's progress: songs Shazam named, of those it was asked about.
-#[derive(Clone, Debug, Serialize)]
-pub struct LyricsRecognized {
-    pub named: usize,
-    pub asked: usize,
-}
-
-/// A look's gallery changed (a picture was cut out, say).
-#[derive(Clone, Debug, Serialize)]
-pub struct PictureChanged {
-    pub slot: String,
-    pub gallery: GalleryDto,
-}
-
-/// The cutout model's download: "downloading" (with `progress` 0–1), "ready" or "failed".
-#[derive(Clone, Debug, Serialize)]
-pub struct CutoutModel {
-    pub state: String,
-    pub progress: f64,
-    pub error: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use music_core::{PlayerState, Repeat};
     use serde_json::json;
 
     use super::*;
-    use crate::cutter::GalleryDto;
 
     #[test]
     fn each_event_keeps_its_name_and_json() {
@@ -198,7 +142,6 @@ mod tests {
             up_next: Vec::new(),
             output: None,
         };
-        let gallery = GalleryDto { slot: "aqua".into(), chosen: None, items: Vec::new(), revision: 3, skipped: Vec::new() };
         let cases: Vec<(Event, &str, serde_json::Value)> = vec![
             (
                 Event::PlayerState(state),
@@ -223,31 +166,6 @@ mod tests {
                 json!({"checked": 5, "total": 9}),
             ),
             (Event::LyricsFiles(LyricsFiles { saved: 2, failed: 1 }), "lyrics-files", json!({"saved": 2, "failed": 1})),
-            (
-                Event::LyricsRecognized(LyricsRecognized { named: 4, asked: 6 }),
-                "lyrics-recognized",
-                json!({"named": 4, "asked": 6}),
-            ),
-            (
-                Event::TimingProgress(TimingProgress { timed: 1, total: 3, left: 2 }),
-                "timing-progress",
-                json!({"timed": 1, "total": 3, "left": 2}),
-            ),
-            (
-                Event::TimingModel(TimingModel { state: "downloading", progress: 0.25, error: None }),
-                "timing-model",
-                json!({"state": "downloading", "progress": 0.25, "error": null}),
-            ),
-            (
-                Event::PictureChanged(PictureChanged { slot: "aqua".into(), gallery }),
-                "picture-changed",
-                json!({"slot": "aqua", "gallery": {"slot": "aqua", "chosen": null, "items": [], "revision": 3}}),
-            ),
-            (
-                Event::CutoutModel(CutoutModel { state: "failed".into(), progress: 0.0, error: Some("no".into()) }),
-                "cutout-model",
-                json!({"state": "failed", "progress": 0.0, "error": "no"}),
-            ),
         ];
         for (event, name, payload) in cases {
             assert_eq!(event.name(), name);

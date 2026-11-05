@@ -8,7 +8,6 @@ import {
   cacheAppearance,
   normalizeAppearance,
   readCachedAppearance,
-  pictureSlot,
 } from "../../ui/js/appearance.js";
 
 test("normalizeAppearance keeps known ids and replaces the rest", () => {
@@ -46,12 +45,6 @@ test("the lists hold exactly the spec's ids", () => {
     ACCENTS.map((a) => a.id),
     ["own", "rose", "red", "orange", "amber", "lime", "green", "teal", "sky", "blue", "violet"],
   );
-});
-
-test("pictureSlot names the picture a look and character show", () => {
-  assert.equal(pictureSlot("bluearchive", "aqua"), "bluearchive");
-  assert.equal(pictureSlot("konosuba", "aqua"), "aqua");
-  assert.equal(pictureSlot("material", "megumin"), null);
 });
 
 test("Dusk is gone: Material Grey is the default and takes Dusk's place", () => {

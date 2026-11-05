@@ -13,9 +13,7 @@ use music_backend::aliases;
 use music_backend::api::lyrics::{Choice, FoundDto, LyricsDto, QueryDto};
 use music_backend::api::settings::SettingsDto;
 use music_backend::backend::{Backend, EditReport, LibraryDto, lock};
-use music_backend::cutter::GalleryDto;
 use music_backend::genres::{GenreFound, GenreQuery};
-use music_backend::host::control::HostDto;
 use music_backend::lyrics;
 use music_backend::photos::{PhotoTarget, PhotosDto};
 use music_backend::playlists::{AddReport, PlaylistsDto};
@@ -174,48 +172,6 @@ pub async fn find_genre(b: B<'_>, query: GenreQuery, run: u64) -> Result<Option<
     blocking(b, move |b| b.find_genre(query, run)).await?
 }
 
-/// Pick images for a gallery (several; none when cancelled). The picker
-/// belongs to the window, so the window waits while it's open.
-#[tauri::command]
-pub async fn pick_images(app: AppHandle) -> Result<Vec<String>, String> {
-    let mut dialog = app.dialog().file().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]);
-    if let Some(window) = app.get_webview_window("main") {
-        dialog = dialog.set_parent(&window);
-    }
-    let picked = dialog.blocking_pick_files();
-    Ok(picked
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|file| file.into_path().ok())
-        .map(|path| path.display().to_string())
-        .collect())
-}
-
-#[tauri::command]
-pub async fn add_pictures(b: B<'_>, slot: String, paths: Vec<String>) -> Result<GalleryDto, String> {
-    blocking(b, move |b| b.add_pictures(slot, paths)).await?
-}
-
-#[tauri::command]
-pub async fn remove_picture(b: B<'_>, slot: String, id: String) -> Result<GalleryDto, String> {
-    b.remove_picture(slot, id)
-}
-
-#[tauri::command]
-pub async fn choose_picture(b: B<'_>, slot: String, id: String) -> Result<GalleryDto, String> {
-    b.choose_picture(slot, id)
-}
-
-#[tauri::command]
-pub async fn set_cutout(b: B<'_>, slot: String, id: String, on: bool) -> Result<GalleryDto, String> {
-    b.set_cutout(slot, id, on)
-}
-
-#[tauri::command]
-pub async fn retry_cutout(b: B<'_>, slot: String, id: String) -> Result<GalleryDto, String> {
-    b.retry_cutout(slot, id)
-}
-
 #[tauri::command]
 pub async fn search_lyrics(
     b: B<'_>,
@@ -270,21 +226,6 @@ pub async fn set_lyrics_files(b: B<'_>, on: bool) -> Result<SettingsDto, String>
 }
 
 #[tauri::command]
-pub async fn set_lyrics_timing(b: B<'_>, on: bool) -> Result<SettingsDto, String> {
-    b.set_lyrics_timing(on)
-}
-
-#[tauri::command]
-pub async fn time_lyrics(b: B<'_>, track_id: TrackId, lines: Vec<String>) -> Result<Vec<u64>, String> {
-    blocking(b, move |b| b.time_lyrics(track_id, lines)).await?
-}
-
-#[tauri::command]
-pub async fn set_lyrics_recognize(b: B<'_>, on: bool) -> Result<SettingsDto, String> {
-    b.set_lyrics_recognize(on)
-}
-
-#[tauri::command]
 pub async fn set_lyrics_netease(b: B<'_>, on: bool) -> Result<SettingsDto, String> {
     b.set_lyrics_netease(on)
 }
@@ -302,21 +243,6 @@ pub fn get_aliases(b: B<'_>) -> Vec<aliases::Alias> {
 #[tauri::command]
 pub fn save_aliases(b: B<'_>, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
     b.save_aliases(rows)
-}
-
-#[tauri::command]
-pub async fn get_host(b: B<'_>) -> Result<HostDto, String> {
-    b.get_host()
-}
-
-#[tauri::command]
-pub async fn set_hosting(b: B<'_>, on: bool) -> Result<HostDto, String> {
-    b.set_hosting(on)
-}
-
-#[tauri::command]
-pub async fn new_host_code(b: B<'_>) -> Result<HostDto, String> {
-    b.new_host_code()
 }
 
 #[tauri::command]

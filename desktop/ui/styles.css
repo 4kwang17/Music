@@ -1538,9 +1538,7 @@ img:not([hidden]) + .cover-placeholder {
   font-size: 15px;
 }
 
-/* Shown only by looks that draw them (Blue Archive): the lobby image beside
-   the lyrics, and a chat strip over them. */
-.lv-lobby,
+/* Shown only by looks that draw it (Blue Archive): a chat strip over the lyrics. */
 .lv-chathead {
   display: none;
 }
@@ -2185,178 +2183,12 @@ img:not([hidden]) + .cover-placeholder {
   font: inherit;
 }
 
-/* Settings → Appearance → the pictures (Blue Archive's lobby, Konosuba's
-   characters): a tile per picture, × to remove, ✂ to switch the cutout */
-.gallery {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.gallery-tiles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.gallery-tile {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  width: 76px;
-}
-
-.gallery-pick {
-  position: relative;
-  width: 76px;
-  height: 100px;
-  border: 2px solid var(--line);
-  border-radius: var(--radius-small);
-  background: var(--raised) center / contain no-repeat;
-  cursor: pointer;
-}
-
-.gallery-pick[aria-pressed="true"] {
-  border-color: var(--accent);
-}
-
-.gallery-pick[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-.gallery-check {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.gallery-remove,
-.gallery-cut {
-  position: absolute;
-  right: -8px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 15px;
-  line-height: 1;
-}
-
-.gallery-remove {
-  top: -8px;
-}
-
-.gallery-cut {
-  top: 74px;
-  font-size: 13px;
-}
-
-.gallery-cut[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.gallery-tile-status {
-  width: 100%;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.3;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-.gallery-retry {
-  padding: 2px 8px;
-  border-radius: var(--radius-small);
-  background: var(--raised);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.gallery-add {
-  height: 100px;
-}
-
-.gallery-add[aria-disabled="true"] {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-.gallery-status {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.gallery-status:empty {
-  display: none;
-}
-
 .setting-help {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.45;
-}
-
-/* Settings → Phones & other devices */
-.host-details {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-  margin: 0;
-}
-
-.host-details dt {
-  color: var(--muted);
-}
-
-.host-details dd {
-  margin: 0;
-  font-weight: 600;
-  user-select: text;
-}
-
-.host-error {
-  grid-column: 1 / -1;
-  margin: 0;
-  font-size: 12.5px;
-}
-
-.host-error:empty {
-  display: none;
-}
-
-.host-details[hidden] ~ .host-new-code,
-.host-details[hidden] ~ #host-new-code-help {
-  display: none;
-}
-
-.host-new-code {
-  justify-self: start;
 }
 
 /* A checkbox drawn as a switch */

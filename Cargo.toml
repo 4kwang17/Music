@@ -6,3 +6,8 @@ default-members = ["core", "tui", "backend"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+
+# A small, fast app: symbols stripped, crates optimized across each other.
+[profile.release]
+strip = true
+lto = "thin"

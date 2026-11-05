@@ -68,20 +68,6 @@ fill in change. Everything else in the files (covers, track numbers, other apps'
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
 saved. There's no undo, so to revert a change, edit the songs again.
 
-### Playing on your phone
-
-Settings → Phones & other devices → **Host on this network** lets a phone or any other device on the
-same Wi-Fi browse your library and playlists and play songs in its browser, with nothing to install.
-The sound plays on that device, and hosting lasts while the app is open.
-
-Open the address Settings shows (like `http://192.168.1.20:8734`) and enter the code shown beside it.
-Each device asks once; **New code** signs every device out. If a device can't connect, allow Music
-Player through the PC's firewall.
-
-Hosting is off until you turn it on, answers only devices on your home network, and can't change
-anything. The connection isn't encrypted, so use it on networks you trust. Songs play in the formats
-the device's browser supports; a song it can't play (OGG or Opus on older iPhones, say) is skipped.
-
 ### Playlists
 
 To make a playlist, select songs, right-click and choose **Add to playlist ▸ New playlist…**, or use
@@ -177,12 +163,11 @@ The project is a Cargo workspace:
 
 - `core/`: library scanning, tags, cover art, the play queue and the audio engine (rodio).
 - `tui/`: the terminal player (ratatui).
-- `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists, photos,
-  the looks' pictures and hosting. It doesn't depend on Tauri: a UI starts it, calls its methods
+- `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists and
+  photos. It doesn't depend on Tauri: a UI starts it, calls its methods
   (`src/api/`) and listens to its events (`src/events.rs`).
 - `desktop/`: the Tauri app: `src/` wraps the backend's methods as commands and sends its events to
   the window; the interface is plain HTML, CSS and JavaScript in `ui/`.
-- `desktop/web/`: the page phones open when hosting is on, served by `backend/src/host/`.
 - `desktop/ui-dev/`: helpers for working on the interface. `mock-tauri.js` fakes the backend so
   `ui/` can be opened in a normal browser.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are
@@ -191,3 +176,7 @@ The project is a Cargo workspace:
 The app keeps its settings and tag cache in `%APPDATA%` and `%LOCALAPPDATA%` under
 `com.musicplayer.desktop` on Windows, and in `~/Library/Application Support` and `~/Library/Caches`
 on macOS.
+
+Earlier versions could time lyrics on the PC, cut out pictures for the looks and host a page for phones.
+Those features are gone. The files they left can be deleted to free space: the `models` folder in the cache
+folder (up to about 600 MB) and the `pictures` folder in the settings folder.
