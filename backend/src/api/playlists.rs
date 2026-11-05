@@ -88,8 +88,9 @@ mod tests {
     fn creating_a_playlist_says_playlists_changed() {
         let (_dir, backend, recorder) = started();
         let library = library_dto(&backend);
+        let before = recorder.names().len();
         let made = backend.create_playlist("Mix".into(), vec![library.tracks[0].id], library.generation).unwrap();
         assert!(made.playlists.iter().any(|p| p.name == "Mix"));
-        assert!(recorder.names().contains(&"playlists-changed"));
+        assert!(recorder.names()[before..].contains(&"playlists-changed"));
     }
 }

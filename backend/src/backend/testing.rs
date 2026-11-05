@@ -11,7 +11,8 @@ use super::{Backend, Paths, start_with_output};
 use crate::events::{Events, Recorder};
 
 /// A backend started on a folder with one 1 s song, once its first scan has
-/// finished; the recorder has every event it sent.
+/// finished and sent all it sends (its last is `player-state`, after
+/// `photos-changed`); the recorder has every event so far.
 pub fn started() -> (TempDir, Arc<Backend>, Arc<Recorder>) {
     let dir = tempfile::tempdir().unwrap();
     let (config, cache, music) = (dir.path().join("config"), dir.path().join("cache"), dir.path().join("music"));
@@ -23,8 +24,12 @@ pub fn started() -> (TempDir, Arc<Backend>, Arc<Recorder>) {
     let events = Arc::clone(&recorder) as Arc<dyn Events>;
     let backend = start_with_output(Paths::in_dirs(config, cache), events, Some(music), Ok(virtual_output()));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !recorder.names().contains(&"library-changed") {
-        assert!(Instant::now() < deadline, "no library-changed in 5 s: {:?}", recorder.names());
+    let scan_done = |names: &[&str]| {
+        let photos = names.iter().rposition(|n| *n == "photos-changed");
+        photos.is_some_and(|at| names[at..].contains(&"player-state"))
+    };
+    while !scan_done(&recorder.names()) {
+        assert!(Instant::now() < deadline, "the first scan didn't finish in 5 s: {:?}", recorder.names());
         std::thread::sleep(Duration::from_millis(10));
     }
     (dir, backend, recorder)

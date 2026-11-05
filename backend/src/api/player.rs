@@ -102,8 +102,9 @@ mod tests {
     fn playing_a_song_sends_the_player_state() {
         let (_dir, backend, recorder) = started();
         let id = library_dto(&backend).tracks[0].id;
+        let before = recorder.names().len();
         backend.play_context(vec![id], 0).unwrap();
-        assert!(recorder.names().contains(&"player-state"));
+        assert!(recorder.names()[before..].contains(&"player-state"));
         assert_eq!(backend.get_state().unwrap().current, Some(id));
     }
 }
