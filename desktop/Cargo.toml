@@ -23,10 +23,6 @@ tauri-plugin-window-state = "2.5"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.11"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# FFmpeg's Linux builds are .tar.xz (youtube/tools.rs)
-tar = "0.4"
-lzma-rust2 = "0.15"
 ort = "2.0.0-rc.15"
 # Japanese readings for timing lyrics (timing/romanize.rs)
 lindera = { version = "6.2", default-features = false, features = ["embed-ipadic"] }
@@ -38,11 +34,6 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 # The decoded song as samples (the same rodio as core)
 rodio = { version = "0.23", default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2"
-# Starting mpv (mpv.rs)
-libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # SetThreadPriority: the timing pass runs below normal priority

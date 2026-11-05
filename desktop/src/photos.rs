@@ -164,11 +164,7 @@ fn named_photo(
     })
 }
 
-pub fn artwork_response_for(app: &AppHandle, request_path: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    // Songs' videos, in byte ranges.
-    if let Some(response) = crate::video::video_response(&loaded_library(&app.state::<AppState>()), request_path, range) {
-        return response;
-    }
+pub fn artwork_response_for(app: &AppHandle, request_path: &str) -> Response<Vec<u8>> {
     // The looks' pictures live in the config folder, not the music folder.
     if let Some(response) = crate::pictures::picture_response(&app.state::<AppState>().pictures, request_path) {
         return response;

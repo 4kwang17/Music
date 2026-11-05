@@ -1,6 +1,6 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion, videoUrl } from "./api.js";
+import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion } from "./api.js";
 import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
 import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
 import { createAliasDialog } from "./aliasdialog.js";
@@ -22,12 +22,10 @@ import { createSettings } from "./settings.js";
 import { createSpinner } from "./spin.js";
 import { createTrackList } from "./tracklist.js";
 import { createUpNext } from "./upnext.js";
-import { createCoverVideos, createMpvVideo, showsVideoFilter, shownTab, videosPlay } from "./video.js";
-import { createYouTube } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
 
-const TABS = ["songs", "albums", "artists", "genres", "playlists", "youtube"];
+const TABS = ["songs", "albums", "artists", "genres", "playlists"];
 const TAB_KEY = "music-player.tab";
 const NOUNS = {
   albums: ["album", "albums"],
@@ -41,7 +39,6 @@ const PLACEHOLDERS = {
   artists: "Search artists",
   genres: "Search genres",
   playlists: "Search playlists",
-  youtube: "Search YouTube…",
 };
 
 const state = {
@@ -99,8 +96,6 @@ const state = {
 };
 
 const search = $("search");
-/** The Songs tab's video filter: "all", "with" (songs with a video) or "without". */
-let videoFilter = "all";
 
 function savedTab() {
   try {
@@ -258,11 +253,8 @@ const settings = createSettings(document, {
   onLyricsRecognize: chooseLyricsRecognize,
   onLyricsTiming: chooseLyricsTiming,
   onLookAgain: lookAgainForLyrics,
-  onVideoFeatures: chooseVideoFeatures,
-  onShowVideos: chooseShowVideos,
   onHosting: chooseHosting,
   onNewHostCode: replaceHostCode,
-  onGeminiKey: chooseGeminiKey,
   onFindGenres: openFindGenres,
   onLanguage: chooseLanguage,
   onEditAliases: () => openAliases(),
@@ -273,35 +265,6 @@ const settings = createSettings(document, {
     cutout: (id, on) => changeGallery("set_cutout", { id, on }),
     retry: (id) => changeGallery("retry_cutout", { id }),
   },
-});
-
-// A song's video in place of its cover (the panel's and the lyrics view's)
-
-const coverVideos = createCoverVideos(
-  [$("np-cover").parentElement, $("lv-video")],
-  (id) => state.tracksById.get(id)?.videoUrl ?? videoUrl(id),
-);
-
-const mpvVideo = createMpvVideo(invoke);
-
-/** What plays songs' videos: mpv's window where there's mpv, or the covers' spots. */
-function songVideos() {
-  return state.mpv ? mpvVideo : coverVideos;
-}
-
-/** The playing song's video, or its cover. */
-function showVideo() {
-  const current = state.player?.current ?? null;
-  songVideos().show(state.tracksById.get(current), Boolean(state.player?.playing), videosPlay(state.videoFeatures ?? true, state.showVideos ?? true));
-  songVideos().position(state.player?.positionMs ?? 0, Boolean(state.player?.playing));
-}
-
-// The YouTube tab
-
-const youtube = createYouTube($("youtube-view"), {
-  invoke,
-  toast: (message) => toast(message),
-  libraryIds: () => state.youtubeIds ?? new Set(),
 });
 
 // The looks' pictures (Blue Archive's lobby, Konosuba's characters): a
@@ -493,7 +456,6 @@ async function lookAgainForLyrics() {
   }
 }
 
-/** Show videos switched in Settings: the cover or the video shows at once, then it's saved. */
 /** Language chosen in Settings: names change at once, then it's saved; a failed save puts it back. */
 async function chooseLanguage(setting) {
   const before = state.languageSetting;
@@ -536,29 +498,6 @@ const aliasDialog = createAliasDialog(document, {
 });
 
 
-/**
- * Video features on or off: the YouTube tab, the With video filter and songs'
- * videos come and go together.
- */
-function showVideoFeatures() {
-  const on = state.videoFeatures ?? true;
-  settings.showVideoFeatures(on);
-  document.querySelector('.tabs [data-tab="youtube"]').hidden = !on;
-  showVideoFilter(state.shownTracks);
-  showVideo();
-  if (shownTab(state.tab, on) !== state.tab && state.tab) setTab(shownTab(state.tab, on));
-}
-
-async function chooseVideoFeatures(on) {
-  state.videoFeatures = on;
-  showVideoFeatures();
-  try {
-    await invoke("set_video_features", { on });
-  } catch {
-    toast("Couldn't save the video setting");
-  }
-}
-
 // Hosting: the web page for phones and other devices on this network
 
 async function chooseHosting(on) {
@@ -574,25 +513,6 @@ async function replaceHostCode() {
     settings.showHost(await invoke("new_host_code"));
   } catch (error) {
     toast(String(error));
-  }
-}
-
-async function chooseShowVideos(on) {
-  state.showVideos = on;
-  showVideo();
-  try {
-    await invoke("set_show_videos", { on });
-  } catch {
-    toast("Couldn't save the Show videos setting");
-  }
-}
-
-async function chooseGeminiKey(key) {
-  try {
-    const saved = await invoke("set_gemini_key", { key });
-    settings.showGeminiKey(saved.geminiKeySaved);
-  } catch {
-    toast("Couldn't save the Gemini key");
   }
 }
 
@@ -677,8 +597,6 @@ async function loadLibrary() {
   buildNames();
   const byFile = keptFiles.length ? new Map(library.tracks.map((t) => [fileOf(t), t.id])) : null;
   const kept = sameScan ? keys : keptFiles.map((file) => byFile.get(file)).filter((id) => id != null);
-  state.youtubeIds = new Set(library.tracks.map((t) => t.youtubeId).filter(Boolean));
-  youtube.refresh();
   if (!library.scanning) state.scan = null;
   showGenresSetting();
   const folder = $("folder-button");
@@ -691,7 +609,6 @@ async function loadLibrary() {
       : null,
   );
   tracklist.setTracks(state.shownTracks);
-  showVideoFilter(state.shownTracks);
   if (state.page) refreshPage();
   if (!sameScan) {
     tracklist.setSelection([]);
@@ -726,7 +643,6 @@ function applyNames() {
   const kept = list?.selectedKeys() ?? [];
   buildNames();
   tracklist.setTracks(state.shownTracks);
-  showVideoFilter(state.shownTracks);
   if (state.page) refreshPage();
   list?.setSelection(kept);
   renderBrowse();
@@ -771,12 +687,6 @@ async function loadSettings() {
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
   };
-  state.showVideos = loaded.showVideos ?? true;
-  settings.showVideos(state.showVideos);
-  state.videoFeatures = loaded.videoFeatures ?? true;
-  state.mpv = loaded.mpv ?? false;
-  showVideoFeatures();
-  settings.showGeminiKey(loaded.geminiKeySaved);
   setLanguage(loaded.language);
   player.setLossless(loaded.lossless && loaded.losslessAvailable);
   renderBrowse();
@@ -1006,7 +916,6 @@ function renderPlayer() {
   }
   tracklist.setCurrent(current, playing);
   pageList.setCurrent(current, playing);
-  showVideo();
   showProgress(state.player?.positionMs ?? 0, state.player?.durationMs ?? 0);
   player.render(state.player, state.tracksById.get(current), generation());
   upNext.render(state.player, state.tracksById, state.contextLabel);
@@ -1053,14 +962,12 @@ function setTab(tab) {
   renderBrowse();
   renderStatus();
   renderEmpty();
-  if (tab === "youtube") youtube.open();
 }
 
 function showView() {
   const page = state.page != null;
   $("songs-view").hidden = page || state.tab !== "songs";
-  $("browse-view").hidden = page || state.tab === "songs" || state.tab === "youtube";
-  $("youtube-view").hidden = page || state.tab !== "youtube";
+  $("browse-view").hidden = page || state.tab === "songs";
   $("page-view").hidden = !page;
   $("playlists-bar").hidden = page || state.tab !== "playlists";
   for (const tab of document.querySelectorAll(".tabs [role=tab]")) {
@@ -1071,7 +978,7 @@ function showView() {
 }
 
 function renderBrowse() {
-  if (state.tab === "songs" || state.tab === "youtube" || state.page) return;
+  if (state.tab === "songs" || state.page) return;
   const all = state.groups[state.tab];
   const query = normalized(search.value);
   state.shown = query
@@ -1387,8 +1294,6 @@ function renderStatus() {
     status.textContent = counted(pageList.count(), pageList.total(), "song", "songs");
   } else if (state.tab === "songs") {
     status.textContent = counted(tracklist.count(), tracklist.total(), "track", "tracks");
-  } else if (state.tab === "youtube") {
-    status.textContent = formatCount(tracklist.total(), "track", "tracks");
   } else {
     const [one, many] = NOUNS[state.tab];
     status.textContent = counted(state.shown.length, state.groups[state.tab].length, one, many);
@@ -1408,8 +1313,7 @@ function renderEmpty() {
   };
   const formats = "MP3, FLAC, WAV, OGG and M4A";
 
-  // The YouTube tab works without any music yet: it's how some gets there.
-  if (!library || (state.tab === "youtube" && !state.page)) {
+  if (!library) {
     $("empty").hidden = true;
   } else if (library.scanning && tracklist.total() === 0) {
     show("Scanning your music", "This can take a minute the first time.");
@@ -1429,10 +1333,6 @@ function renderEmpty() {
     );
   } else if (state.tab === "songs" && !state.page && tracklist.count() === 0 && search.value.trim()) {
     show("No matches", `Nothing in your library matches “${search.value.trim()}”.`, "Clear search", clearSearch);
-  } else if (state.tab === "songs" && !state.page && tracklist.count() === 0) {
-    const which = videoFilter === "with" ? "with" : "without";
-    const text = "Songs get videos from YouTube downloads and Match videos.";
-    show(`No songs ${which} a video`, text, "Show all songs", () => setVideoFilter("all"));
   } else {
     $("empty").hidden = true;
   }
@@ -1443,8 +1343,6 @@ function chooseFolder() {
 }
 
 function onSearch() {
-  // YouTube searches when Enter is pressed, not as you type.
-  if (state.tab === "youtube" && !state.page) return;
   if (state.page) pageList.setQuery(search.value);
   else if (state.tab === "songs") tracklist.setQuery(search.value);
   else renderBrowse();
@@ -1456,28 +1354,6 @@ function clearSearch() {
   search.value = "";
   onSearch();
 }
-
-function setVideoFilter(mode) {
-  videoFilter = mode;
-  for (const button of $("video-filter").querySelectorAll("[data-videos]")) {
-    button.setAttribute("aria-checked", String(button.dataset.videos === mode));
-  }
-  tracklist.setVideoFilter(mode);
-  renderStatus();
-  renderEmpty();
-}
-
-/** The filter shows only when some song has a video; without any, every song shows. */
-function showVideoFilter(tracks) {
-  const any = showsVideoFilter(tracks, state.videoFeatures ?? true);
-  $("video-filter").hidden = !any;
-  if (!any && videoFilter !== "all") setVideoFilter("all");
-}
-
-$("video-filter").addEventListener("click", (e) => {
-  const button = e.target.closest("[data-videos]");
-  if (button) setVideoFilter(button.dataset.videos);
-});
 
 $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
@@ -1498,13 +1374,6 @@ $("detail-more").addEventListener("click", (e) => {
 $("new-playlist").addEventListener("click", () => newPlaylist());
 $("rescan-button").addEventListener("click", () => run("rescan"));
 search.addEventListener("input", onSearch);
-search.addEventListener("keydown", (e) => {
-  // Enter that confirms a Korean or Japanese conversion isn't a search.
-  if (e.key === "Enter" && !e.isComposing && state.tab === "youtube" && !state.page) {
-    e.preventDefault();
-    youtube.search(search.value);
-  }
-});
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target.closest("[role=tab]");
   if (tab) setTab(tab.dataset.tab);
@@ -1538,11 +1407,6 @@ document.addEventListener("keydown", (e) => {
   const typing = e.target.closest?.("textarea, input:not([type=range])") != null;
   const mod = e.ctrlKey || e.metaKey;
 
-  if (lyrics.isViewOpen() && e.key === "Escape" && lyrics.isBig()) {
-    e.preventDefault();
-    lyrics.leaveBig();
-    return;
-  }
   if (lyrics.isViewOpen() && (e.key === "Escape" || (!typing && !mod && e.key.toLowerCase() === "l"))) {
     e.preventDefault();
     lyrics.closeView();
@@ -1657,7 +1521,6 @@ async function start() {
       player.renderPosition(positionMs, durationMs);
       showProgress(positionMs, durationMs);
       lyrics.position(positionMs, true);
-      songVideos().position(positionMs, Boolean(state.player?.playing));
     }),
     listen("lyrics-files", ({ saved, failed }) => {
       state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
@@ -1687,8 +1550,6 @@ async function start() {
     }),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
-    listen("youtube-jobs", ({ jobs }) => youtube.setJobs(jobs)),
-    listen("youtube-tools", (status) => youtube.setTools(status)),
     listen("picture-changed", ({ slot, gallery }) => setGallery(slot, gallery)),
     listen("cutout-model", ({ state: model, progress }) => {
       state.modelStatus = model === "downloading" ? `Downloading the cutout model… ${Math.floor(progress * 100)}%` : "";
@@ -1699,10 +1560,6 @@ async function start() {
   watchDrops();
   showView();
   const settingsLoaded = loadSettings();
-  // Opening the YouTube tab gets its tools: only once Settings says it's there.
-  settingsLoaded.finally(() => {
-    if (state.tab === "youtube") youtube.open();
-  });
   state.namesReady = Promise.allSettled([settingsLoaded, loadAliases()]);
   loadPhotos();
   loadLibrary();

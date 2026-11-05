@@ -22,7 +22,6 @@ use sha2::{Digest, Sha256};
 use tiny_http::{Header, Method, Request, Response, ResponseBox};
 use uuid::Uuid;
 
-use crate::video::requested;
 
 /// The ports tried, in order: the first is what a phone's bookmark expects.
 pub const PORTS: RangeInclusive<u16> = 8734..=8743;
@@ -227,6 +226,23 @@ fn library_response(source: &dyn Source) -> ResponseBox {
         ),
         Err(_) => status(500),
     }
+}
+
+/// The bytes `range` asks for in a file of `len` bytes (first and last,
+/// inclusive), or None when it can't be satisfied. Only the first range of a
+/// list is served.
+fn requested(range: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = range.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (start, end) = spec.split_once('-')?;
+    let (start, end) = match (start.trim(), end.trim()) {
+        ("", suffix) => {
+            let count: u64 = suffix.parse().ok().filter(|&n| n > 0)?;
+            (len.saturating_sub(count), len.checked_sub(1)?)
+        }
+        (start, "") => (start.parse().ok()?, len.checked_sub(1)?),
+        (start, end) => (start.parse().ok()?, end.parse::<u64>().ok()?.min(len.checked_sub(1)?)),
+    };
+    (start <= end && start < len).then_some((start, end))
 }
 
 /// A song's file, or the part of it `range` asks for, read as it's sent.

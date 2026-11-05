@@ -68,14 +68,6 @@ fill in change. Everything else in the files (covers, track numbers, other apps'
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
 saved. There's no undo, so to revert a change, edit the songs again.
 
-**Video features:** Settings → Appearance → Video features off leaves a lighter app that only plays
-music: no videos, no YouTube tab and nothing downloading. Your songs and downloaded videos stay where
-they are, and downloads still waiting carry on when it's turned back on.
-
-**Videos on Linux:** with [mpv](https://mpv.io) installed, a song's video plays in mpv's own window,
-following the song, instead of over its cover. Closing the window leaves that video closed until
-another one comes up; Show videos turns them off. Without mpv, videos play over the cover.
-
 ### Playing on your phone
 
 Settings → Phones & other devices → **Host on this network** lets a phone or any other device on the

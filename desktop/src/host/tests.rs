@@ -38,8 +38,6 @@ fn track(id: TrackId, path: PathBuf, title: &str) -> Track {
         path,
         folder: String::new(),
         meta: TrackMeta { title: title.into(), ..TrackMeta::default() },
-        video: None,
-        video_offset_ms: 0,
     }
 }
 
@@ -345,4 +343,15 @@ fn new_access_is_a_six_digit_code_and_an_unguessable_token() {
 #[test]
 fn the_address_is_a_link_a_phone_can_open() {
     assert_eq!(address("192.168.1.20".parse().unwrap(), 8734), "http://192.168.1.20:8734");
+}
+
+#[test]
+fn a_range_reads_as_first_and_last_byte() {
+    assert_eq!(requested("bytes=10-19", 1000), Some((10, 19)));
+    assert_eq!(requested("bytes=990-", 1000), Some((990, 999)));
+    assert_eq!(requested("bytes=-5", 1000), Some((995, 999)));
+    assert_eq!(requested("bytes=10-5000", 1000), Some((10, 999)));
+    assert_eq!(requested("bytes=999999999-", 1000), None);
+    assert_eq!(requested("bytes=20-10", 1000), None);
+    assert_eq!(requested("items=0-1", 1000), None);
 }

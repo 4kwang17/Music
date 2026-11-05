@@ -35,15 +35,6 @@ pub struct Settings {
     /// Time plain lyrics on this PC (off until the person turns it on: a large download).
     #[serde(default)]
     pub lyrics_timing: bool,
-    /// Everything about videos and YouTube; off leaves a music player only.
-    #[serde(deserialize_with = "or_true")]
-    pub video_features: bool,
-    /// Play a song's video in place of its cover.
-    #[serde(deserialize_with = "or_true")]
-    pub show_videos: bool,
-    /// The Gemini API key that names downloaded YouTube songs; empty for none.
-    #[serde(default)]
-    pub gemini_key: String,
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
@@ -70,9 +61,6 @@ impl Default for Settings {
             lyrics_files: true,
             lyrics_recognize: true,
             lyrics_timing: false,
-            video_features: true,
-            show_videos: true,
-            gemini_key: String::new(),
             language: Language::System,
             host_on: false,
             host_access: None,
@@ -294,6 +282,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saving_drops_the_old_video_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::write(&file, r#"{"volume":0.3,"videoFeatures":false,"showVideos":false,"geminiKey":"k"}"#).unwrap();
+        save(&file, &load(&file)).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        for gone in ["videoFeatures", "showVideos", "geminiKey"] {
+            assert!(!saved.contains(gone), "{gone} still saved");
+        }
+        assert_eq!(load(&file).volume, 0.3);
+    }
+
+    #[test]
     fn appearance_round_trips_and_defaults_to_material() {
         assert_eq!(Settings::default().appearance, Appearance::default());
         assert_eq!(Appearance::default().look, Look::Material);
@@ -338,16 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn video_features_stay_on_for_settings_saved_before_they_could_be_turned_off() {
-        assert!(Settings::default().video_features);
-        let saved_earlier: Settings = serde_json::from_str(r#"{"showVideos":false}"#).unwrap();
-        assert!(saved_earlier.video_features);
-        assert!(!saved_earlier.show_videos);
-        let broken: Settings = serde_json::from_str(r#"{"videoFeatures":"maybe"}"#).unwrap();
-        assert!(broken.video_features);
-    }
-
-    #[test]
     fn hosting_stays_off_until_turned_on() {
         assert!(!Settings::default().host_on);
         let saved_earlier: Settings = serde_json::from_str("{}").unwrap();
@@ -356,16 +347,6 @@ mod tests {
         let broken: Settings = serde_json::from_str(r#"{"hostOn":"yes","hostAccess":7}"#).unwrap();
         assert!(!broken.host_on);
         assert_eq!(broken.host_access, None);
-    }
-
-    #[test]
-    fn settings_show_videos_defaults_on() {
-        assert!(Settings::default().show_videos);
-        let missing: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
-        assert!(missing.show_videos);
-        let off = Settings { show_videos: false, ..Settings::default() };
-        let again: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
-        assert!(!again.show_videos);
     }
 
     #[test]
@@ -381,9 +362,9 @@ mod tests {
 
     #[test]
     fn an_unknown_language_reads_as_system() {
-        let s: Settings = serde_json::from_str(r#"{"language":"fr","showVideos":false}"#).unwrap();
+        let s: Settings = serde_json::from_str(r#"{"language":"fr","volume":0.4}"#).unwrap();
         assert_eq!(s.language, Language::System);
-        assert!(!s.show_videos);
+        assert_eq!(s.volume, 0.4);
     }
 
     #[test]
@@ -503,9 +484,6 @@ mod tests {
             lyrics_files: false,
             lyrics_recognize: false,
             lyrics_timing: true,
-            video_features: false,
-            show_videos: true,
-            gemini_key: "a key".into(),
             language: Language::Jp,
             host_on: true,
             host_access: Some(crate::host::Access { code: "123456".into(), token: "secret".into() }),

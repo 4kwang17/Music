@@ -18,10 +18,6 @@ use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::cutter::{Cutter, GalleryDto, MakeSegmenter, Notify};
 use crate::model::{self, MODEL_SHA256, MODEL_SIZE, MODEL_URL};
 use crate::pictures::Pictures;
-use crate::youtube::identify::api_key;
-use crate::youtube::jobs::{JobDto, JobsNotify};
-use crate::youtube::tools::Sources;
-use crate::youtube::{ToolsDto, ToolsNotify, YouTube};
 use crate::genres::{self, GenreFinder};
 use crate::aliases::{Alias, AliasBook};
 use crate::lyrics::names::uses_names;
@@ -43,8 +39,6 @@ pub struct Paths {
     pub cache_dir: PathBuf,
     /// The app's config folder: settings.json and the looks' pictures (lobby.rs).
     pub config_dir: PathBuf,
-    /// Which songs play which YouTube videos (videolinks).
-    pub video_links_file: PathBuf,
     /// Other-language names for search and display (aliases.rs).
     pub aliases_file: PathBuf,
 }
@@ -77,8 +71,6 @@ pub struct AppState {
     pub pictures: Arc<Pictures>,
     /// Cuts the galleries' pictures out in the background (cutter.rs).
     pub cutter: Cutter,
-    /// The YouTube tab: its tools and download queue (youtube/).
-    pub youtube: Arc<YouTube>,
     /// The web page for phones (host/): None while off, Err when it couldn't start.
     pub host: Mutex<Option<Result<crate::host::Server, String>>>,
 }
@@ -98,14 +90,6 @@ pub struct TrackDto {
     /// File name, so search can match it.
     pub file: String,
     pub folder: String,
-    /// Whether a video plays in place of its cover (video.rs).
-    pub has_video: bool,
-    /// The video's own file, where the window plays it from there (video.rs).
-    pub video_url: Option<String>,
-    /// The video's time at the song's start (a matched video; 0 beside its song).
-    pub video_offset_ms: i64,
-    /// The YouTube video it was downloaded from (`[<id>]` in its file name).
-    pub youtube_id: Option<String>,
 }
 
 impl From<&Track> for TrackDto {
@@ -123,12 +107,6 @@ impl From<&Track> for TrackDto {
             genre: meta.genre,
             file: file_name(&track.path),
             folder: track.folder.clone(),
-            has_video: track.video.is_some(),
-            video_url: track.video.as_deref().and_then(crate::video::file_url),
-            video_offset_ms: track.video_offset_ms,
-            // A song matched to a YouTube video counts as that video In library.
-            youtube_id: crate::youtube::jobs::youtube_id(&track.path)
-                .or_else(|| track.video.as_deref().and_then(crate::youtube::jobs::youtube_id)),
         }
     }
 }
@@ -323,7 +301,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let paths = Paths {
         settings_file: config_dir.join("settings.json"),
         cache_file: cache_dir.join("library-cache.json"),
-        video_links_file: config_dir.join("video-links.json"),
         aliases_file: config_dir.join("aliases.json"),
         cache_dir,
         config_dir,
@@ -336,7 +313,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         eprintln!("pictures: {e}");
     }
     pictures.tidy();
-    let youtube = start_youtube(app, &paths);
     let lyrics_cache = paths.cache_dir.join("lyrics-cache.json");
     let aliases = crate::aliases::load(&paths.aliases_file);
     apply_color_mode(app, settings.appearance.color_mode);
@@ -376,10 +352,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         genres: Arc::new(GenreFinder::new(genres::ITUNES, genres::DEEZER, Arc::new(SystemClock))),
         cutter: start_cutter(app, &pictures, paths_models),
         pictures,
-        youtube,
         host: Mutex::new(None),
     });
-    crate::video::allow_local_files(app);
     let state = app.state::<AppState>();
     let netease = lock(&state.settings).lyrics_netease;
     state.lyrics.netease_on.store(netease, std::sync::atomic::Ordering::Relaxed);
@@ -395,10 +369,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     start_ticker(app.clone());
     if let Some(root) = root {
         start_scan(app, root, ScanOrigin::Startup);
-    }
-    // Off, nothing downloads; the songs still waiting stay in the list.
-    if lock(&state.settings).video_features {
-        state.youtube.queue.open();
     }
     crate::host::control::start_if_on(app);
     Ok(())
@@ -534,8 +504,6 @@ pub enum ScanOrigin {
     Startup,
     Chosen,
     Rescan,
-    /// A download added songs: playback carries on (Engine::refresh_library).
-    Refresh,
 }
 
 /// Scan `root` on a background thread, then swap in the new library.
@@ -569,11 +537,7 @@ pub fn start_scan(app: &AppHandle, root: PathBuf, origin: ScanOrigin) {
             state.library_generation.store(generation, Ordering::SeqCst);
         }
         if let Some(engine) = lock(&state.engine).as_mut() {
-            if origin == ScanOrigin::Refresh {
-                engine.refresh_library(library);
-            } else {
-                engine.set_library(library);
-            }
+            engine.set_library(library);
         }
         if origin == ScanOrigin::Chosen {
             lock(&state.settings).library_dir = Some(root);
@@ -608,9 +572,7 @@ fn scan_after_writes(
     progress: impl FnMut(usize, usize),
 ) -> Library {
     drop(lock(&state.file_writes));
-    let mut library = music_core::scan(root, cache, progress);
-    crate::videolinks::apply(&mut library, &crate::videolinks::load(&state.paths.video_links_file));
-    library
+    music_core::scan(root, cache, progress)
 }
 
 /// Every [`TICK`]: advance finished tracks, report the position and save
@@ -808,84 +770,14 @@ fn start_cutter(app: &AppHandle, pictures: &Arc<Pictures>, models: PathBuf) -> C
     Cutter::start(Arc::clone(pictures), make, Arc::new(WindowNotify(app.clone())))
 }
 
-/// What the YouTube tab's backend says, sent to the window as events; a
-/// finished download rescans the music folder.
-struct YouTubeNotify(AppHandle);
-
-#[derive(Clone, Serialize)]
-struct YouTubeJobs {
-    jobs: Vec<JobDto>,
-}
-
-impl ToolsNotify for YouTubeNotify {
-    fn tools(&self, status: ToolsDto) {
-        let _ = self.0.emit("youtube-tools", status);
-    }
-}
-
-impl JobsNotify for YouTubeNotify {
-    fn jobs(&self, jobs: Vec<JobDto>) {
-        let _ = self.0.emit("youtube-jobs", YouTubeJobs { jobs });
-    }
-
-    fn finished(&self) {
-        let Some(state) = self.0.try_state::<AppState>() else { return };
-        let root = lock(&state.root).clone();
-        if let Some(root) = root {
-            start_scan(&self.0, root, ScanOrigin::Refresh);
-        }
-    }
-}
-
-/// Start the YouTube tab's backend: tools in the cache folder, the queue in
-/// the config folder, downloads under the music folder.
-fn start_youtube(app: &AppHandle, paths: &Paths) -> Arc<YouTube> {
-    let handle = app.clone();
-    let root = Box::new(move || handle.try_state::<AppState>().and_then(|state| lock(&state.root).clone()));
-    let notify = Arc::new(YouTubeNotify(app.clone()));
-    let handle = app.clone();
-    let gemini_key = Box::new(move || {
-        let saved = handle.try_state::<AppState>().map(|state| lock(&state.settings).gemini_key.clone());
-        api_key(&saved.unwrap_or_default(), std::env::var("GEMINI_API_KEY").ok())
-    });
-    Arc::new(YouTube::start(
-        paths.cache_dir.join("tools"),
-        Sources::official(),
-        paths.config_dir.join("youtube").join("jobs.json"),
-        root,
-        Arc::clone(&notify) as Arc<dyn ToolsNotify>,
-        notify as Arc<dyn JobsNotify>,
-        gemini_key,
-    ))
-}
-
 /// Tells nobody (tests).
 #[cfg(test)]
 pub(crate) struct Silent;
 
 #[cfg(test)]
-impl ToolsNotify for Silent {
-    fn tools(&self, _status: ToolsDto) {}
-}
-
-#[cfg(test)]
-impl JobsNotify for Silent {
-    fn jobs(&self, _jobs: Vec<JobDto>) {}
-    fn finished(&self) {}
-}
-
-#[cfg(test)]
 impl Notify for Silent {
     fn picture_changed(&self, _slot: &str) {}
     fn model(&self, _state: &str, _progress: f64, _error: Option<&str>) {}
-}
-
-/// A number no other test state has used.
-#[cfg(test)]
-fn generation_stamp() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!("{nanos}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst))
 }
 
 /// App state for tests: `library` loaded as scan `generation`, from its root,
@@ -923,27 +815,12 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         genres: Arc::new(GenreFinder::new("http://127.0.0.1:9", "http://127.0.0.1:9", Arc::new(SystemClock))),
         pictures: Arc::clone(&pictures),
         cutter: Cutter::start(pictures, Box::new(|_| Err("no model in tests".into())), Arc::new(Silent)),
-        youtube: {
-            // Its own folder per test: the queue keeps a file.
-            let dir = std::env::temp_dir().join(format!("music-test-youtube-{}", generation_stamp()));
-            let nowhere = || "http://127.0.0.1:9/x".to_string();
-            let sources = Sources {
-                build: Some(crate::youtube::tools::WINDOWS),
-                ytdlp_url: nowhere(),
-                ytdlp_sums_url: nowhere(),
-                ffmpeg_release_url: nowhere(),
-                deno_zip_url: nowhere(),
-                deno_sums_url: nowhere(),
-            };
-            Arc::new(YouTube::start(dir.join("tools"), sources, dir.join("jobs.json"), Box::new(|| None), Arc::new(Silent), Arc::new(Silent), Box::new(|| None)))
-        },
         host: Mutex::new(None),
         paths: Paths {
             settings_file: PathBuf::new(),
             cache_file: PathBuf::new(),
             cache_dir: PathBuf::new(),
             config_dir: PathBuf::new(),
-            video_links_file: PathBuf::new(),
             aliases_file: PathBuf::new(),
         },
     }
@@ -959,6 +836,23 @@ mod tests {
 
     use super::*;
     use crate::lyrics::Clock;
+
+    /// A downloaded song (its YouTube id in the name) with a video file beside it.
+    fn a_track_with_a_video_file_beside_it(dir: &Path) -> Track {
+        write_wav(&dir.join("A [aaaaaaaaaaa].wav"), 0.2, 440.0);
+        fs::write(dir.join("A [aaaaaaaaaaa].video.mp4"), b"mp4").unwrap();
+        scan(dir, None, |_, _| {}).tracks.remove(0)
+    }
+
+    #[test]
+    fn the_window_hears_nothing_about_videos() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = TrackDto::from(&a_track_with_a_video_file_beside_it(dir.path()));
+        let json = serde_json::to_string(&track).unwrap();
+        for gone in ["hasVideo", "videoUrl", "videoOffsetMs", "youtubeId"] {
+            assert!(!json.contains(gone), "{gone}");
+        }
+    }
 
     #[test]
     fn saving_settings_now_reports_a_failure_and_keeps_them_unsaved() {
@@ -999,48 +893,6 @@ mod tests {
         assert_eq!(v["albumArtist"], "Various");
         assert_eq!(v["folder"], "Album");
         assert!(v["durationMs"].as_u64().unwrap() > 0);
-        assert_eq!(v["hasVideo"], false);
-        std::fs::write(dir.path().join("Album/one.video.webm"), b"webm").unwrap();
-        let library = scan(dir.path(), None, |_, _| {});
-        assert_eq!(serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap()["hasVideo"], true);
-    }
-
-    /// `Album/a.wav`, a YouTube video, and a link file between them (offset 3.1 s).
-    fn linked_library(dir: &Path) -> PathBuf {
-        write_wav(&dir.join("Album/a.wav"), 0.2, 440.0);
-        let video = dir.join("YouTube/Chan/A [aaaaaaaaaaa].video.mp4");
-        fs::create_dir_all(video.parent().unwrap()).unwrap();
-        fs::write(&video, b"mp4").unwrap();
-        let links_file = dir.join("config/video-links.json");
-        let link = crate::videolinks::Link { song: dir.join("Album/a.wav"), video, offset_ms: 3100 };
-        crate::videolinks::save(&links_file, &[link]).unwrap();
-        links_file
-    }
-
-    #[test]
-    fn a_scan_gives_linked_songs_their_video() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = test_state(Library::default(), 1);
-        state.paths.video_links_file = linked_library(dir.path());
-        let library = scan_after_writes(&state, dir.path(), None, |_, _| {});
-        let v = serde_json::to_value(TrackDto::from(&library.tracks[0])).unwrap();
-        assert_eq!(v["hasVideo"], true);
-        assert_eq!(v["videoOffsetMs"], 3100);
-        assert_eq!(v["youtubeId"], "aaaaaaaaaaa", "a matched video counts as In library");
-    }
-
-    #[test]
-    fn an_edit_keeps_a_linked_songs_video() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = test_state(Library::default(), 3);
-        state.paths.video_links_file = linked_library(dir.path());
-        let library = scan_after_writes(&state, dir.path(), None, |_, _| {});
-        *state.library.write().unwrap() = Arc::new(library);
-        state.library_generation.store(3, Ordering::SeqCst);
-        edit_library(&state, &[0], &rock(), 3).unwrap();
-        let track = &loaded_library(&state).tracks[0];
-        assert!(track.video.is_some());
-        assert_eq!(track.video_offset_ms, 3100);
     }
 
     #[test]

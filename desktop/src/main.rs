@@ -14,17 +14,12 @@ mod pictures;
 mod lyrics;
 mod media;
 mod model;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod mpv;
 mod photos;
 mod playlists;
 mod recognize;
 mod settings;
 mod textmatch;
 mod timing;
-mod youtube;
-mod video;
-mod videolinks;
 
 use tauri::{Manager, RunEvent};
 
@@ -49,10 +44,7 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
-            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
-            std::thread::spawn(move || {
-                responder.respond(photos::artwork_response_for(&app, &path, range.as_deref()));
-            });
+            std::thread::spawn(move || responder.respond(photos::artwork_response_for(&app, &path)));
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
@@ -69,24 +61,13 @@ fn main() {
             commands::choose_picture,
             commands::set_cutout,
             commands::retry_cutout,
-            commands::set_video_features,
-            commands::set_show_videos,
-            commands::mpv_video,
             commands::get_host,
             commands::set_hosting,
             commands::new_host_code,
-            commands::set_gemini_key,
             commands::set_language,
             commands::set_shown_names,
             commands::get_aliases,
             commands::save_aliases,
-            commands::youtube_status,
-            commands::youtube_search,
-            commands::youtube_add,
-            commands::youtube_cancel,
-            commands::youtube_retry,
-            commands::youtube_clear_finished,
-            commands::youtube_retry_tools,
             commands::get_settings,
             commands::set_view,
             commands::set_appearance,
@@ -133,7 +114,6 @@ fn main() {
             commands::jump_to_context,
         ])
         .setup(|app| {
-            app.manage(mpv::MpvVideo::default());
             backend::setup(app.handle())?;
             media::init(app.handle());
             Ok(())
@@ -146,8 +126,6 @@ fn main() {
             let state = app.state::<backend::AppState>();
             backend::save_settings_if_dirty(&state);
             host::control::stop(&state);
-            // Don't leave yt-dlp downloading with no window.
-            state.youtube.queue.stop();
         }
     });
 }

@@ -210,8 +210,6 @@ mod tests {
             id: 0,
             path: "x/노래.mp3".into(),
             folder: "Disc 1".into(),
-            video: None,
-            video_offset_ms: 0,
             meta: TrackMeta {
                 title: "Yesterday".into(),
                 artist: Some("The Beatles".into()),

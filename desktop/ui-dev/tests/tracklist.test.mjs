@@ -3,16 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keepTopRow, laneLength, passesVideoFilter, rowNumbers, rowRange, scrollToShow } from "../../ui/js/tracklist.js";
-
-test("the video filter keeps every song, those with a video, or those without one", () => {
-  const withVideo = { hasVideo: true };
-  const without = { hasVideo: false };
-  const unknown = {};
-  assert.deepEqual([withVideo, without, unknown].map((t) => passesVideoFilter(t, "all")), [true, true, true]);
-  assert.deepEqual([withVideo, without, unknown].map((t) => passesVideoFilter(t, "with")), [true, false, false]);
-  assert.deepEqual([withVideo, without, unknown].map((t) => passesVideoFilter(t, "without")), [false, true, true]);
-});
+import { keepTopRow, laneLength, rowNumbers, rowRange, scrollToShow } from "../../ui/js/tracklist.js";
 
 test("rowRange draws the rows in view plus overscan, for any row height", () => {
   assert.deepEqual(rowRange(0, 320, 345, 32, 6), { first: 0, last: 16 });
