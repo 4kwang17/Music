@@ -18,6 +18,7 @@ mod frost;
 mod instance;
 mod jobs;
 mod keys;
+mod looks;
 mod model;
 mod nowplaying;
 mod perf;
