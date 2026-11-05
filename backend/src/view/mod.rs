@@ -4,6 +4,8 @@
 //! (`desktop/ui/js/`) for the egui app.
 
 pub mod groups;
+pub mod lyrics;
 pub mod naming;
 pub mod songs;
+pub mod sync;
 pub mod text;
