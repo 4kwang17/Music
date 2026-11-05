@@ -12,7 +12,7 @@ use music_core::{
 };
 use serde::Serialize;
 use http::Response;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
 
 use crate::cutout::{OrtSegmenter, Segmenter};
 use crate::events::{
@@ -749,6 +749,8 @@ pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>
         Some(cover) => Response::builder()
             .header(CONTENT_TYPE, cover.mime)
             .header(CACHE_CONTROL, "max-age=31536000, immutable")
+            // The full lyrics view reads a small copy's pixels to blur it (lyrics.js).
+            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(cover.data),
         None => Response::builder().status(404).body(Vec::new()),
     };
@@ -1152,6 +1154,17 @@ mod tests {
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["content-type"], "image/png");
         assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
+    }
+
+    #[test]
+    fn the_page_may_read_a_covers_pixels() {
+        // The full lyrics view blurs a small copy of the cover itself (lyrics.js),
+        // which a canvas may only read when the cover allows it.
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
+        let library = scan(dir.path(), None, |_, _| {});
+        assert_eq!(cover_response(&library, "/0").headers()["access-control-allow-origin"], "*");
     }
 
     #[test]

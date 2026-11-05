@@ -15,6 +15,8 @@ const VIEW_OPEN_MS = 420;
 const VIEW_CLOSE_MS = 320;
 const VIEW_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
+/** The full view's background cover is drawn this small (px a side), and stretched. */
+const SOFT_SIZE = 32;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -57,11 +59,57 @@ export function showsWords(state) {
   return state === "synced" || state === "plain";
 }
 
+/**
+ * Strengthen colour as CSS `saturate(amount)` does, then blur with two passes of a 3×3 box: the full
+ * view's background cover, done once on a small copy (RGBA `pixels`, in place) instead of a CSS blur
+ * the window would redo every frame.
+ */
+export function soften(pixels, width, height, amount = 1.7) {
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+    pixels[i] = (0.213 + 0.787 * amount) * r + (0.715 - 0.715 * amount) * g + (0.072 - 0.072 * amount) * b;
+    pixels[i + 1] = (0.213 - 0.213 * amount) * r + (0.715 + 0.285 * amount) * g + (0.072 - 0.072 * amount) * b;
+    pixels[i + 2] = (0.213 - 0.213 * amount) * r + (0.715 - 0.715 * amount) * g + (0.072 + 0.928 * amount) * b;
+  }
+  for (let pass = 0; pass < 2; pass++) boxBlur(pixels, width, height);
+}
+
+/** Each pixel's colour becomes the mean of the 3×3 around it (edges repeat). */
+function boxBlur(pixels, width, height) {
+  const copy = pixels.slice();
+  const at = (x, y, c) => copy[(Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))) * 4 + c];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += at(x + dx, y + dy, c);
+        pixels[(y * width + x) * 4 + c] = sum / 9;
+      }
+    }
+  }
+}
+
+/**
+ * The full view's background growing out of `from` (where the view opens from; `inset` keeps it just
+ * inside the cover's rounded corners, under the cover) to `to`, the view: a zoom the GPU does, where
+ * reshaping the window's clip would repaint all of it every frame. Without a `from`, around the middle.
+ */
+export function sheetFrames(from, to, inset = 0) {
+  if (!from) return [{ transformOrigin: "50% 50%", transform: "scale(0.8)" }, { transformOrigin: "50% 50%", transform: "none" }];
+  const x = from.left + inset - to.left;
+  const y = from.top + inset - to.top;
+  const sx = Math.max(from.width - 2 * inset, 1) / to.width;
+  const sy = Math.max(from.height - 2 * inset, 1) / to.height;
+  return [{ transformOrigin: "0 0", transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})` }, { transformOrigin: "0 0", transform: "none" }];
+}
+
 export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
   const $ = (id) => root.getElementById(id);
   const view = $("lyrics-view");
   const stage = view.querySelector(".lv-stage");
   const backdrop = view.querySelector(".lv-backdrop");
+  const soft = view.querySelector(".lv-soft");
+  const tint = view.querySelector(".lv-tint");
   const closeButton = view.querySelector(".lv-close");
   const cover = view.querySelector(".lv-cover");
   const names = view.querySelector(".lv-names");
@@ -193,30 +241,26 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     const to = view.getBoundingClientRect();
     const { box: from, picture } = source() ?? {};
     const radius = picture ? radiusPx(getComputedStyle(origin).borderTopLeftRadius, from.width) : 14;
-    const clip = from
-      ? `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${radius}px)`
-      : "inset(10% round 28px)";
     const dx = from ? from.left + from.width / 2 - (to.left + to.width / 2) : 0;
     const dy = from ? from.top + from.height / 2 - (to.top + to.height / 2) : 0;
     const scale = from ? Math.max(from.width / to.width, from.height / to.height) : 0.9;
-    const small = { clipPath: clip, transform: `translate(${dx}px, ${dy}px) scale(${scale})` };
-    const large = { clipPath: "inset(0px round 0px)", transform: "none" };
+    const small = { transform: `translate(${dx}px, ${dy}px) scale(${scale})` };
+    const large = { transform: "none" };
     const [a, b] = opening ? [small, large] : [large, small];
     const timing = { duration: opening ? VIEW_OPEN_MS : VIEW_CLOSE_MS, easing: VIEW_EASING, fill: "forwards" };
     const swap = (frames) => (opening ? frames : frames.reverse());
-    // The cover and the glass show up as the window opens and are gone before it closes. They fade
-    // themselves: a fading stage would keep the glass from blurring what's behind it until the end.
+    // The cover and the glass show up as the window opens and are gone before it closes.
     const fade = opening
       ? [{ opacity: 0 }, { opacity: 1, offset: 0.6 }, { opacity: 1 }]
       : [{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }];
-    // The window starts out the panel's own color, and the cover's colors come in as it grows.
-    const panelColor = { backgroundColor: getComputedStyle($("panel")).backgroundColor };
-    const viewColor = { backgroundColor: getComputedStyle(view).backgroundColor };
     const blend = { ...timing, easing: opening ? "ease-in-out" : "ease-out" };
+    // Only the growing background shows behind the parts meanwhile; it starts out the panel's own
+    // colour, and the cover's colours come in as it grows.
+    view.classList.add("morphing");
+    tint.style.backgroundColor = getComputedStyle($("panel")).backgroundColor;
     morphs = [
-      view.animate([{ clipPath: a.clipPath }, { clipPath: b.clipPath }], timing),
-      view.animate(swap([panelColor, viewColor]), blend),
-      backdrop.animate(swap([{ opacity: 0 }, { opacity: 1 }]), blend),
+      backdrop.animate(swap(sheetFrames(from, to, picture ? radius * 0.3 : 0)), timing),
+      tint.animate(swap([{ opacity: 1 }, { opacity: 0 }]), blend),
     ];
     if (picture) {
       // Opened from the playing cover: that cover itself grows into the big one, and the rest fades in
@@ -241,9 +285,38 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
     }
     morphs[0].onfinish = () => {
       if (!opening) view.hidden = true;
+      view.classList.remove("morphing");
       for (const animation of morphs) animation.cancel();
       morphs = [];
     };
+  }
+
+  /** The background's cover: a small copy, softened once (soften); the GPU stretches and turns it. */
+  function paintSoft(url, token) {
+    const draw = (picture, readable) => {
+      if (token !== coverToken) return;
+      const ctx = soft.getContext("2d", { willReadFrequently: true });
+      ctx.imageSmoothingQuality = "high";
+      ctx.clearRect(0, 0, SOFT_SIZE, SOFT_SIZE);
+      ctx.drawImage(picture, 0, 0, SOFT_SIZE, SOFT_SIZE);
+      if (!readable) return;
+      try {
+        const data = ctx.getImageData(0, 0, SOFT_SIZE, SOFT_SIZE);
+        soften(data.data, SOFT_SIZE, SOFT_SIZE);
+        ctx.putImageData(data, 0, 0);
+      } catch {
+        // A cover the page may not read stays as drawn: that small, it's still soft.
+      }
+    };
+    const picture = new Image();
+    picture.crossOrigin = "anonymous";
+    picture.onload = () => draw(picture, true);
+    picture.onerror = () => {
+      const plain = new Image();
+      plain.onload = () => draw(plain, false);
+      plain.src = url;
+    };
+    picture.src = url;
   }
 
   function closeView() {
@@ -279,7 +352,6 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
         if (i >= urls.length) {
           img.hidden = true;
           img.removeAttribute("src");
-          view.style.removeProperty("--lv-cover");
           view.classList.remove("has-cover");
           return;
         }
@@ -288,7 +360,7 @@ export function createLyrics(root, { onSeek, onFind, onSettings, onRetry }) {
           if (token !== coverToken) return;
           img.src = urls[i];
           img.hidden = false;
-          view.style.setProperty("--lv-cover", `url("${urls[i]}")`);
+          paintSoft(urls[i], token);
           view.classList.add("has-cover");
         };
         probe.onerror = () => tryCover(i + 1);

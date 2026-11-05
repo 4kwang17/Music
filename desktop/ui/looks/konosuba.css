@@ -568,7 +568,7 @@
     background: var(--wood);
   }
 
-  .has-cover .lv-backdrop::before,
+  .has-cover .lv-soft,
   .lv-backdrop::after {
     display: none;
   }

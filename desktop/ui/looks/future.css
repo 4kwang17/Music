@@ -414,7 +414,7 @@ body {
       var(--bg);
   }
 
-  .has-cover .lv-backdrop::before,
+  .has-cover .lv-soft,
   .lv-backdrop::after {
     display: none;
   }

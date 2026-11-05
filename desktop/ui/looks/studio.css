@@ -593,6 +593,11 @@
 
 /* A dark room: no wash of the cover's colour behind it */
 .lyrics-view .lv-backdrop {
+  background: #0a0a0a;
+}
+
+.has-cover .lv-soft,
+.lv-backdrop::after {
   display: none;
 }
 
