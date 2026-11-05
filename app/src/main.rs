@@ -1,6 +1,7 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -11,10 +12,13 @@ mod events;
 mod fonts;
 mod frost;
 mod instance;
+mod jobs;
 mod keys;
 mod model;
 mod nowplaying;
 mod perf;
+mod photos;
+mod songlist;
 mod place;
 mod theme;
 mod ui;
@@ -44,6 +48,12 @@ pub struct Args {
     pub play: bool,
     /// Open the full-window lyrics at start (checking how it looks).
     pub view: bool,
+    /// Start on this tab ("albums", …) (checking how it looks).
+    pub tab: Option<String>,
+    /// Open the page of this group on that tab, counted from 0 (checking how it looks).
+    pub page: Option<usize>,
+    /// Open a dialog: "new", or "rename"/"delete" for the first playlist (checking how it looks).
+    pub dialog: Option<String>,
 }
 
 fn args() -> Args {
@@ -57,6 +67,9 @@ fn args() -> Args {
             "--shot" => args.shot = it.next().map(PathBuf::from),
             "--play" => args.play = true,
             "--view" => args.view = true,
+            "--tab" => args.tab = it.next(),
+            "--page" => args.page = it.next().and_then(|v| v.parse().ok()),
+            "--dialog" => args.dialog = it.next(),
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

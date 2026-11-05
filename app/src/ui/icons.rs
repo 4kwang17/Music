@@ -27,11 +27,12 @@ pub enum Icon {
     TabArtists,
     TabGenres,
     TabPlaylists,
+    Back,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 21] = [
+    pub const ALL: [Icon; 22] = [
         Icon::Folder,
         Icon::Settings,
         Icon::Play,
@@ -53,6 +54,7 @@ impl Icon {
         Icon::TabArtists,
         Icon::TabGenres,
         Icon::TabPlaylists,
+        Icon::Back,
     ];
 }
 
@@ -118,6 +120,7 @@ pub fn shapes(icon: Icon, rect: Rect, color: Color32) -> Vec<Shape> {
         ],
         Icon::Expand => vec![line(&[(14.0, 5.0), (19.0, 5.0), (19.0, 10.0)]), line(&[(10.0, 19.0), (5.0, 19.0), (5.0, 14.0)]), line(&[(19.0, 5.0), (13.0, 11.0)]), line(&[(5.0, 19.0), (11.0, 13.0)])],
         Icon::Collapse => vec![line(&[(5.0, 14.0), (10.0, 14.0), (10.0, 19.0)]), line(&[(19.0, 10.0), (14.0, 10.0), (14.0, 5.0)]), line(&[(10.0, 14.0), (4.0, 20.0)]), line(&[(14.0, 10.0), (20.0, 4.0)])],
+        Icon::Back => vec![line(&[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)])],
         Icon::Close => vec![line(&[(7.0, 7.0), (17.0, 17.0)]), line(&[(17.0, 7.0), (7.0, 17.0)])],
         Icon::More => [5.5, 12.0, 18.5].iter().map(|&x| Shape::circle_filled(at(x, 12.0), 1.6 * k, color)).collect(),
         Icon::TabAlbums => vec![

@@ -33,3 +33,34 @@ impl Backend {
         }
     }
 }
+
+/// The photo of `kind` saved under `key` (a name key), as JPEG bytes.
+pub fn photo_image(state: &crate::backend::AppState, kind: music_core::artwork::PhotoKind, key: &str) -> Option<Vec<u8>> {
+    music_core::artwork::read_photo(&photos::music_root(state)?, kind, key)
+}
+
+impl Backend {
+    /// An artist's, genre's or playlist's photo as JPEG bytes, for a UI that draws it itself.
+    pub fn photo_image(&self, kind: music_core::artwork::PhotoKind, key: &str) -> Option<Vec<u8>> {
+        photo_image(self, kind, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use music_core::Library;
+    use music_core::artwork::{PhotoKind, save_photo};
+
+    use super::*;
+
+    #[test]
+    fn photo_image_gives_a_saved_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library { root: dir.path().to_path_buf(), ..Library::default() };
+        let state = crate::backend::test_state(library, 1);
+        save_photo(dir.path(), PhotoKind::Artist, "ada lin", b"jpeg bytes").unwrap();
+        assert_eq!(photo_image(&state, PhotoKind::Artist, "ada lin").as_deref(), Some(&b"jpeg bytes"[..]));
+        assert_eq!(photo_image(&state, PhotoKind::Genre, "ada lin"), None, "another kind");
+        assert_eq!(photo_image(&state, PhotoKind::Artist, "nobody"), None);
+    }
+}

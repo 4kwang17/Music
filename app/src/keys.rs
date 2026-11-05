@@ -24,6 +24,10 @@ pub enum Action {
     Escape,
     /// L: open or close the full-window lyrics.
     LyricsView,
+    /// Alt+↑/↓: move the selected songs one place in an open playlist.
+    Nudge(isize),
+    /// Delete: take the selected songs out of an open playlist.
+    Remove,
 }
 
 /// The action for `key` with `mods` (`mods.command` is Ctrl, or ⌘ on a Mac); `typing` while a
@@ -44,10 +48,14 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
         Key::ArrowLeft => Action::Seek(-5000),
         Key::ArrowRight => Action::Seek(5000),
         Key::A if command => Action::SelectAll,
+        // Alt+↑/↓ moves playlist rows (main.js checks Alt before Shift).
+        Key::ArrowUp if mods.alt => Action::Nudge(-1),
+        Key::ArrowDown if mods.alt => Action::Nudge(1),
+        Key::Delete if !command => Action::Remove,
         Key::ArrowUp if mods.shift => Action::Extend(-1),
         Key::ArrowDown if mods.shift => Action::Extend(1),
-        Key::ArrowUp if !mods.alt => Action::Move(-1),
-        Key::ArrowDown if !mods.alt => Action::Move(1),
+        Key::ArrowUp => Action::Move(-1),
+        Key::ArrowDown => Action::Move(1),
         Key::PageUp => Action::Page(-1),
         Key::PageDown => Action::Page(1),
         Key::L if !command && !mods.alt => Action::LyricsView,
@@ -62,8 +70,23 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
 pub fn applies_in_view(action: Action) -> bool {
     !matches!(
         action,
-        Action::PlaySelected | Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last | Action::SelectAll | Action::FocusSearch
+        Action::PlaySelected
+            | Action::Move(_)
+            | Action::Extend(_)
+            | Action::Page(_)
+            | Action::First
+            | Action::Last
+            | Action::SelectAll
+            | Action::FocusSearch
+            | Action::Nudge(_)
+            | Action::Remove
     )
+}
+
+/// Whether the window's own keys apply: not while a dialog (`dialog`) or a menu is open, which
+/// handle their keys themselves (main.js; menu.js stops the keys it uses).
+pub fn keys_free(ctx: &eframe::egui::Context, dialog: bool) -> bool {
+    !dialog && !eframe::egui::Popup::is_any_open(ctx)
 }
 
 /// What has the keyboard: a text field, another widget (Tab moved there), or nothing.
@@ -151,8 +174,40 @@ mod tests {
     }
 
     #[test]
+    fn an_open_right_click_menu_keeps_the_keys() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let at = egui::pos2(50.0, 50.0);
+        let pointer = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        let frames = [vec![egui::Event::PointerMoved(at)], vec![pointer(true)], vec![pointer(false)], vec![], vec![]];
+        assert!(keys_free(&ctx, false));
+        assert!(!keys_free(&ctx, true), "a dialog has them");
+        for events in frames {
+            let input = egui::RawInput { events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let row = ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0)), egui::Sense::click());
+                row.context_menu(|ui| {
+                    ui.label("Play next");
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(!keys_free(&ctx, false), "the menu has them");
+    }
+
+    #[test]
+    fn alt_arrows_and_delete_on_a_playlist_page() {
+        assert_eq!(action(Key::ArrowUp, Modifiers::ALT, false), Some(Action::Nudge(-1)));
+        assert_eq!(action(Key::ArrowDown, Modifiers::ALT, false), Some(Action::Nudge(1)));
+        assert_eq!(action(Key::ArrowDown, Modifiers::ALT | Modifiers::SHIFT, false), Some(Action::Nudge(1)), "Alt comes first (main.js)");
+        assert_eq!(action(Key::Delete, NONE, false), Some(Action::Remove));
+        assert_eq!(action(Key::Delete, NONE, true), None, "deleting a letter");
+    }
+
+    #[test]
     fn the_hidden_list_ignores_its_keys_while_the_view_is_open() {
-        for action in [Action::PlaySelected, Action::Move(1), Action::Extend(-1), Action::Page(1), Action::First, Action::Last, Action::SelectAll, Action::FocusSearch] {
+        for action in [Action::PlaySelected, Action::Move(1), Action::Extend(-1), Action::Page(1), Action::First, Action::Last, Action::SelectAll, Action::FocusSearch, Action::Nudge(1), Action::Remove] {
             assert!(!applies_in_view(action), "{action:?}");
         }
         for action in [Action::PlayPause, Action::Seek(5000), Action::Previous, Action::Next, Action::Escape, Action::LyricsView] {

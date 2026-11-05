@@ -10,7 +10,7 @@ use music_backend::settings::Appearance;
 use music_backend::view::naming::resolve_language;
 use music_core::PlayerState;
 
-use crate::model::{Empty, Model, Tab};
+use crate::model::{Model, Tab};
 
 use crate::Args;
 use crate::events::{self, MainQueue, MainRunner};
@@ -41,6 +41,18 @@ pub struct MusicApp {
     /// Whether the window's kept position was checked against the monitor (first frame).
     placed: bool,
     covers: crate::covers::Covers,
+    photos: crate::photos::Photos,
+    /// Playlist and photo changes, run off the UI thread.
+    jobs: crate::jobs::Jobs,
+    /// The open name dialog (a new playlist, a rename) or confirm dialog (a delete).
+    name_dialog: Option<crate::ui::dialogs::NameDialog>,
+    /// The browse entry whose menu is open, as it was when right-clicked.
+    menu_group: Option<(usize, crate::model::PageGroup)>,
+    /// Where the open page's picture was drawn (a dropped image lands there).
+    picture_rect: Option<egui::Rect>,
+    confirm: Option<crate::ui::dialogs::ConfirmDialog>,
+    /// Cards or a list, per browse tab.
+    views: music_backend::settings::Views,
     lyrics: crate::nowplaying::LyricsLoader,
     /// The song whose lyrics were asked for (`None` inside: nothing playing).
     lyrics_for: Option<Option<music_core::TrackId>>,
@@ -98,9 +110,9 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab) = {
+        let (appearance, language, panel_tab, views) = {
             let settings = backend::lock(&backend.settings);
-            (settings.appearance, settings.language, settings.panel_tab)
+            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone())
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -110,9 +122,16 @@ impl MusicApp {
             folder = library.root_name.clone();
             model.set_library(library);
         }
+        let unreadable = backend.get_playlists().map(|playlists| model.set_playlists(playlists)).unwrap_or_default();
+        if let Ok(photos) = backend.get_photos() {
+            model.set_photos(photos);
+        }
+        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::Songs);
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
+        let photos = crate::photos::Photos::new(Arc::clone(&backend));
+        let jobs = crate::jobs::Jobs::new(Arc::clone(&backend));
         let playback = crate::worker::Worker::new(Arc::clone(&backend));
         // The OS's media keys and now playing: their callbacks run on this (the UI) thread.
         let ui = music_backend::media::MediaUi {
@@ -126,7 +145,21 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, drag: Default::default(), autoscroll: 0.0 }
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        app.report_unreadable(&cc.egui_ctx, unreadable);
+        app
+    }
+
+    /// Say which playlist files couldn't be read (each once; main.js setPlaylists).
+    fn report_unreadable(&mut self, ctx: &egui::Context, names: Vec<String>) {
+        for name in names {
+            self.show_toast(ctx, &format!("Couldn't read the playlist {name}"));
+        }
+    }
+
+    fn set_playlists(&mut self, ctx: &egui::Context, playlists: music_backend::playlists::PlaylistsDto) {
+        let unreadable = self.model.set_playlists(playlists);
+        self.report_unreadable(ctx, unreadable);
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -161,9 +194,10 @@ impl MusicApp {
         }
     }
 
-    /// Search for `text`; a new search starts at the top of the list (tracklist.js setQuery).
+    /// Search for `text` where the person is; a new search starts at the top of the list (tracklist.js setQuery).
     fn search(&mut self, text: &str) {
-        if self.model.set_query(text) && !self.model.visible().is_empty() {
+        // Only a song list scrolls to a row (a browse tab's groups don't take it).
+        if self.model.search(self.tab, text) && (self.tab == Tab::Songs || self.model.page_open()) {
             self.scroll_to = Some(0);
         }
     }
@@ -171,6 +205,11 @@ impl MusicApp {
     /// Do what the keyboard asks (keys.rs).
     fn apply_keys(&mut self, ctx: &egui::Context) {
         use crate::keys::{Action, action};
+        // A dialog or an open menu has the keyboard (main.js; menu.js stops the keys it handles):
+        // Esc closes the menu, the arrows move in it, not in the list behind it.
+        if !crate::keys::keys_free(ctx, self.name_dialog.is_some() || self.confirm.is_some()) {
+            return;
+        }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
         let focus = crate::keys::key_focus(ctx);
         let typing = focus == crate::keys::KeyFocus::Text;
@@ -193,24 +232,38 @@ impl MusicApp {
                 continue;
             }
             ctx.input_mut(|i| i.consume_key(mods, key));
-            let rows = self.model.visible().len() as isize;
+            let tab = self.tab;
+            let rows = self.model.list(tab).map_or(0, |list| list.len()) as isize;
+            let moves = |model: &mut Model, delta: isize, extend: bool| {
+                if let Some(list) = model.list(tab) {
+                    list.move_focus(delta, extend);
+                }
+            };
             match act {
                 Action::PlayPause => {
                     self.playback.run(|b| { let _ = b.toggle_play(); });
                 }
                 Action::PlaySelected => {
-                    let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
-                    if let Some(row) = row {
-                        let (ids, start) = self.model.play_request(row);
+                    let request = self.model.list(tab).and_then(|list| {
+                        let row = list.focus().or_else(|| (rows > 0).then_some(0))?;
+                        list.play_request(row)
+                    });
+                    if let Some((ids, start)) = request {
                         self.play_list(ids, start);
                     }
                 }
-                Action::Move(step) => self.model.move_focus(step, false),
-                Action::Extend(step) => self.model.move_focus(step, true),
-                Action::Page(pages) => self.model.move_focus(pages * self.page_rows as isize, false),
-                Action::First => self.model.move_focus(-rows, false),
-                Action::Last => self.model.move_focus(rows, false),
-                Action::SelectAll => self.model.select_all(),
+                Action::Move(step) => moves(&mut self.model, step, false),
+                Action::Extend(step) => moves(&mut self.model, step, true),
+                Action::Page(pages) => moves(&mut self.model, pages * self.page_rows as isize, false),
+                Action::First => moves(&mut self.model, -rows, false),
+                Action::Last => moves(&mut self.model, rows, false),
+                Action::SelectAll => {
+                    if let Some(list) = self.model.list(tab) {
+                        list.select_all();
+                    }
+                }
+                Action::Nudge(delta) => self.nudge(ctx, delta),
+                Action::Remove => self.remove_from_playlist(ctx),
                 Action::Seek(by) => {
                     if let Some(player) = &self.player {
                         let to = (player.position_ms as i64 + by).max(0) as u64;
@@ -228,9 +281,12 @@ impl MusicApp {
                 Action::LyricsView if self.view_open => self.view_open = false,
                 Action::LyricsView => self.open_view(),
                 Action::Escape if self.view_open => self.view_open = false,
+                // Esc clears the search first, then leaves an open page (main.js).
                 Action::Escape => {
-                    if !self.model.query().is_empty() {
+                    if !self.model.search_text(tab).is_empty() {
                         self.search("");
+                    } else if self.model.page_open() {
+                        self.model.close_page();
                     } else if typing {
                         ctx.memory_mut(|m| {
                             if let Some(id) = m.focused() {
@@ -241,15 +297,247 @@ impl MusicApp {
                 }
             }
             if matches!(act, Action::Move(_) | Action::Extend(_) | Action::Page(_) | Action::First | Action::Last) {
-                self.scroll_to = self.model.focus();
+                self.scroll_to = self.model.list(tab).and_then(|list| list.focus());
             }
         }
     }
 
-    /// Play `ids` from `start`, the list as shown; Up next is headed by the search that made it.
+    /// Play `ids` from `start`, the list as shown; Up next is headed by the page or the search that made it.
     fn play_list(&mut self, ids: Vec<music_core::TrackId>, start: usize) {
-        self.context_label = crate::nowplaying::context_label(self.model.query());
+        let label = self.model.play_label(self.tab);
+        self.play_labeled(ids, start, label);
+    }
+
+    fn play_labeled(&mut self, ids: Vec<music_core::TrackId>, start: usize, label: String) {
+        self.context_label = label;
         self.playback.run(move |b| drop(b.play_context(ids, start)));
+    }
+
+    /// The song menu for the list in front, as the selection is now.
+    fn song_menu(&mut self) -> crate::ui::menu::SongMenu {
+        let selected = self.model.list(self.tab).map_or(0, |list| list.selected_ids().len());
+        let in_playlist = self.model.playlist_page().is_some();
+        let playlists = self.model.add_to_playlist_items().into_iter().skip(1).collect();
+        crate::ui::menu::SongMenu { selected, scanning: self.model.scanning(), playlists, in_playlist }
+    }
+
+    /// A song menu's choice, for the selection in the list in front (`row`: the right-clicked one).
+    fn song_choice(&mut self, ctx: &egui::Context, choice: crate::ui::menu::Choice, row: usize) {
+        use crate::ui::menu::Choice;
+        let Some(list) = self.model.list(self.tab) else { return };
+        let ids = list.selected_ids();
+        let request = list.play_request(row);
+        let generation = self.model.generation();
+        let title = ids.first().and_then(|&id| self.model.track(id)).map(|t| t.title.clone()).unwrap_or_default();
+        let count = ids.len();
+        match choice {
+            Choice::Play => {
+                if let Some((ids, start)) = request {
+                    self.play_list(ids, start);
+                }
+            }
+            Choice::PlayNext => self.jobs.run_free(ctx, move |b| match b.play_next(ids) {
+                Ok(()) => crate::jobs::Done::toast(crate::model::queued_message("Playing next", count, &title)),
+                Err(error) => crate::jobs::Done::toast(error),
+            }),
+            Choice::AddToQueue => self.jobs.run_free(ctx, move |b| match b.add_to_queue(ids) {
+                Ok(()) => crate::jobs::Done::toast(crate::model::queued_message("Added to queue", count, &title)),
+                Err(error) => crate::jobs::Done::toast(error),
+            }),
+            Choice::NewPlaylist => self.name_dialog = Some(crate::ui::dialogs::NameDialog::new(crate::ui::dialogs::NameFor::New { ids, generation })),
+            Choice::AddTo(name) => self.add_to_playlist(ctx, name, ids, generation),
+            Choice::Edit => self.show_toast(ctx, "Coming in a later version"),
+            Choice::RemoveFromPlaylist => self.remove_from_playlist(ctx),
+            _ => {}
+        }
+    }
+
+    /// A group menu's choice (main.js groupMenu).
+    fn group_choice(&mut self, ctx: &egui::Context, choice: crate::ui::menu::Choice, group: crate::model::PageGroup) {
+        use crate::model::PageGroup;
+        use crate::ui::menu::Choice;
+        let generation = self.model.generation();
+        let ids = group.track_ids().to_vec();
+        match choice {
+            Choice::Play => self.play_labeled(ids, 0, format!("Next from {}", group.title())),
+            Choice::NewPlaylist => self.name_dialog = Some(crate::ui::dialogs::NameDialog::new(crate::ui::dialogs::NameFor::New { ids, generation })),
+            Choice::AddTo(name) => self.add_to_playlist(ctx, name, ids, generation),
+            Choice::ChangePhoto => self.change_photo(ctx, &group, None),
+            Choice::RemovePhoto => {
+                let album = matches!(group, PageGroup::Album(_));
+                let targets: Vec<_> = if album {
+                    vec![self.model.photo_target(&group, generation, None)]
+                } else {
+                    // Every spelling's photo goes, so an older one doesn't show up in its place.
+                    let names = self.model.photo_names(&group);
+                    if names.is_empty() { vec![self.model.photo_target(&group, generation, None)] } else { names.iter().map(|n| self.model.photo_target(&group, generation, Some(n))).collect() }
+                };
+                let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
+                if album {
+                    self.show_toast(ctx, &format!("Removing the photo from {songs}…"));
+                }
+                self.jobs.run_free(ctx, move |b| {
+                    let mut last = None;
+                    for target in targets {
+                        last = Some(b.remove_photo(target));
+                    }
+                    match last {
+                        Some(Err(error)) => crate::jobs::Done::toast(error),
+                        Some(Ok(report)) if album => crate::jobs::Done::toast(album_photo_message(&report, "Removed the photo from")),
+                        _ => crate::jobs::Done::default(),
+                    }
+                });
+            }
+            Choice::Rename => {
+                if let PageGroup::Playlist(g) = &group {
+                    self.name_dialog = Some(crate::ui::dialogs::NameDialog::new(crate::ui::dialogs::NameFor::Rename(g.name.clone())));
+                }
+            }
+            Choice::Delete => {
+                if let PageGroup::Playlist(g) = &group {
+                    self.confirm = Some(crate::ui::dialogs::ConfirmDialog::delete(&g.name));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Add songs (from scan `generation`) to the playlist `name`; the toast says how many.
+    fn add_to_playlist(&mut self, ctx: &egui::Context, name: String, ids: Vec<music_core::TrackId>, generation: u64) {
+        self.jobs.run_free(ctx, move |b| match b.add_to_playlist(name.clone(), ids, generation) {
+            Ok(report) => crate::jobs::Done {
+                toast: Some(music_backend::view::playlists::added_message(&name, report.added, report.skipped)),
+                playlists: Some(report.playlists),
+                ..Default::default()
+            },
+            Err(error) => crate::jobs::Done::toast(error),
+        });
+    }
+
+    /// Change photo…: pick an image (or use `path`, a dropped file), then save it as the group's photo.
+    fn change_photo(&mut self, ctx: &egui::Context, group: &crate::model::PageGroup, path: Option<std::path::PathBuf>) {
+        let album = matches!(group, crate::model::PageGroup::Album(_));
+        let target = self.model.photo_target(group, self.model.generation(), None);
+        let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
+        let notify = self.jobs.notifier(ctx);
+        self.jobs.run_free(ctx, move |b| {
+            let picked = path.or_else(|| rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file());
+            let Some(path) = picked else { return crate::jobs::Done::default() };
+            if album {
+                notify.send(crate::jobs::Done::toast(format!("Saving the photo into {songs}…")));
+            }
+            match b.set_photo(target, path.display().to_string()) {
+                Err(error) => crate::jobs::Done::toast(error),
+                Ok(report) if album => crate::jobs::Done::toast(album_photo_message(&report, "Saved the photo in")),
+                Ok(_) => crate::jobs::Done::default(),
+            }
+        });
+    }
+
+    /// The open dialogs, and what their answers do.
+    fn dialogs(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
+        use crate::ui::dialogs::{Answer, NameFor};
+        if let Some(dialog) = &mut self.name_dialog {
+            let backend = &self.backend;
+            dialog.check(|name, renaming| backend.check_playlist_name(name.to_string(), renaming.map(str::to_string)));
+            match crate::ui::dialogs::name(ctx, t, dialog) {
+                Answer::Waiting => {}
+                Answer::Cancel => self.name_dialog = None,
+                Answer::Done => {
+                    let Some(dialog) = self.name_dialog.take() else { return };
+                    let Some(name) = dialog.ready() else { return };
+                    match dialog.what {
+                        NameFor::New { ids, generation } => self.jobs.run_free(ctx, move |b| match b.create_playlist(name.clone(), ids, generation) {
+                            Ok(playlists) => {
+                                // A song selected twice (on a playlist page) goes in once.
+                                let added = playlists.playlists.iter().find(|p| p.name == name).map_or(0, |p| p.entries.len());
+                                let toast = (added > 0).then(|| music_backend::view::playlists::added_message(&name, added, 0));
+                                crate::jobs::Done { playlists: Some(playlists), toast, ..Default::default() }
+                            }
+                            Err(error) => crate::jobs::Done::toast(error),
+                        }),
+                        NameFor::Rename(old) if old != name => {
+                            // Its page follows it now: the playlists may change before the answer comes.
+                            self.model.follow_rename(&old, &name);
+                            self.jobs.run_free(ctx, move |b| {
+                                let mut done = crate::jobs::Done::playlists(b.rename_playlist(old, name));
+                                done.renamed = true;
+                                done
+                            });
+                        }
+                        NameFor::Rename(_) => {}
+                    }
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.confirm {
+            match crate::ui::dialogs::confirm(ctx, t, dialog) {
+                Answer::Waiting => {}
+                Answer::Cancel => self.confirm = None,
+                Answer::Done => {
+                    let Some(dialog) = self.confirm.take() else { return };
+                    let name = dialog.playlist;
+                    self.jobs.run_free(ctx, move |b| match b.delete_playlist(name.clone()) {
+                        Ok(playlists) => crate::jobs::Done { playlists: Some(playlists), close: Some(name), ..Default::default() },
+                        Err(error) => crate::jobs::Done::toast(error),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Alt+↑/↓ on a playlist page: move the selected rows one place, while it shows in its own order.
+    fn nudge(&mut self, ctx: &egui::Context, delta: isize) {
+        let Some((name, revision, positions, movable)) = self.model.playlist_page() else { return };
+        if !movable || positions.is_empty() {
+            return;
+        }
+        let count = self.model.page().map_or(0, |p| p.songs.counts().1);
+        let Some((to, moved)) = crate::model::nudge_plan(&positions, delta, count) else { return };
+        self.jobs.run(ctx, move |b| {
+            let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
+            if done.playlists.is_some() {
+                done.select = Some((name, moved));
+            }
+            done
+        });
+    }
+
+    /// Delete on a playlist page: take the selected rows out.
+    fn remove_from_playlist(&mut self, ctx: &egui::Context) {
+        let Some((name, revision, positions, _)) = self.model.playlist_page() else { return };
+        if positions.is_empty() {
+            return;
+        }
+        self.jobs.run(ctx, move |b| crate::jobs::Done::playlists(b.remove_from_playlist(name, positions, revision)));
+    }
+
+    /// Apply the changes that finished (jobs.rs).
+    fn take_jobs(&mut self, ctx: &egui::Context) {
+        for done in self.jobs.take() {
+            if done.renamed {
+                self.model.rename_done();
+            }
+            if let Some(name) = &done.close
+                && self.model.page_is_playlist(name)
+            {
+                self.model.close_page();
+            }
+            if let Some(playlists) = done.playlists {
+                self.set_playlists(ctx, playlists);
+            } else if done.reload
+                && let Ok(playlists) = self.backend.get_playlists()
+            {
+                self.set_playlists(ctx, playlists);
+            }
+            if let Some((name, keys)) = done.select {
+                // The moved songs stay selected, at their new places, and in view.
+                self.scroll_to = self.model.select_in_playlist(&name, &keys).or(self.scroll_to);
+            }
+            if let Some(text) = done.toast {
+                self.show_toast(ctx, &text);
+            }
+        }
     }
 
     /// Where the song is now: the last position heard, moved on by the time since while playing.
@@ -359,7 +647,7 @@ impl MusicApp {
         });
     }
 
-    fn take_events(&mut self) {
+    fn take_events(&mut self, ctx: &egui::Context) {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
             match event {
@@ -369,8 +657,23 @@ impl MusicApp {
                         self.model.set_library(library);
                         self.covers.clear();
                     }
+                    // The backend reads the playlists again before a new library: their songs
+                    // are the new scan's (otherwise the old ids would name other songs meanwhile).
+                    if let Ok(playlists) = self.backend.get_playlists() {
+                        self.set_playlists(ctx, playlists);
+                    }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
+                Event::PlaylistsChanged => {
+                    if let Ok(playlists) = self.backend.get_playlists() {
+                        self.set_playlists(ctx, playlists);
+                    }
+                }
+                Event::PhotosChanged => {
+                    if let Ok(photos) = self.backend.get_photos() {
+                        self.model.set_photos(photos);
+                    }
+                }
                 Event::PlayerState(state) => {
                     self.player = Some(state);
                     self.position_at = std::time::Instant::now();
@@ -393,15 +696,16 @@ impl MusicApp {
 impl MusicApp {
     /// The top bar: the folder, the tabs (unless a look shows them elsewhere), search, the status line.
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
-        let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
+        let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, query: self.model.query(), status: &status, focus_search: focus, show_tabs };
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
         }
         if let Some(tab) = bar.tab {
             self.tab = tab;
+            self.model.close_page();
         }
         if let Some(query) = bar.query {
             self.search(&query);
@@ -415,14 +719,17 @@ impl MusicApp {
         self.apply_player(out);
     }
 
-    /// The library's list (the Songs tab for now), or what it says instead.
+    /// The library: an open page, the Songs list, or a browse tab's groups; or what it says instead.
     fn library(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
-        let empty = match self.tab {
-            Tab::Songs => self.model.empty(),
-            // Albums, Artists, Genres and Playlists come in a later phase.
-            _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
-        };
-        match empty {
+        if self.model.page_open() {
+            self.page(ui, t, current, offset);
+            return;
+        }
+        if self.tab != Tab::Songs {
+            self.browse(ui, t);
+            return;
+        }
+        match self.model.empty() {
             Some(empty) => {
                 if crate::ui::empty::show(ui, &empty, t) {
                     match empty.action.as_deref() {
@@ -434,11 +741,128 @@ impl MusicApp {
             }
             None => {
                 self.page_rows = ((ui.available_height() / t.row_height) as usize).saturating_sub(2).max(1);
-                let out = crate::ui::songs::show(ui, &mut self.model, t, current, self.scroll_to.take(), offset);
+                let song_menu = self.song_menu();
+                let mut chosen = None;
+                let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
+                    if let Some(choice) = crate::ui::menu::songs(ui, &song_menu, found) {
+                        chosen = Some((choice, row));
+                    }
+                };
+                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, self.scroll_to.take(), offset, "songs", &mut menu);
                 if let Some((ids, start)) = out.play {
                     self.play_list(ids, start);
                 }
+                if let Some((choice, row)) = chosen {
+                    self.song_choice(ui.ctx(), choice, row);
+                }
             }
+        }
+    }
+
+    /// A browse tab: its groups as cards or a list (Settings' views).
+    fn browse(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
+        use music_backend::settings::View;
+        let tab = self.tab;
+        let view = match tab {
+            Tab::Albums => self.views.albums,
+            Tab::Artists => self.views.artists,
+            Tab::Genres => self.views.genres,
+            _ => self.views.playlists,
+        };
+        let entries = self.model.entries(tab);
+        let empty = self.model.group_empty(tab);
+        let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind: photo_kind(tab), version: self.model.photos().1 };
+        let model = &self.model;
+        // The group as it was when right-clicked: a scan meanwhile may put another at its place.
+        let held = self.menu_group.clone();
+        let mut chosen = None;
+        let mut menu = |ui: &mut egui::Ui, index: usize| {
+            let Some(group) = held.clone().filter(|(i, _)| *i == index).map(|(_, g)| g).or_else(|| model.group_at(tab, index)) else { return };
+            if let Some(choice) = crate::ui::menu::group(ui, &model.group_menu(&group)) {
+                chosen = Some((choice, group));
+            }
+        };
+        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, &mut source, &mut menu);
+        if let Some(index) = out.open {
+            self.model.open_page(tab, index);
+            self.scroll_to = Some(0);
+        }
+        if let Some(index) = out.right_clicked {
+            self.menu_group = self.model.group_at(tab, index).map(|g| (index, g));
+        }
+        if out.new_playlist {
+            let generation = self.model.generation();
+            self.name_dialog = Some(crate::ui::dialogs::NameDialog::new(crate::ui::dialogs::NameFor::New { ids: Vec::new(), generation }));
+        }
+        if let Some((choice, group)) = chosen {
+            self.group_choice(ui.ctx(), choice, group);
+        }
+    }
+
+    /// An open page: its header, then its songs.
+    fn page(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        let (Some((title, subtitle, meta)), Some(picture)) = (self.model.page_lines(), self.model.page_picture()) else { return };
+        let kind = match &self.model.page().map(|p| p.group.clone()) {
+            Some(crate::model::PageGroup::Genre(_)) => music_core::artwork::PhotoKind::Genre,
+            Some(crate::model::PageGroup::Playlist(_)) => music_core::artwork::PhotoKind::Playlist,
+            _ => music_core::artwork::PhotoKind::Artist,
+        };
+        let Some(group) = self.model.page_group() else { return };
+        // An image file dragged over the picture can be dropped there (where the system gives
+        // dropped files: not on Wayland).
+        let dragging = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+        let pointer = ui.ctx().input(|i| i.pointer.latest_pos());
+        let over = |rect: Option<egui::Rect>| rect.zip(pointer).is_some_and(|(r, p)| r.contains(p));
+        let header = crate::ui::page::Header { title: &title, subtitle: subtitle.as_deref(), meta: &meta, picture: &picture, drop_target: dragging && over(self.picture_rect) };
+        let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind, version: self.model.photos().1 };
+        let group_menu = crate::ui::menu::GroupMenu { page: true, ..self.model.group_menu(&group) };
+        let mut chosen = None;
+        let mut menu = |ui: &mut egui::Ui| {
+            if let Some(choice) = crate::ui::menu::group(ui, &group_menu) {
+                chosen = Some(choice);
+            }
+        };
+        let head = crate::ui::page::show(ui, t, &header, &mut source, &mut menu);
+        self.picture_rect = head.picture;
+        if let Some(choice) = chosen {
+            self.group_choice(ui.ctx(), choice, group.clone());
+        }
+        let dropped = ui.ctx().input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(path) = dropped.filter(|_| over(head.picture)) {
+            self.change_photo(ui.ctx(), &group, Some(path));
+        }
+        if head.back {
+            self.model.close_page();
+            return;
+        }
+        let tab = self.tab;
+        let ids = self.model.list(tab).map(|list| list.ids()).unwrap_or_default();
+        if head.play && !ids.is_empty() {
+            self.play_list(ids, 0);
+        } else if head.shuffle && !ids.is_empty() {
+            let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize) % ids.len();
+            self.playback.run(|b| drop(b.set_shuffle(true)));
+            self.play_list(ids, start);
+        }
+        ui.add_space(4.0);
+        let scroll_to = self.scroll_to.take();
+        let song_menu = self.song_menu();
+        let mut chosen = None;
+        let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
+            if let Some(choice) = crate::ui::menu::songs(ui, &song_menu, found) {
+                chosen = Some((choice, row));
+            }
+        };
+        let Some(page) = self.model.page() else { return };
+        let out = match &mut page.songs {
+            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page", &mut menu),
+            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, scroll_to, offset, "page", &mut menu),
+        };
+        if let Some((ids, start)) = out.play {
+            self.play_list(ids, start);
+        }
+        if let Some((choice, row)) = chosen {
+            self.song_choice(ui.ctx(), choice, row);
         }
     }
 
@@ -585,11 +1009,35 @@ impl eframe::App for MusicApp {
     /// repaint: the OS's media controls and the backend's events are kept up there, not in `ui`.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.main.run_pending();
-        self.take_events();
+        self.take_events(ctx);
+        self.take_jobs(ctx);
+        // --dialog: once the playlists are read.
+        if let Some(which) = self.args.dialog.clone() {
+            use crate::ui::dialogs::{ConfirmDialog, NameDialog, NameFor};
+            let first = self.model.add_to_playlist_items().into_iter().nth(1);
+            let generation = self.model.generation();
+            match (which.as_str(), first) {
+                ("new", _) => self.name_dialog = Some(NameDialog::new(NameFor::New { ids: Vec::new(), generation })),
+                ("rename", Some(name)) => self.name_dialog = Some(NameDialog::new(NameFor::Rename(name))),
+                ("delete", Some(name)) => self.confirm = Some(ConfirmDialog::delete(&name)),
+                _ => {}
+            }
+            if self.name_dialog.is_some() || self.confirm.is_some() || which == "new" {
+                self.args.dialog = None;
+            }
+        }
+        // --page: once the library has that group.
+        if let Some(index) = self.args.page
+            && self.model.group_counts(self.tab).1 > index
+        {
+            self.args.page = None;
+            self.model.open_page(self.tab, index);
+        }
         if self.args.play && !self.model.visible().is_empty() {
             self.args.play = false;
-            let (ids, start) = self.model.play_request(0);
-            self.play_list(ids, start);
+            if let Some((ids, start)) = self.model.play_request(0) {
+                self.play_list(ids, start);
+            }
         }
         // The playing song's lyrics, asked for when the song changes.
         let current = self.player.as_ref().and_then(|p| p.current);
@@ -664,6 +1112,7 @@ impl eframe::App for MusicApp {
             self.standard(ui, &tokens, fills, current, offset);
         }
         self.wake_for_next_line(ui.ctx());
+        self.dialogs(ui.ctx(), &tokens);
         self.draw_overlays(ui, &tokens);
     }
 
@@ -717,6 +1166,46 @@ pub fn paths(args: &Args) -> Paths {
     match &args.data {
         Some(dir) => Paths::in_dirs(dir.join("config"), dir.join("cache")),
         None => Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders"),
+    }
+}
+
+/// What an album photo change says (main.js savePhoto, removePhoto); failures get the report
+/// dialog in a later version, a toast for now.
+fn album_photo_message(report: &music_backend::backend::EditReport, done: &str) -> String {
+    use music_backend::view::text::format_count;
+    if !report.failed.is_empty() {
+        "Some songs couldn't be saved".into()
+    } else if report.updated == 0 && done.starts_with("Removed") {
+        "These songs have no photo of their own".into()
+    } else {
+        format!("{done} {}", format_count(report.updated, "song", "songs"))
+    }
+}
+
+/// Where a browse tab's pictures come from: covers, and the tab's kind of photo.
+struct Source<'a> {
+    covers: &'a mut crate::covers::Covers,
+    photos: &'a mut crate::photos::Photos,
+    kind: music_core::artwork::PhotoKind,
+    version: u64,
+}
+
+impl crate::ui::browse::Pictures for Source<'_> {
+    fn cover(&mut self, ctx: &egui::Context, id: music_core::TrackId) -> Option<egui::TextureHandle> {
+        self.covers.get(ctx, id)
+    }
+    fn photo(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
+        self.photos.get(ctx, self.kind, key, self.version)
+    }
+}
+
+/// The kind of photo a tab's groups have (albums have covers only).
+fn photo_kind(tab: Tab) -> music_core::artwork::PhotoKind {
+    use music_core::artwork::PhotoKind;
+    match tab {
+        Tab::Genres => PhotoKind::Genre,
+        Tab::Playlists => PhotoKind::Playlist,
+        _ => PhotoKind::Artist,
     }
 }
 

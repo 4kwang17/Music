@@ -25,9 +25,9 @@ impl Events for ChannelEvents {
 }
 
 /// Whether `event` changes what the window shows now; the others wait for the next frame.
-/// (Settings' counts, photos and playlists aren't on screen yet.)
+/// (Settings' counts aren't on screen yet.)
 fn wakes(event: &Event) -> bool {
-    !matches!(event, Event::LyricsProgress(_) | Event::LyricsFiles(_) | Event::PhotosChanged | Event::PlaylistsChanged)
+    !matches!(event, Event::LyricsProgress(_) | Event::LyricsFiles(_))
 }
 
 /// The backend's events and the window's end of them.

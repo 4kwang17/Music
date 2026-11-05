@@ -20,6 +20,8 @@ pub struct Output {
 pub struct Bar<'a> {
     pub folder: Option<&'a str>,
     pub tab: Tab,
+    /// A page is open (the search is its songs').
+    pub page: bool,
     pub query: &'a str,
     pub status: &'a str,
     /// Put the cursor in the search field (Ctrl/⌘+F).
@@ -29,7 +31,7 @@ pub struct Bar<'a> {
 }
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
-    let Bar { folder, tab, query, status, focus_search, show_tabs } = *bar;
+    let Bar { folder, tab, page, query, status, focus_search, show_tabs } = *bar;
     let mut out = Output::default();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -57,7 +59,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         }
         ui.add_space(12.0);
         let mut text = query.to_string();
-        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab)).desired_width(260.0).margin(egui::vec2(12.0, 6.0));
+        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab, page)).desired_width(260.0).margin(egui::vec2(12.0, 6.0));
         let response = ui.add(field);
         if focus_search {
             response.request_focus();

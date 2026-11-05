@@ -2,12 +2,25 @@
 //! through aliases), the Songs list after search and sort, the selection, and
 //! the status line and empty states (main.js, tracklist.js).
 
-use std::collections::HashSet;
-
 use music_backend::aliases::Alias;
 use music_backend::backend::LibraryDto;
 use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
-use music_backend::view::songs::{SongSearch, SortKey, compare_songs, normalize_query};
+#[cfg(test)]
+use music_backend::view::songs::SortKey;
+
+use std::collections::HashMap;
+
+use crate::songlist::SongList;
+use music_backend::view::groups::{GroupKind, find_group, group_albums, group_artists, group_genres};
+use music_backend::view::naming::AliasNaming;
+use music_backend::view::playlists::playlist_groups;
+use music_backend::view::songs::{group_matches, normalize_query};
+use music_backend::view::text::{format_duration, name_key};
+use music_backend::photos::PhotosDto;
+use music_backend::playlists::PlaylistsDto;
+use music_backend::view::groups::{AlbumGroup, ArtistGroup, GenreGroup};
+use music_backend::view::pictures::PhotoKeys;
+use music_backend::view::playlists::{PlaylistGroup, PlaylistRow};
 use music_backend::view::text::{format_count, format_number};
 use music_core::TrackId;
 
@@ -34,8 +47,107 @@ impl Tab {
     }
 }
 
-/// The search field's placeholder on `tab` (main.js PLACEHOLDERS).
-pub fn placeholder(tab: Tab) -> &'static str {
+/// One group as a browse tab shows it: its name, the line under it and its picture.
+pub struct Entry {
+    pub title: String,
+    /// The line under a card's name.
+    pub details: String,
+    /// The line under a row's name (an album's says its songs too).
+    pub list_details: String,
+    pub picture: music_backend::view::pictures::Picture,
+}
+
+/// What a browse tab's entries were made from: they're made again only when it changes.
+type EntriesKey = (Tab, u64, String);
+
+impl Model {
+    /// `tab`'s groups after its search, as cards and rows show them (browse.js entry, details);
+    /// made once, then reused until the groups, the photos or the search change.
+    pub fn entries(&self, tab: Tab) -> std::rc::Rc<Vec<Entry>> {
+        let key: EntriesKey = (tab, self.groups_version, normalize_query(&self.group_query));
+        let mut cache = self.entries_cache.borrow_mut();
+        if let Some((cached, entries)) = &*cache
+            && *cached == key
+        {
+            return std::rc::Rc::clone(entries);
+        }
+        let entries = std::rc::Rc::new(self.make_entries(tab));
+        *cache = Some((key, std::rc::Rc::clone(&entries)));
+        entries
+    }
+
+    fn make_entries(&self, tab: Tab) -> Vec<Entry> {
+        use music_backend::view::pictures::picture_of;
+        let songs = |n: usize| format_count(n, "song", "songs");
+        let photos = &self.photos;
+        match self.groups(tab) {
+            GroupsView::Albums(groups) => groups
+                .into_iter()
+                .map(|g| Entry {
+                    title: g.title.clone(),
+                    details: g.artist.clone(),
+                    list_details: format!("{}, {}", g.artist, songs(g.track_ids.len())),
+                    picture: picture_of(g, photos),
+                })
+                .collect(),
+            GroupsView::Artists(groups) => groups
+                .into_iter()
+                .map(|g| {
+                    let mut details = songs(g.track_ids.len());
+                    if g.album_count > 0 {
+                        details = format!("{details}, {}", format_count(g.album_count, "album", "albums"));
+                    }
+                    Entry { title: g.name.clone(), list_details: details.clone(), details, picture: picture_of(g, photos) }
+                })
+                .collect(),
+            GroupsView::Genres(groups) => groups.into_iter().map(|g| Entry { title: g.name.clone(), details: songs(g.track_ids.len()), list_details: songs(g.track_ids.len()), picture: picture_of(g, photos) }).collect(),
+            GroupsView::Playlists(groups) => groups
+                .into_iter()
+                .map(|g| {
+                    let details = format!("{}, {}", songs(g.song_count), format_duration(g.duration_ms));
+                    Entry { title: g.name.clone(), list_details: details.clone(), details, picture: picture_of(g, photos) }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// "Playing next: Rain", "Added to queue: 3 songs" (main.js songMenu).
+pub fn queued_message(what: &str, count: usize, title: &str) -> String {
+    if count == 1 { format!("{what}: {title}") } else { format!("{what}: {} songs", format_number(count)) }
+}
+
+impl Model {
+    /// The Add to playlist submenu: New playlist…, then each playlist A–Z (main.js playlistItems).
+    pub fn add_to_playlist_items(&self) -> Vec<String> {
+        std::iter::once("New playlist…".to_string()).chain(self.playlists.iter().map(|p| p.name.clone())).collect()
+    }
+}
+
+/// Alt+↑/↓ on a playlist page: where the rows at `positions` (ascending) go, and their keys
+/// there (selected again after the move); `None` at the ends or when nothing would change.
+pub fn nudge_plan(positions: &[usize], delta: isize, count: usize) -> Option<(usize, Vec<u64>)> {
+    use music_backend::view::playlists::{keeps_order, nudge_target};
+    let to = nudge_target(positions, delta, count)?;
+    (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
+}
+
+/// A tab's noun, one and many (main.js NOUNS).
+fn nouns(tab: Tab) -> (&'static str, &'static str) {
+    match tab {
+        Tab::Albums => ("album", "albums"),
+        Tab::Artists => ("artist", "artists"),
+        Tab::Genres => ("genre", "genres"),
+        Tab::Playlists => ("playlist", "playlists"),
+        Tab::Songs => ("track", "tracks"),
+    }
+}
+
+/// The search field's placeholder on `tab`, or on a page (main.js renderSearch).
+pub fn placeholder(tab: Tab, page: bool) -> &'static str {
+    if page {
+        return "Search these songs";
+    }
     match tab {
         Tab::Songs => "Search songs, artists, albums",
         Tab::Albums => "Search albums",
@@ -44,9 +156,6 @@ pub fn placeholder(tab: Tab) -> &'static str {
         Tab::Playlists => "Search playlists",
     }
 }
-
-/// A song's file: its folder and name (ids change with each scan; files don't).
-type FileKey = (String, String);
 
 /// An empty state: what the list says instead of rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,20 +186,104 @@ pub struct Model {
     index: AliasIndex,
     lang: Lang,
     tracks: Vec<music_backend::backend::TrackDto>,
-    shown: Vec<ShownTrack>,
-    search: SongSearch,
-    query: String,
-    sort: Option<(SortKey, bool)>,
-    /// Every song in the sort's order (library order when unsorted): made again only when the
-    /// sort or the songs change, so a keystroke only filters it.
-    order: Vec<usize>,
-    visible: Vec<usize>,
+    /// The Songs tab's list: every song as shown.
+    songs: SongList<ShownTrack>,
+    /// Songs by id, into the list's rows.
+    by_id: std::collections::HashMap<TrackId, usize>,
     /// The library's scan generation: ids name other songs after a new one.
     generation: u64,
-    selected: HashSet<TrackId>,
-    focus: Option<usize>,
-    anchor: Option<usize>,
     loaded: bool,
+    albums: Vec<AlbumGroup>,
+    artists: Vec<ArtistGroup>,
+    genres: Vec<GenreGroup>,
+    playlists: Vec<PlaylistGroup>,
+    playlists_dto: Option<PlaylistsDto>,
+    photos: PhotoKeys,
+    photo_version: u64,
+    /// The groups tab's search (the Songs tab's is the song list's own).
+    group_query: String,
+    page: Option<OpenPage>,
+    /// A playlist rename on its way: (old, new).
+    renaming: Option<(String, String)>,
+    /// Unreadable playlist files already reported.
+    unreadable_shown: std::collections::HashSet<String>,
+    /// Counts changes to the groups and photos (the browse tab's cached entries).
+    groups_version: u64,
+    entries_cache: std::cell::RefCell<Option<(EntriesKey, std::rc::Rc<Vec<Entry>>)>>,
+}
+
+/// An open page: its group (to find it again after the library changes) and its songs.
+pub struct OpenPage {
+    pub group: PageGroup,
+    pub songs: PageSongs,
+}
+
+/// The group a page shows.
+#[derive(Clone, Debug)]
+pub enum PageGroup {
+    Album(AlbumGroup),
+    Artist(ArtistGroup),
+    Genre(GenreGroup),
+    Playlist(PlaylistGroup),
+}
+
+impl PageGroup {
+    pub fn track_ids(&self) -> &[TrackId] {
+        match self {
+            PageGroup::Album(g) => &g.track_ids,
+            PageGroup::Artist(g) => &g.track_ids,
+            PageGroup::Genre(g) => &g.track_ids,
+            PageGroup::Playlist(g) => &g.track_ids,
+        }
+    }
+
+    /// Its name as shown (an album's title).
+    pub fn title(&self) -> &str {
+        match self {
+            PageGroup::Album(g) => &g.title,
+            PageGroup::Artist(g) => &g.name,
+            PageGroup::Genre(g) => &g.name,
+            PageGroup::Playlist(g) => &g.name,
+        }
+    }
+}
+
+/// A page's songs: an album's, artist's or genre's, or a playlist's entries (songs not found too).
+pub enum PageSongs {
+    Songs(SongList<ShownTrack>),
+    Playlist(SongList<PlaylistRow>),
+}
+
+impl PageSongs {
+    pub fn set_query(&mut self, text: &str) -> bool {
+        match self {
+            PageSongs::Songs(list) => list.set_query(text),
+            PageSongs::Playlist(list) => list.set_query(text),
+        }
+    }
+
+    pub fn query(&self) -> &str {
+        match self {
+            PageSongs::Songs(list) => list.query(),
+            PageSongs::Playlist(list) => list.query(),
+        }
+    }
+
+    /// (shown, total) rows.
+    pub fn counts(&self) -> (usize, usize) {
+        match self {
+            PageSongs::Songs(list) => (list.visible().len(), list.rows().len()),
+            PageSongs::Playlist(list) => (list.visible().len(), list.rows().len()),
+        }
+    }
+}
+
+/// The groups a browse tab shows (after its search).
+pub enum GroupsView<'a> {
+    Albums(Vec<&'a AlbumGroup>),
+    Artists(Vec<&'a ArtistGroup>),
+    Genres(Vec<&'a GenreGroup>),
+    Playlists(Vec<&'a PlaylistGroup>),
 }
 
 impl Model {
@@ -103,28 +296,397 @@ impl Model {
             index: AliasIndex::new(&[]),
             lang: Lang::En,
             tracks: Vec::new(),
-            shown: Vec::new(),
-            search: SongSearch::new::<ShownTrack>(&[]),
-            query: String::new(),
-            sort: None,
-            order: Vec::new(),
-            visible: Vec::new(),
+            songs: SongList::new(),
+            by_id: std::collections::HashMap::new(),
             generation: 0,
-            selected: HashSet::new(),
-            focus: None,
-            anchor: None,
             loaded: false,
+            albums: Vec::new(),
+            artists: Vec::new(),
+            genres: Vec::new(),
+            playlists: Vec::new(),
+            playlists_dto: None,
+            photos: PhotoKeys::default(),
+            photo_version: 0,
+            group_query: String::new(),
+            page: None,
+            renaming: None,
+            unreadable_shown: std::collections::HashSet::new(),
+            groups_version: 0,
+            entries_cache: std::cell::RefCell::new(None),
         }
+    }
+
+    /// The playlists in the music folder (`playlists-changed`).
+    /// Returns the playlists that couldn't be read, each named once (main.js setPlaylists).
+    pub fn set_playlists(&mut self, dto: PlaylistsDto) -> Vec<String> {
+        let new: Vec<String> = dto.unreadable.iter().filter(|name| self.unreadable_shown.insert((*name).clone())).cloned().collect();
+        self.playlists_dto = Some(dto);
+        self.regroup_playlists();
+        self.refind_page(false);
+        new
+    }
+
+    /// Which photos exist (`photos-changed`).
+    pub fn set_photos(&mut self, dto: PhotosDto) {
+        let keys = |names: Vec<String>| names.into_iter().map(|n| name_key(&n)).collect();
+        self.photos = PhotoKeys { artists: keys(dto.artists), genres: keys(dto.genres), playlists: keys(dto.playlists) };
+        self.photo_version = dto.version;
+        self.groups_version += 1;
+    }
+
+    pub fn photos(&self) -> (&PhotoKeys, u64) {
+        (&self.photos, self.photo_version)
+    }
+
+    /// The groups tab's search; true when it changed the search.
+    pub fn set_group_query(&mut self, text: &str) -> bool {
+        let changed = normalize_query(text) != normalize_query(&self.group_query);
+        self.group_query = text.to_string();
+        changed
+    }
+
+    /// Whether a group shows under the groups tab's search: by its shown names, its spellings and their aliases.
+    fn group_shown(&self, shown: &[&str], names: &[String]) -> bool {
+        let words: Vec<&str> = shown.iter().copied().chain(names.iter().map(String::as_str)).collect();
+        group_matches(&self.index, &words, &self.group_query)
+    }
+
+    /// `tab`'s groups after its search (Songs: none).
+    pub fn groups(&self, tab: Tab) -> GroupsView<'_> {
+        match tab {
+            Tab::Albums => GroupsView::Albums(self.albums.iter().filter(|g| self.group_shown(&[&g.title, &g.artist], &g.names)).collect()),
+            Tab::Artists => GroupsView::Artists(self.artists.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
+            Tab::Genres => GroupsView::Genres(self.genres.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
+            Tab::Playlists | Tab::Songs => GroupsView::Playlists(self.playlists.iter().filter(|g| self.group_shown(&[&g.name], &[])).collect()),
+        }
+    }
+
+    /// (shown, total) groups on `tab`.
+    pub fn group_counts(&self, tab: Tab) -> (usize, usize) {
+        let total = match tab {
+            Tab::Albums => self.albums.len(),
+            Tab::Artists => self.artists.len(),
+            Tab::Genres => self.genres.len(),
+            Tab::Playlists | Tab::Songs => self.playlists.len(),
+        };
+        (self.entries(tab).len(), total)
+    }
+
+    /// The status line on a browse tab ("12 albums", "3 of 12 albums").
+    pub fn group_status(&self, tab: Tab) -> String {
+        if self.scanning || !self.loaded {
+            return self.status();
+        }
+        let (one, many) = nouns(tab);
+        let (shown, total) = self.group_counts(tab);
+        let all = format_count(total, one, many);
+        if normalize_query(&self.group_query).is_empty() { all } else { format!("{} of {all}", format_number(shown)) }
+    }
+
+    /// What a browse tab says when it has no groups to show (main.js renderBrowse).
+    pub fn group_empty(&self, tab: Tab) -> String {
+        if !normalize_query(&self.group_query).is_empty() {
+            format!("Nothing matches “{}”.", self.group_query.trim())
+        } else if tab == Tab::Playlists {
+            "No playlists yet. Right-click songs and choose Add to playlist.".into()
+        } else {
+            format!("No {} yet. They appear here once your music folder has songs.", nouns(tab).1)
+        }
+    }
+
+    /// Open the page of `tab`'s group at `index` among those shown.
+    pub fn open_page(&mut self, tab: Tab, index: usize) {
+        let group = match self.groups(tab) {
+            GroupsView::Albums(g) => g.get(index).map(|g| PageGroup::Album((*g).clone())),
+            GroupsView::Artists(g) => g.get(index).map(|g| PageGroup::Artist((*g).clone())),
+            GroupsView::Genres(g) => g.get(index).map(|g| PageGroup::Genre((*g).clone())),
+            GroupsView::Playlists(g) => g.get(index).map(|g| PageGroup::Playlist((*g).clone())),
+        };
+        let Some(group) = group else { return };
+        // A page opens unsearched, and leaves the tab's search behind (main.js openPage).
+        self.group_query.clear();
+        let songs = match &group {
+            PageGroup::Playlist(g) => {
+                let mut list = SongList::new();
+                list.set_rows(g.rows.clone(), true, false);
+                PageSongs::Playlist(list)
+            }
+            _ => {
+                let mut list = SongList::new();
+                list.set_rows(self.songs_of(&group), false, false);
+                PageSongs::Songs(list)
+            }
+        };
+        self.page = Some(OpenPage { group, songs });
+    }
+
+    /// An album's, artist's or genre's songs as shown.
+    fn songs_of(&self, group: &PageGroup) -> Vec<ShownTrack> {
+        let ids: &[TrackId] = match group {
+            PageGroup::Album(g) => &g.track_ids,
+            PageGroup::Artist(g) => &g.track_ids,
+            PageGroup::Genre(g) => &g.track_ids,
+            PageGroup::Playlist(g) => &g.track_ids,
+        };
+        ids.iter().filter_map(|&id| self.track(id).cloned()).collect()
+    }
+
+    pub fn close_page(&mut self) {
+        self.page = None;
+    }
+
+    pub fn page(&mut self) -> Option<&mut OpenPage> {
+        self.page.as_mut()
+    }
+
+    pub fn page_open(&self) -> bool {
+        self.page.is_some()
+    }
+
+    /// The page's title, the line under it (an album's artist) and its counts ("12 songs, 52 min").
+    pub fn page_lines(&self) -> Option<(String, Option<String>, String)> {
+        let page = self.page.as_ref()?;
+        let (count, duration): (usize, u64) = match &page.songs {
+            PageSongs::Songs(list) => (list.rows().len(), list.rows().iter().map(|t| t.track.duration_ms.unwrap_or(0)).sum()),
+            PageSongs::Playlist(list) => (list.rows().len(), list.rows().iter().map(|r| r.duration_ms.unwrap_or(0)).sum()),
+        };
+        let (title, subtitle, counts) = match &page.group {
+            PageGroup::Album(g) => (g.title.clone(), Some(g.artist.clone()), format_count(count, "song", "songs")),
+            PageGroup::Artist(g) => {
+                let mut counts = format_count(count, "song", "songs");
+                if g.album_count > 0 {
+                    counts = format!("{counts}, {}", format_count(g.album_count, "album", "albums"));
+                }
+                (g.name.clone(), None, counts)
+            }
+            PageGroup::Genre(g) => (g.name.clone(), None, format_count(count, "song", "songs")),
+            PageGroup::Playlist(g) => (g.name.clone(), None, format_count(count, "song", "songs")),
+        };
+        Some((title, subtitle, format!("{counts}, {}", format_duration(duration))))
+    }
+
+    /// The search field's text where the person is: a page's, the Songs tab's, or a browse tab's.
+    pub fn search_text(&self, tab: Tab) -> &str {
+        match (&self.page, tab) {
+            (Some(page), _) => page.songs.query(),
+            (None, Tab::Songs) => self.songs.query(),
+            (None, _) => &self.group_query,
+        }
+    }
+
+    /// Search where the person is; true when it changed the search.
+    pub fn search(&mut self, tab: Tab, text: &str) -> bool {
+        match (&mut self.page, tab) {
+            (Some(page), _) => page.songs.set_query(text),
+            (None, Tab::Songs) => self.songs.set_query(text),
+            (None, _) => self.set_group_query(text),
+        }
+    }
+
+    /// The list the keyboard works on: the open page's, or the Songs tab's (none on a browse tab).
+    pub fn list(&mut self, tab: Tab) -> Option<&mut dyn crate::songlist::ActiveList> {
+        match (&mut self.page, tab) {
+            (Some(page), _) => Some(match &mut page.songs {
+                PageSongs::Songs(list) => list,
+                PageSongs::Playlist(list) => list,
+            }),
+            (None, Tab::Songs) => Some(&mut self.songs),
+            (None, _) => None,
+        }
+    }
+
+    /// Up next's heading for songs played from where the person is (main.js pageLabel, searchLabel).
+    pub fn play_label(&self, tab: Tab) -> String {
+        match (&self.page, self.page_lines()) {
+            (Some(_), Some((title, _, _))) => format!("Next from {title}"),
+            _ => crate::nowplaying::context_label(self.search_text(tab)),
+        }
+    }
+
+    /// The open page's picture.
+    pub fn page_picture(&self) -> Option<music_backend::view::pictures::Picture> {
+        use music_backend::view::pictures::picture_of;
+        let page = self.page.as_ref()?;
+        Some(match &page.group {
+            PageGroup::Album(g) => picture_of(g, &self.photos),
+            PageGroup::Artist(g) => picture_of(g, &self.photos),
+            PageGroup::Genre(g) => picture_of(g, &self.photos),
+            PageGroup::Playlist(g) => picture_of(g, &self.photos),
+        })
+    }
+
+    /// The open playlist page: its name, revision, the selected entries' places, and whether rows can move.
+    pub fn playlist_page(&self) -> Option<(String, u64, Vec<usize>, bool)> {
+        let page = self.page.as_ref()?;
+        let (PageGroup::Playlist(group), PageSongs::Playlist(list)) = (&page.group, &page.songs) else { return None };
+        let mut keys: Vec<usize> = list.selected_keys().into_iter().map(|k| k as usize).collect();
+        keys.sort_unstable();
+        Some((group.name.clone(), group.revision, keys, list.movable()))
+    }
+
+    /// Select these entries on the playlist page named `name` (moved rows at their new places).
+    pub fn select_in_playlist(&mut self, name: &str, keys: &[u64]) -> Option<usize> {
+        let page = self.page.as_mut()?;
+        let (PageGroup::Playlist(group), PageSongs::Playlist(list)) = (&page.group, &mut page.songs) else { return None };
+        if group.name != name {
+            return None;
+        }
+        list.select_keys(keys);
+        list.focus()
+    }
+
+    /// `tab`'s group at `index` among those shown.
+    pub fn group_at(&self, tab: Tab, index: usize) -> Option<PageGroup> {
+        match self.groups(tab) {
+            GroupsView::Albums(g) => g.get(index).map(|g| PageGroup::Album((*g).clone())),
+            GroupsView::Artists(g) => g.get(index).map(|g| PageGroup::Artist((*g).clone())),
+            GroupsView::Genres(g) => g.get(index).map(|g| PageGroup::Genre((*g).clone())),
+            GroupsView::Playlists(g) => g.get(index).map(|g| PageGroup::Playlist((*g).clone())),
+        }
+    }
+
+    /// A group's menu: off what can't apply.
+    pub fn group_menu(&self, group: &PageGroup) -> crate::ui::menu::GroupMenu {
+        use music_backend::view::pictures::picture_of;
+        let own_photo = match group {
+            PageGroup::Album(_) => true,
+            PageGroup::Artist(g) => picture_of(g, &self.photos).photo.is_some(),
+            PageGroup::Genre(g) => picture_of(g, &self.photos).photo.is_some(),
+            PageGroup::Playlist(g) => picture_of(g, &self.photos).photo.is_some(),
+        };
+        let playlists = self.add_to_playlist_items().into_iter().skip(1).collect();
+        crate::ui::menu::GroupMenu { empty: group.track_ids().is_empty(), own_photo, playlist: matches!(group, PageGroup::Playlist(_)), playlists, page: false }
+    }
+
+    /// Whose photo, for set_photo and remove_photo (main.js photoTarget): an album's songs as of
+    /// scan `generation`; a merged group's photo is under `name`, else the spelling whose photo
+    /// shows, else its first.
+    pub fn photo_target(&self, group: &PageGroup, generation: u64, name: Option<&str>) -> music_backend::photos::PhotoTarget {
+        use music_backend::photos::PhotoTarget;
+        let named = |names: &[String], own: &str| name.map(str::to_string).or_else(|| self.photo_names(group).into_iter().next()).or_else(|| names.first().cloned()).unwrap_or_else(|| own.to_string());
+        match group {
+            PageGroup::Album(g) => PhotoTarget::Album { track_ids: g.track_ids.clone(), generation },
+            PageGroup::Artist(g) => PhotoTarget::Artist { name: named(&g.names, &g.name) },
+            PageGroup::Genre(g) => PhotoTarget::Genre { name: named(&g.names, &g.name) },
+            PageGroup::Playlist(g) => PhotoTarget::Playlist { name: named(&[], &g.name) },
+        }
+    }
+
+    /// The spellings of a group that have a photo (all of them go when it's removed).
+    pub fn photo_names(&self, group: &PageGroup) -> Vec<String> {
+        use music_backend::view::pictures::photo_names;
+        match group {
+            PageGroup::Album(_) => Vec::new(),
+            PageGroup::Artist(g) => photo_names(g, &self.photos),
+            PageGroup::Genre(g) => photo_names(g, &self.photos),
+            PageGroup::Playlist(g) => photo_names(g, &self.photos),
+        }
+    }
+
+    /// The open page's group.
+    pub fn page_group(&self) -> Option<PageGroup> {
+        self.page.as_ref().map(|p| p.group.clone())
+    }
+
+    /// Whether the open page is the playlist `name`.
+    pub fn page_is_playlist(&self, name: &str) -> bool {
+        matches!(&self.page, Some(OpenPage { group: PageGroup::Playlist(g), .. }) if g.name == name)
+    }
+
+    /// A rename of the playlist `old` to `new` is on its way: its open page follows it, whichever
+    /// comes first, the playlists changing or the rename's answer (main.js renamePlaylist).
+    pub fn follow_rename(&mut self, old: &str, new: &str) {
+        if let Some(OpenPage { group: PageGroup::Playlist(g), .. }) = &mut self.page
+            && g.name == old
+        {
+            g.name = new.to_string();
+            g.key = name_key(new);
+        }
+        self.renaming = Some((old.to_string(), new.to_string()));
+    }
+
+    /// The rename's answer came: the playlists from now on have the name it left.
+    pub fn rename_done(&mut self) {
+        self.renaming = None;
+    }
+
+    /// The scanning flag (Edit… is off while a scan runs).
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
+
+    /// The status line where the person is.
+    pub fn status_line(&self, tab: Tab) -> String {
+        match (&self.page, tab) {
+            (Some(_), _) => self.page_status(),
+            (None, Tab::Songs) => self.status(),
+            (None, _) => self.group_status(tab),
+        }
+    }
+
+    /// The status line on a page ("2 songs", "1 of 2 songs"; main.js renderStatus).
+    pub fn page_status(&self) -> String {
+        if self.scanning {
+            return self.status();
+        }
+        let Some(page) = &self.page else { return String::new() };
+        let (shown, total) = page.songs.counts();
+        let all = format_count(total, "song", "songs");
+        if normalize_query(page.songs.query()).is_empty() { all } else { format!("{} of {all}", format_number(shown)) }
+    }
+
+    /// Build the groups again (the songs, aliases, language or playlists changed), and keep the
+    /// open page on its group, or close it when the group is gone (main.js refreshPage).
+    fn regroup(&mut self, renumbered: bool) {
+        let naming = AliasNaming { index: &self.index, lang: self.lang };
+        self.albums = group_albums(&self.tracks, &naming);
+        self.artists = group_artists(&self.tracks, &naming);
+        self.genres = group_genres(&self.tracks, &naming);
+        self.regroup_playlists();
+        self.refind_page(renumbered);
+    }
+
+    /// The playlists' groups again (the playlists, songs, aliases or language changed).
+    fn regroup_playlists(&mut self) {
+        let shown: HashMap<TrackId, ShownTrack> = self.songs.rows().iter().map(|t| (t.track.id, t.clone())).collect();
+        self.playlists = self.playlists_dto.as_ref().map(|dto| playlist_groups(dto, &shown)).unwrap_or_default();
+        self.groups_version += 1;
+    }
+
+    /// The open page's group in the groups made anew, or the page closes (main.js refreshPage).
+    fn refind_page(&mut self, renumbered: bool) {
+        let Some(page) = self.page.take() else { return };
+        let found = match &page.group {
+            PageGroup::Album(g) => find_group(GroupKind::Albums, g, &self.albums).map(|i| PageGroup::Album(self.albums[i].clone())),
+            PageGroup::Artist(g) => find_group(GroupKind::Artists, g, &self.artists).map(|i| PageGroup::Artist(self.artists[i].clone())),
+            PageGroup::Genre(g) => find_group(GroupKind::Genres, g, &self.genres).map(|i| PageGroup::Genre(self.genres[i].clone())),
+            PageGroup::Playlist(g) => {
+                // A rename on its way: the page has the new name; until the playlists say so, it's under the old one.
+                let old = self.renaming.as_ref().filter(|(_, new)| *new == g.name).map(|(old, _)| PlaylistGroup { name: old.clone(), ..g.clone() });
+                find_group(GroupKind::Playlists, g, &self.playlists)
+                    .or_else(|| old.and_then(|old| find_group(GroupKind::Playlists, &old, &self.playlists)))
+                    .map(|i| PageGroup::Playlist(self.playlists[i].clone()))
+            }
+        };
+        let Some(group) = found else { return };
+        let mut songs = page.songs;
+        match (&mut songs, &group) {
+            (PageSongs::Playlist(list), PageGroup::Playlist(g)) => {
+                list.set_rows(g.rows.clone(), true, false);
+                // Rows are places in the playlist: when it changed, the same places may be other songs.
+                if !matches!(&page.group, PageGroup::Playlist(old) if old.revision == g.revision) {
+                    list.clear_selection();
+                }
+            }
+            (PageSongs::Songs(list), _) => list.set_rows(self.songs_of(&group), false, renumbered),
+            _ => return,
+        }
+        self.page = Some(OpenPage { group, songs });
     }
 
     pub fn set_library(&mut self, lib: LibraryDto) {
         // A new scan numbers the songs anew: the selection follows the files, not the ids.
         let renumbered = self.loaded && lib.generation != self.generation;
-        let kept = renumbered.then(|| self.selection_files());
-        if renumbered {
-            self.focus = None;
-            self.anchor = None;
-        }
         self.generation = lib.generation;
         self.root = lib.root;
         self.root_name = lib.root_name;
@@ -134,29 +696,7 @@ impl Model {
         }
         self.tracks = lib.tracks;
         self.loaded = true;
-        self.reshow();
-        if let Some((selected, focus, anchor)) = kept {
-            self.restore_selection(&selected, focus, anchor);
-        }
-    }
-
-    /// The selected songs, the focused one and the anchor, by file (folder and name).
-    fn selection_files(&self) -> (Vec<FileKey>, Option<FileKey>, Option<FileKey>) {
-        let file_of = |id: TrackId| self.track(id).map(|t| (t.track.folder.clone(), t.track.file.clone()));
-        let selected = self.selected.iter().filter_map(|&id| file_of(id)).collect();
-        let at = |row: Option<usize>| row.and_then(|r| self.id_at(r)).and_then(file_of);
-        (selected, at(self.focus), at(self.anchor))
-    }
-
-    /// Select these files' songs again after a rescan.
-    fn restore_selection(&mut self, selected: &[FileKey], focus: Option<FileKey>, anchor: Option<FileKey>) {
-        let by_file: std::collections::HashMap<(&str, &str), TrackId> =
-            self.shown.iter().map(|t| ((t.track.folder.as_str(), t.track.file.as_str()), t.track.id)).collect();
-        let id_of = |file: &(String, String)| by_file.get(&(file.0.as_str(), file.1.as_str())).copied();
-        let visible: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
-        self.selected = selected.iter().filter_map(id_of).filter(|id| visible.contains(id)).collect();
-        self.focus = focus.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
-        self.anchor = anchor.as_ref().and_then(id_of).and_then(|id| self.row_of(id));
+        self.reshow(renumbered);
     }
 
     /// A scan's progress (`library-scan`).
@@ -167,167 +707,94 @@ impl Model {
 
     pub fn set_aliases(&mut self, rows: Vec<Alias>) {
         self.index = AliasIndex::new(&rows);
-        self.reshow();
+        self.reshow(false);
     }
 
     pub fn set_language(&mut self, lang: Lang) {
         self.lang = lang;
-        self.reshow();
+        self.reshow(false);
     }
 
     /// The songs as shown and their search text, made again after the library, aliases or language change.
-    fn reshow(&mut self) {
-        self.shown = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
-        self.search = SongSearch::new(&self.shown);
-        self.resort();
+    fn reshow(&mut self, renumbered: bool) {
+        let shown: Vec<ShownTrack> = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
+        self.by_id = shown.iter().enumerate().map(|(i, t)| (t.track.id, i)).collect();
+        self.songs.set_rows(shown, false, renumbered);
+        self.regroup(renumbered);
     }
 
-    /// The order every song sorts in, then the visible rows.
-    fn resort(&mut self) {
-        let mut order: Vec<usize> = (0..self.shown.len()).collect();
-        if let Some((key, ascending)) = self.sort {
-            let shown = &self.shown;
-            order.sort_by(|&a, &b| compare_songs(&shown[a], &shown[b], key, ascending));
-        }
-        self.order = order;
-        self.rebuild();
+    /// The scan generation the ids come from.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
-    /// The visible rows after search and sort; hidden songs leave the selection, focus follows its song.
-    fn rebuild(&mut self) {
-        let focused = self.focus.and_then(|row| self.id_at(row));
-        let anchored = self.anchor.and_then(|row| self.id_at(row));
-        // Filtering keeps the sorted order, so a keystroke never sorts.
-        let mut matches = vec![false; self.shown.len()];
-        for i in self.search.filter(&self.query) {
-            matches[i] = true;
-        }
-        self.visible = self.order.iter().copied().filter(|&i| matches[i]).collect();
-        let ids: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
-        self.selected.retain(|id| ids.contains(id));
-        self.focus = focused.and_then(|id| self.row_of(id));
-        self.anchor = anchored.and_then(|id| self.row_of(id));
+    /// The Songs tab's list.
+    pub fn songs(&mut self) -> &mut SongList<ShownTrack> {
+        &mut self.songs
     }
 
-    fn id_at(&self, row: usize) -> Option<TrackId> {
-        self.visible.get(row).map(|&i| self.shown[i].track.id)
-    }
-
-    fn row_of(&self, id: TrackId) -> Option<usize> {
-        self.visible.iter().position(|&i| self.shown[i].track.id == id)
-    }
-
+    #[cfg(test)]
     /// The search field's text; true when it changed the search (not just how it's written).
     pub fn set_query(&mut self, text: &str) -> bool {
-        let changed = normalize_query(text) != normalize_query(&self.query);
-        self.query = text.to_string();
-        if changed {
-            self.rebuild();
-        }
-        changed
+        self.songs.set_query(text)
     }
 
     pub fn query(&self) -> &str {
-        &self.query
+        self.songs.query()
     }
 
     pub fn shown(&self) -> &[ShownTrack] {
-        &self.shown
+        self.songs.rows()
     }
 
     /// The rows after search and sort, as indexes into [`Model::shown`].
     pub fn visible(&self) -> &[usize] {
-        &self.visible
+        self.songs.visible()
     }
 
-    /// No sort → ascending → descending → no sort (a third click turns sorting off).
+    #[cfg(test)]
     pub fn click_header(&mut self, key: SortKey) {
-        self.sort = match self.sort {
-            Some((k, true)) if k == key => Some((key, false)),
-            Some((k, false)) if k == key => None,
-            _ => Some((key, true)),
-        };
-        self.resort();
+        self.songs.click_header(key);
     }
 
+    #[cfg(test)]
     pub fn sort(&self) -> Option<(SortKey, bool)> {
-        self.sort
+        self.songs.sort()
     }
 
-    /// A click on visible row `row`: alone, Ctrl/⌘ toggles it, Shift selects from the anchor.
+    #[cfg(test)]
     pub fn click_row(&mut self, row: usize, ctrl: bool, shift: bool) {
-        let Some(id) = self.id_at(row) else { return };
-        if shift {
-            self.select_range(self.anchor.unwrap_or(row), row, ctrl);
-        } else if ctrl {
-            if !self.selected.remove(&id) {
-                self.selected.insert(id);
-            }
-            self.anchor = Some(row);
-        } else {
-            self.selected = HashSet::from([id]);
-            self.anchor = Some(row);
-        }
-        self.focus = Some(row);
+        self.songs.click_row(row, ctrl, shift);
     }
 
-    /// The rows from `from` to `to` selected (added to the selection with `keep`).
-    fn select_range(&mut self, from: usize, to: usize, keep: bool) {
-        if !keep {
-            self.selected.clear();
-        }
-        for row in from.min(to)..=from.max(to) {
-            if let Some(id) = self.id_at(row) {
-                self.selected.insert(id);
-            }
-        }
-    }
-
+    #[cfg(test)]
     pub fn select_all(&mut self) {
-        self.selected = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
+        self.songs.select_all();
     }
 
-    /// ↑/↓ (`extend`: with Shift).
+    #[cfg(test)]
     pub fn move_focus(&mut self, delta: isize, extend: bool) {
-        if self.visible.is_empty() {
-            return;
-        }
-        let last = self.visible.len() as isize - 1;
-        let row = match self.focus {
-            Some(focus) => (focus as isize + delta).clamp(0, last) as usize,
-            None if delta < 0 => last as usize,
-            None => 0,
-        };
-        if extend {
-            self.select_range(self.anchor.unwrap_or(row), row, false);
-        } else {
-            self.selected = self.id_at(row).into_iter().collect();
-            self.anchor = Some(row);
-        }
-        self.focus = Some(row);
+        self.songs.move_focus(delta, extend);
     }
 
-    pub fn is_selected(&self, row: usize) -> bool {
-        self.id_at(row).is_some_and(|id| self.selected.contains(&id))
-    }
-
-    #[allow(dead_code)] // the songs' menu (phase 4)
+    #[cfg(test)]
     pub fn selected_ids(&self) -> Vec<TrackId> {
-        self.visible.iter().map(|&i| self.shown[i].track.id).filter(|id| self.selected.contains(id)).collect()
+        self.songs.selected_ids()
     }
 
+    #[cfg(test)]
     pub fn focus(&self) -> Option<usize> {
-        self.focus
+        self.songs.focus()
     }
 
-    /// Playing visible row `row`: the list as shown, and where in it to start.
-    pub fn play_request(&self, row: usize) -> (Vec<TrackId>, usize) {
-        (self.visible.iter().map(|&i| self.shown[i].track.id).collect(), row)
+    /// Playing visible row `row`: the list as shown, and where to start.
+    pub fn play_request(&self, row: usize) -> Option<(Vec<TrackId>, usize)> {
+        self.songs.play_request(row)
     }
 
     /// Whether a search hides songs.
     fn filtered(&self) -> bool {
-        !normalize_query(&self.query).is_empty()
+        self.songs.filtered()
     }
 
     /// The status line on the Songs tab (main.js renderStatus).
@@ -341,8 +808,8 @@ impl Model {
         if !self.loaded {
             return String::new();
         }
-        let total = format_count(self.shown.len(), "track", "tracks");
-        if self.filtered() { format!("{} of {total}", format_number(self.visible.len())) } else { total }
+        let total = format_count(self.shown().len(), "track", "tracks");
+        if self.filtered() { format!("{} of {total}", format_number(self.visible().len())) } else { total }
     }
 
     /// What the Songs list says instead of rows, if anything (main.js renderEmpty).
@@ -351,15 +818,15 @@ impl Model {
         let empty = |title: &str, text: String, action: Option<&str>| Some(Empty { title: title.into(), text, action: action.map(Into::into) });
         if !self.loaded {
             None
-        } else if self.scanning && self.shown.is_empty() {
+        } else if self.scanning && self.shown().is_empty() {
             empty("Scanning your music", "This can take a minute the first time.".into(), None)
         } else if self.root.is_none() {
             empty("Choose your music folder", format!("Music Player plays {FORMATS} files from a folder on this computer."), Some("Choose folder"))
-        } else if self.shown.is_empty() {
+        } else if self.shown().is_empty() {
             let folder = self.root_name.as_deref().unwrap_or_default();
             empty("No music in this folder", format!("Music Player looks for {FORMATS} files in {folder} and its subfolders."), Some("Choose another folder"))
-        } else if self.visible.is_empty() && self.filtered() {
-            empty("No matches", format!("Nothing in your library matches “{}”.", self.query.trim()), Some("Clear search"))
+        } else if self.visible().is_empty() && self.filtered() {
+            empty("No matches", format!("Nothing in your library matches “{}”.", self.query().trim()), Some("Clear search"))
         } else {
             None
         }
@@ -367,7 +834,7 @@ impl Model {
 
     /// The player bar's words for `current` (the playing song), or the reason nothing can play.
     pub fn player_line(&self, current: Option<TrackId>, audio_error: Option<&str>) -> PlayerLine {
-        let song = current.and_then(|id| self.shown.iter().find(|t| t.track.id == id));
+        let song = current.and_then(|id| self.track(id));
         PlayerLine {
             title: song.map(|t| t.title.clone()).unwrap_or_default(),
             artist: song.and_then(|t| t.artist.clone()).unwrap_or_default(),
@@ -377,7 +844,7 @@ impl Model {
 
     /// A song as shown, by its id.
     pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
-        self.shown.iter().find(|t| t.track.id == id)
+        self.by_id.get(&id).map(|&i| &self.songs.rows()[i])
     }
 }
 
@@ -502,7 +969,7 @@ mod tests {
     fn play_request_is_the_list_as_shown() {
         let mut m = three();
         m.click_header(SortKey::Title);
-        assert_eq!(m.play_request(1), (vec![2, 1, 0], 1));
+        assert_eq!(m.play_request(1), Some((vec![2, 1, 0], 1)));
     }
 
     #[test]
@@ -548,11 +1015,12 @@ mod tests {
 
     #[test]
     fn placeholders_match_the_web_ui() {
-        assert_eq!(placeholder(Tab::Songs), "Search songs, artists, albums");
-        assert_eq!(placeholder(Tab::Albums), "Search albums");
-        assert_eq!(placeholder(Tab::Artists), "Search artists");
-        assert_eq!(placeholder(Tab::Genres), "Search genres");
-        assert_eq!(placeholder(Tab::Playlists), "Search playlists");
+        assert_eq!(placeholder(Tab::Songs, false), "Search songs, artists, albums");
+        assert_eq!(placeholder(Tab::Albums, false), "Search albums");
+        assert_eq!(placeholder(Tab::Artists, false), "Search artists");
+        assert_eq!(placeholder(Tab::Genres, false), "Search genres");
+        assert_eq!(placeholder(Tab::Playlists, false), "Search playlists");
+        assert_eq!(placeholder(Tab::Albums, true), "Search these songs");
     }
 
     #[test]
@@ -621,5 +1089,220 @@ mod tests {
         assert!(m.set_query("rain"));
         assert!(!m.set_query("  RAIN "), "the same search, written differently");
         assert!(m.set_query(""));
+    }
+
+    fn albums_library() -> Model {
+        let mut tracks = vec![
+            TrackDto { album: Some("Elma".into()), duration_ms: Some(120_000), ..track(0, "Rain", Some("Yorushika")) },
+            TrackDto { album: Some("Elma".into()), duration_ms: Some(180_000), ..track(1, "Ame", Some("Yorushika")) },
+            TrackDto { album: Some("Bootleg".into()), ..track(2, "Lemon", Some("Kenshi Yonezu")) },
+        ];
+        tracks[2].genre = Some("J-Pop".into());
+        model(tracks)
+    }
+
+    fn names(view: GroupsView) -> Vec<String> {
+        match view {
+            GroupsView::Albums(g) => g.iter().map(|a| a.title.clone()).collect(),
+            GroupsView::Artists(g) => g.iter().map(|a| a.name.clone()).collect(),
+            GroupsView::Genres(g) => g.iter().map(|a| a.name.clone()).collect(),
+            GroupsView::Playlists(g) => g.iter().map(|a| a.name.clone()).collect(),
+        }
+    }
+
+    #[test]
+    fn groups_follow_the_search() {
+        let mut m = albums_library();
+        assert_eq!(names(m.groups(Tab::Albums)), ["Bootleg", "Elma"], "by artist: Kenshi Yonezu before Yorushika");
+        assert_eq!(names(m.groups(Tab::Artists)), ["Kenshi Yonezu", "Yorushika"]);
+        assert_eq!(names(m.groups(Tab::Genres)), ["J-Pop", "No genre"]);
+        assert!(m.set_group_query("yoru"));
+        assert_eq!(names(m.groups(Tab::Albums)), ["Elma"], "an album by its artist");
+        assert_eq!(names(m.groups(Tab::Artists)), ["Yorushika"]);
+    }
+
+    #[test]
+    fn the_status_counts_groups() {
+        let mut m = albums_library();
+        assert_eq!(m.group_status(Tab::Albums), "2 albums");
+        assert_eq!(m.group_status(Tab::Genres), "2 genres");
+        m.set_group_query("elma");
+        assert_eq!(m.group_status(Tab::Albums), "1 of 2 albums");
+        assert_eq!(m.group_empty(Tab::Artists), "Nothing matches “elma”.");
+        m.set_group_query("");
+        assert_eq!(m.group_empty(Tab::Playlists), "No playlists yet. Right-click songs and choose Add to playlist.");
+        assert_eq!(Model::new().group_empty(Tab::Albums), "No albums yet. They appear here once your music folder has songs.");
+    }
+
+    #[test]
+    fn page_lines_read_as_in_the_web_ui() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1);
+        assert_eq!(m.page_lines(), Some(("Elma".into(), Some("Yorushika".into()), "2 songs, 5 min".into())));
+        m.open_page(Tab::Artists, 1);
+        assert_eq!(m.page_lines(), Some(("Yorushika".into(), None, "2 songs, 1 album, 5 min".into())));
+    }
+
+    #[test]
+    fn a_page_counts_its_songs() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1);
+        assert_eq!(m.page_status(), "2 songs");
+        m.page().unwrap().songs.set_query("rain");
+        assert_eq!(m.page_status(), "1 of 2 songs");
+    }
+
+    #[test]
+    fn an_open_page_follows_its_group_after_a_rescan() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1); // Elma
+        // A rescan adds a song first: every id moves on by one.
+        let renumbered = vec![
+            track(0, "New", None),
+            TrackDto { album: Some("Elma".into()), ..track(1, "Rain", Some("Yorushika")) },
+            TrackDto { album: Some("Elma".into()), ..track(2, "Ame", Some("Yorushika")) },
+            TrackDto { album: Some("Bootleg".into()), ..track(3, "Lemon", Some("Kenshi Yonezu")) },
+        ];
+        m.set_library(LibraryDto { generation: 2, ..library(renumbered) });
+        let page = m.page().expect("still open");
+        let PageSongs::Songs(list) = &page.songs else { panic!("an album's songs") };
+        let ids: Vec<u32> = list.visible().iter().map(|&i| list.rows()[i].track.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|&id| id == 1 || id == 2), "Elma's songs under their new ids: {ids:?}");
+    }
+
+    #[test]
+    fn a_page_whose_group_is_gone_closes() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 0); // Bootleg
+        m.set_library(LibraryDto { generation: 2, ..library(vec![track(0, "Rain", Some("Yorushika"))]) });
+        assert!(!m.page_open());
+    }
+
+    #[test]
+    fn card_lines_read_as_in_the_web_ui() {
+        let m = albums_library();
+        let details = |tab, list: bool| m.entries(tab).iter().map(|e| (e.title.clone(), if list { e.list_details.clone() } else { e.details.clone() })).collect::<Vec<_>>();
+        assert_eq!(details(Tab::Albums, false)[1], ("Elma".into(), "Yorushika".into()));
+        assert_eq!(details(Tab::Albums, true)[1], ("Elma".into(), "Yorushika, 2 songs".into()));
+        assert_eq!(details(Tab::Artists, false)[1], ("Yorushika".into(), "2 songs, 1 album".into()));
+        assert_eq!(details(Tab::Genres, false)[1], ("No genre".into(), "2 songs".into()));
+        let artist = &m.entries(Tab::Artists)[1];
+        assert!(artist.picture.round, "artists are round");
+    }
+
+    #[test]
+    fn browse_entries_are_made_once_until_something_changes() {
+        use std::rc::Rc;
+        let mut m = albums_library();
+        let first = m.entries(Tab::Albums);
+        assert!(Rc::ptr_eq(&first, &m.entries(Tab::Albums)), "the next frame reuses them");
+        m.set_group_query("elma");
+        let searched = m.entries(Tab::Albums);
+        assert_eq!(searched.len(), 1);
+        m.set_group_query("");
+        assert_eq!(m.entries(Tab::Artists).len(), 2);
+        m.set_photos(PhotosDto { version: 7, artists: vec!["yorushika".into()], genres: vec![], playlists: vec![] });
+        let artists = m.entries(Tab::Artists);
+        let yorushika = artists.iter().find(|e| e.title == "Yorushika").expect("listed");
+        assert_eq!(yorushika.picture.photo.as_deref(), Some("yorushika"), "a new photo shows");
+        assert_eq!(m.entries(Tab::Playlists).len(), 0);
+        m.set_playlists(road_trip(1, &[0]));
+        assert_eq!(m.entries(Tab::Playlists).len(), 1, "a new playlist shows");
+    }
+
+    #[test]
+    fn queue_toasts_name_one_song_or_count_them() {
+        assert_eq!(queued_message("Playing next", 1, "Rain"), "Playing next: Rain");
+        assert_eq!(queued_message("Added to queue", 1200, "Rain"), "Added to queue: 1,200 songs");
+    }
+
+    #[test]
+    fn the_add_to_playlist_menu_lists_new_then_playlists_a_to_z() {
+        use music_backend::playlists::PlaylistDto;
+        let mut m = albums_library();
+        assert_eq!(m.add_to_playlist_items(), ["New playlist…"]);
+        let playlist = |name: &str| PlaylistDto { name: name.into(), revision: 1, entries: vec![] };
+        // The backend lists playlists A–Z, case aside (backend/src/playlists.rs); the menu keeps that.
+        m.set_playlists(PlaylistsDto { playlists: vec![playlist("ambient"), playlist("Jazz"), playlist("Rock")], unreadable: vec![] });
+        assert_eq!(m.add_to_playlist_items(), ["New playlist…", "ambient", "Jazz", "Rock"]);
+    }
+
+    fn road_trip(revision: u64, ids: &[TrackId]) -> PlaylistsDto {
+        use music_backend::playlists::{EntryDto, PlaylistDto};
+        let entries = ids.iter().map(|&id| EntryDto { track_id: Some(id), label: String::new(), duration_ms: None }).collect();
+        PlaylistsDto { playlists: vec![PlaylistDto { name: "Road Trip".into(), revision, entries }], unreadable: vec![] }
+    }
+
+    fn renamed(dto: PlaylistsDto, name: &str) -> PlaylistsDto {
+        let mut dto = dto;
+        dto.playlists[0].name = name.into();
+        dto
+    }
+
+    #[test]
+    fn a_renamed_playlists_page_follows_it_whichever_arrives_first() {
+        let mut m = albums_library();
+        m.set_playlists(road_trip(1, &[0, 1]));
+        m.open_page(Tab::Playlists, 0);
+        m.follow_rename("Road Trip", "Long Drive");
+        // The backend's playlists-changed comes before the rename's own answer.
+        m.set_playlists(renamed(road_trip(1, &[0, 1]), "Long Drive"));
+        assert!(m.page_is_playlist("Long Drive"), "the page followed");
+        m.set_playlists(renamed(road_trip(1, &[0, 1]), "Long Drive"));
+        assert!(m.page_is_playlist("Long Drive"));
+    }
+
+    #[test]
+    fn a_changed_playlist_drops_the_page_selection() {
+        let mut m = albums_library();
+        m.set_playlists(road_trip(1, &[0, 1, 2]));
+        m.open_page(Tab::Playlists, 0);
+        let selected = |m: &mut Model| match &m.page().unwrap().songs {
+            PageSongs::Playlist(list) => list.selected_keys(),
+            _ => panic!("a playlist"),
+        };
+        let select = |m: &mut Model| {
+            if let PageSongs::Playlist(list) = &mut m.page().unwrap().songs {
+                list.click_row(1, false, false);
+            }
+        };
+        select(&mut m);
+        m.set_playlists(road_trip(1, &[0, 1, 2]));
+        assert_eq!(selected(&mut m), vec![1], "the same revision: kept");
+        // Row 1 was removed: place 1 is another song now.
+        m.set_playlists(road_trip(2, &[0, 2]));
+        assert_eq!(selected(&mut m), Vec::<u64>::new(), "a new revision: the selection goes");
+    }
+
+    #[test]
+    fn a_page_follows_its_group_after_an_alias_change() {
+        use music_backend::aliases::Alias;
+        let mut m = albums_library();
+        m.open_page(Tab::Artists, 1); // Yorushika
+        m.set_aliases(vec![Alias { en: Some("Yorushika".into()), kr: Some("요루시카".into()), jp: Some("ヨルシカ".into()) }]);
+        let page = m.page().expect("still open");
+        let PageSongs::Songs(list) = &page.songs else { panic!("an artist's songs") };
+        let mut ids: Vec<u32> = list.rows().iter().map(|t| t.track.id).collect();
+        ids.sort();
+        assert_eq!(ids, vec![0, 1], "Yorushika's songs, not another artist's");
+    }
+
+    #[test]
+    fn nudging_moves_one_place_and_keeps_the_rows_selected() {
+        assert_eq!(nudge_plan(&[1, 2], 1, 5), Some((2, vec![2, 3])));
+        assert_eq!(nudge_plan(&[1, 2], -1, 5), Some((0, vec![0, 1])));
+        assert_eq!(nudge_plan(&[0], -1, 5), None, "the top");
+        assert_eq!(nudge_plan(&[3, 4], 1, 5), None, "the bottom");
+        assert_eq!(nudge_plan(&[], 1, 5), None);
+    }
+
+    #[test]
+    fn unreadable_playlists_are_reported_once() {
+        let mut m = albums_library();
+        let with = |names: &[&str]| PlaylistsDto { playlists: vec![], unreadable: names.iter().map(|n| n.to_string()).collect() };
+        assert_eq!(m.set_playlists(with(&["Bad"])), ["Bad"]);
+        assert_eq!(m.set_playlists(with(&["Bad", "Worse"])), ["Worse"]);
+        assert_eq!(m.set_playlists(with(&["Bad"])), Vec::<String>::new());
     }
 }
