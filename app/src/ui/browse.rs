@@ -122,7 +122,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let align = if entry.picture.round { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
                     let x = if entry.picture.round { cell.center().x } else { cell.left() };
                     let painter = ui.painter().with_clip_rect(cell);
-                    painter.text(egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::proportional(13.5), t.text);
+                    painter.text(egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text);
                     painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, egui::FontId::proportional(12.5), t.muted);
                     clicked(response, i);
                 }

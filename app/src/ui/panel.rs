@@ -43,7 +43,7 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         }
         ui.add_space(12.0);
         let title = if names.title.is_empty() { "Nothing playing" } else { names.title };
-        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(18.0).strong()).truncate());
+        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(22.0).family(crate::fonts::record())).truncate());
         if !names.artist.is_empty() {
             ui.add(egui::Label::new(RichText::new(names.artist).color(t.muted)).truncate());
         }
@@ -56,7 +56,7 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         ui.add_space(12.0);
         for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
             let fill = if each == tab { t.container } else { egui::Color32::TRANSPARENT };
-            let button = egui::Button::new(RichText::new(label).color(t.text)).fill(fill).corner_radius(999.0).min_size(egui::vec2(0.0, 30.0));
+            let button = egui::Button::new(RichText::new(label).color(t.text)).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 30.0));
             if ui.add(button).clicked() && each != tab {
                 out.tab = Some(each);
             }

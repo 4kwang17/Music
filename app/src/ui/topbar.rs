@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(26.0); // the folder icon's place
         let folder_label = folder.unwrap_or("Choose folder");
-        let folder_button = egui::Button::new(RichText::new(folder_label).color(t.text))
+        let folder_button = egui::Button::new(RichText::new(folder_label).size(19.0).family(crate::fonts::record()).color(t.text))
             .fill(egui::Color32::TRANSPARENT)
             .corner_radius(t.radius)
             .min_size(egui::vec2(0.0, 36.0));
@@ -55,7 +55,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         for each in Tab::ALL.into_iter().filter(|_| show_tabs) {
             let selected = each == tab;
             let fill = if selected { t.container } else { egui::Color32::TRANSPARENT };
-            let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(999.0).min_size(egui::vec2(0.0, 32.0));
+            let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 32.0));
             if ui.add(button).clicked() && !selected {
                 out.tab = Some(each);
             }

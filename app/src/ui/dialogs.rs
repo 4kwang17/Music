@@ -93,7 +93,7 @@ pub enum Answer {
 }
 
 fn modal(ctx: &egui::Context, id: &str, t: &Tokens, content: impl FnOnce(&mut egui::Ui) -> Answer) -> Answer {
-    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_large).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
+    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
     let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
         ui.set_width(360.0);
         content(ui)
@@ -124,7 +124,7 @@ fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool, focus_can
 /// Draw the name dialog; `Done` only with a good name (Enter or the button).
 pub fn name(ctx: &egui::Context, t: &Tokens, dialog: &mut NameDialog) -> Answer {
     modal(ctx, "name-dialog", t, |ui| {
-        ui.label(RichText::new(dialog.title).size(18.0).strong().color(t.text));
+        ui.label(RichText::new(dialog.title).size(22.0).family(crate::fonts::record()).color(t.text));
         ui.add_space(12.0);
         ui.label(RichText::new("Name").size(12.5).color(t.muted));
         let shown = egui::TextEdit::singleline(&mut dialog.text).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)).show(ui);

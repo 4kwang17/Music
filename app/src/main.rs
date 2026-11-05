@@ -1,7 +1,7 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
-//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres|aliases])
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres|aliases] [--look NAME] [--character NAME] [--dark])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -59,6 +59,10 @@ pub struct Args {
     pub page: Option<usize>,
     /// Open a dialog: "new", or "rename"/"delete" for the first playlist, or "settings" (checking how it looks).
     pub dialog: Option<String>,
+    /// Draw with this look (and Konosuba character, and dark) without saving it (checking how it looks).
+    pub look: Option<String>,
+    pub character: Option<String>,
+    pub dark: bool,
 }
 
 fn args() -> Args {
@@ -75,6 +79,9 @@ fn args() -> Args {
             "--tab" => args.tab = it.next(),
             "--page" => args.page = it.next().and_then(|v| v.parse().ok()),
             "--dialog" => args.dialog = it.next(),
+            "--look" => args.look = it.next(),
+            "--character" => args.character = it.next(),
+            "--dark" => args.dark = true,
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

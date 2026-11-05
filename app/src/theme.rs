@@ -1,6 +1,5 @@
 //! How the window looks: a look's colours, corners and sizes for light and
-//! dark, the chosen accent, and whether the window is dark. Every look draws
-//! with Material Grey's tokens until it gets its own (phase 5).
+//! dark, the chosen accent, and whether the window is dark.
 
 use eframe::egui::{self, Color32};
 use music_backend::settings::{Accent, ColorMode, Look};
@@ -28,6 +27,19 @@ pub struct Tokens {
     pub shape: Shape,
     /// The frosted panes, for looks made of glass.
     pub glass: Option<Glass>,
+    /// Buttons and fields are pills (Material, Glass); else they have the look's corners.
+    pub pills: bool,
+    /// A dialog's corners (`--radius-dialog`).
+    pub radius_dialog: f32,
+    /// The look these are.
+    pub look: Look,
+}
+
+impl Tokens {
+    /// The corners of what's a pill in Material and Glass (tabs, chips): the look's own elsewhere.
+    pub fn pill(&self) -> f32 {
+        if self.pills { 999.0 } else { self.radius }
+    }
 }
 
 /// How a look lays the window out.
@@ -53,12 +65,99 @@ pub struct Glass {
     pub gradient: [Color32; 3],
 }
 
-/// The tokens of `look` in light or dark, with `accent` (its own when `Accent::Own`).
+/// The tokens of `look` in light or dark, with `accent` (its own when `Accent::Own`), for
+/// Konosuba's default character.
+#[cfg(test)]
 pub fn tokens(look: Look, dark: bool, accent: Accent) -> Tokens {
-    match look {
-        Look::Glass => glass(dark, accent),
-        // Every other look is Material Grey's until phase 5.
-        _ => material(dark, accent),
+    tokens_of(music_backend::settings::Appearance { look, accent, ..Default::default() }, dark)
+}
+
+/// The tokens of an appearance in light or dark (Konosuba's character picks its palette).
+pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
+    let mut t = match a.look {
+        Look::Glass => glass(dark, a.accent),
+        Look::Material => material(dark, a.accent),
+        look => from_palette(palette(look, a.character, dark), dark, a.accent),
+    };
+    t.look = a.look;
+    t.radius_dialog = match a.look {
+        Look::Material => 28.0,
+        Look::Glass => 16.0,
+        Look::Vinyl => 3.0,
+        Look::Neon | Look::Konosuba => 10.0,
+        Look::Future => 0.0,
+        Look::Studio => 4.0,
+        Look::Dj => 6.0,
+        Look::Bluearchive => 8.0,
+    };
+    t
+}
+
+/// A look's colours (hex), `--select`'s share of the accent, and its corners (looks/*.css `:root`).
+struct Palette {
+    colors: [u32; 8],
+    select: f32,
+    radii: [f32; 3],
+}
+
+/// bg, surface, raised, line, text, muted, accent, on-accent.
+fn palette(look: Look, character: music_backend::settings::Character, dark: bool) -> Palette {
+    use music_backend::settings::Character;
+    let p = |colors, select, radii| Palette { colors, select, radii };
+    match (look, dark) {
+        (Look::Vinyl, false) => p([0xf2ebe0, 0xfaf6ef, 0xe8dfd1, 0xdccfbb, 0x2a1f17, 0x6b5a4a, 0x8c2a2a, 0xfff6ea], 0.11, [2.0, 2.0, 2.0]),
+        (Look::Vinyl, true) => p([0x18120e, 0x211912, 0x2b2118, 0x3a2c20, 0xf3e9da, 0xb9a58c, 0xe0b04a, 0x1e1508], 0.14, [2.0, 2.0, 2.0]),
+        (Look::Neon, false) => p([0xffffff, 0xf6f4fb, 0xece8f7, 0xdcd5ee, 0x0d0a14, 0x5a5370, 0xc8006f, 0xffffff], 0.10, [6.0, 8.0, 8.0]),
+        (Look::Neon, true) => p([0x07060b, 0x0f0d16, 0x18152a, 0x2a2540, 0xf7f3ff, 0xa59cc0, 0xff2e97, 0x14000b], 0.16, [6.0, 8.0, 8.0]),
+        (Look::Future, false) => p([0xf2f7fa, 0xffffff, 0xe5eef4, 0xc9dbe6, 0x0b1a26, 0x4d6577, 0x00719f, 0xffffff], 0.12, [0.0, 0.0, 0.0]),
+        (Look::Future, true) => p([0x050b14, 0x0a1422, 0x0f1d30, 0x17304a, 0xe6f6ff, 0x8fb3c9, 0x00e5ff, 0x001820], 0.12, [0.0, 0.0, 0.0]),
+        (Look::Studio, false) => p([0xe7e6e2, 0xf4f3f0, 0xdddbd5, 0xc8c5bd, 0x1a1a1a, 0x545250, 0x8a4b00, 0xffffff], 0.12, [2.0, 3.0, 3.0]),
+        (Look::Studio, true) => p([0x121212, 0x1a1a1a, 0x252525, 0x313131, 0xececec, 0xa9a9a9, 0xffb020, 0x1a1205], 0.14, [2.0, 3.0, 3.0]),
+        (Look::Dj, false) => p([0xe9ebee, 0xf6f7f9, 0xdde1e6, 0xc9ced6, 0x121418, 0x4f5661, 0xb44800, 0xffffff], 0.12, [3.0, 4.0, 4.0]),
+        (Look::Dj, true) => p([0x0d0e10, 0x15171a, 0x1e2125, 0x2a2e33, 0xeceff3, 0x9aa2ad, 0xff6a00, 0x160800], 0.14, [3.0, 4.0, 4.0]),
+        (Look::Bluearchive, false) => p([0xeaf6ff, 0xffffff, 0xe3f1fc, 0xc4def3, 0x1d2b45, 0x536580, 0x0a72c2, 0xffffff], 0.12, [4.0, 6.0, 6.0]),
+        (Look::Bluearchive, true) => p([0x0e1a2e, 0x15243b, 0x1c2f4b, 0x27405f, 0xeef6ff, 0xa6bdd6, 0x4cb8ff, 0x04121f], 0.16, [4.0, 6.0, 6.0]),
+        (Look::Konosuba, _) => {
+            let colors = match (character, dark) {
+                // Megumin (the default): crimson on parchment; at night, crimson on black.
+                (Character::Megumin, false) => [0xf3ead6, 0xfbf5e6, 0xece0c4, 0xd8c6a0, 0x2b1d10, 0x5e4a33, 0xa3122a, 0xffffff],
+                (Character::Megumin, true) => [0x120a0c, 0x1c1013, 0x26161a, 0x3a2026, 0xf8eef0, 0xc9a8ae, 0xff5470, 0x1a0007],
+                // Aqua: water blue on pale water.
+                (Character::Aqua, false) => [0xe8f3fb, 0xf7fbff, 0xdcecf8, 0xb9d6ee, 0x0d2235, 0x3e5a73, 0x0b65a8, 0xffffff],
+                (Character::Aqua, true) => [0x071726, 0x0c2033, 0x132b42, 0x1f3d5a, 0xe8f5ff, 0x9fc0dc, 0x5cc8ff, 0x04121d],
+                // Darkness: gold on steel.
+                (Character::Darkness, false) => [0xeceef2, 0xf8f9fb, 0xe1e4ea, 0xc4c9d3, 0x141a26, 0x475166, 0x7a5c0a, 0xffffff],
+                (Character::Darkness, true) => [0x0b1120, 0x111a2e, 0x18243d, 0x26375a, 0xeef2fa, 0xa7b4cc, 0xe3b93c, 0x1a1200],
+            };
+            p(colors, 0.12, [4.0, 6.0, 8.0])
+        }
+        (Look::Material | Look::Glass, _) => unreachable!("drawn by their own functions"),
+    }
+}
+
+fn from_palette(p: Palette, dark: bool, accent: Accent) -> Tokens {
+    let [bg, surface, raised, line, text, muted, look_accent, look_on_accent] = p.colors.map(hex);
+    let (accent, on_accent) = accent_colors(accent, dark).unwrap_or((look_accent, look_on_accent));
+    Tokens {
+        bg,
+        surface,
+        raised,
+        line,
+        text,
+        muted,
+        accent,
+        on_accent,
+        select: rgba(accent.r(), accent.g(), accent.b(), p.select),
+        container: mix(accent, 0.16, surface),
+        radius_small: p.radii[0],
+        radius: p.radii[1],
+        radius_large: p.radii[2],
+        row_height: 32.0,
+        shape: Shape::Standard,
+        glass: None,
+        pills: false,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -94,6 +193,9 @@ fn glass(dark: bool, accent: Accent) -> Tokens {
         row_height: 32.0,
         shape: Shape::Floating,
         glass: Some(glass),
+        pills: true,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -121,6 +223,9 @@ fn material(dark: bool, accent: Accent) -> Tokens {
         row_height: 32.0,
         shape: Shape::Standard,
         glass: None,
+        pills: true,
+        radius_dialog: 0.0,
+        look: Look::Material,
     }
 }
 
@@ -171,7 +276,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
     visuals.panel_fill = t.bg;
     visuals.window_fill = t.surface;
     visuals.window_stroke = egui::Stroke::NONE;
-    visuals.window_corner_radius = round(28.0);
+    visuals.window_corner_radius = round(t.radius_dialog);
     visuals.menu_corner_radius = round(t.radius);
     visuals.extreme_bg_color = t.raised;
     visuals.faint_bg_color = t.surface;
@@ -184,7 +289,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
         bg_fill: fill,
         weak_bg_fill: fill,
         bg_stroke: egui::Stroke::NONE,
-        corner_radius: round(999.0),
+        corner_radius: round(if t.pills { 999.0 } else { t.radius }),
         fg_stroke: egui::Stroke::new(1.5, text),
         expansion: 0.0,
     };
@@ -256,5 +361,57 @@ mod tests {
         assert_eq!(tokens(Look::Glass, false, Accent::Own).shape, Shape::Floating);
         assert_eq!(tokens(Look::Material, false, Accent::Own).shape, Shape::Standard);
         assert!(tokens(Look::Material, true, Accent::Own).glass.is_none());
+    }
+
+    #[test]
+    fn every_looks_tokens_match_the_css() {
+        use music_backend::settings::Character;
+        // (look, character, dark): bg, surface, raised, line, text, muted, accent, on-accent; select alpha; radii.
+        type Case = (Look, Character, bool, [u32; 8], f32, [f32; 3]);
+        let cases: [Case; 20] = [
+            (Look::Vinyl, Character::Megumin, false, [0xf2ebe0, 0xfaf6ef, 0xe8dfd1, 0xdccfbb, 0x2a1f17, 0x6b5a4a, 0x8c2a2a, 0xfff6ea], 0.11, [2.0, 2.0, 2.0]),
+            (Look::Vinyl, Character::Megumin, true, [0x18120e, 0x211912, 0x2b2118, 0x3a2c20, 0xf3e9da, 0xb9a58c, 0xe0b04a, 0x1e1508], 0.14, [2.0, 2.0, 2.0]),
+            (Look::Neon, Character::Megumin, false, [0xffffff, 0xf6f4fb, 0xece8f7, 0xdcd5ee, 0x0d0a14, 0x5a5370, 0xc8006f, 0xffffff], 0.10, [6.0, 8.0, 8.0]),
+            (Look::Neon, Character::Megumin, true, [0x07060b, 0x0f0d16, 0x18152a, 0x2a2540, 0xf7f3ff, 0xa59cc0, 0xff2e97, 0x14000b], 0.16, [6.0, 8.0, 8.0]),
+            (Look::Future, Character::Megumin, false, [0xf2f7fa, 0xffffff, 0xe5eef4, 0xc9dbe6, 0x0b1a26, 0x4d6577, 0x00719f, 0xffffff], 0.12, [0.0, 0.0, 0.0]),
+            (Look::Future, Character::Megumin, true, [0x050b14, 0x0a1422, 0x0f1d30, 0x17304a, 0xe6f6ff, 0x8fb3c9, 0x00e5ff, 0x001820], 0.12, [0.0, 0.0, 0.0]),
+            (Look::Studio, Character::Megumin, false, [0xe7e6e2, 0xf4f3f0, 0xdddbd5, 0xc8c5bd, 0x1a1a1a, 0x545250, 0x8a4b00, 0xffffff], 0.12, [2.0, 3.0, 3.0]),
+            (Look::Studio, Character::Megumin, true, [0x121212, 0x1a1a1a, 0x252525, 0x313131, 0xececec, 0xa9a9a9, 0xffb020, 0x1a1205], 0.14, [2.0, 3.0, 3.0]),
+            (Look::Dj, Character::Megumin, false, [0xe9ebee, 0xf6f7f9, 0xdde1e6, 0xc9ced6, 0x121418, 0x4f5661, 0xb44800, 0xffffff], 0.12, [3.0, 4.0, 4.0]),
+            (Look::Dj, Character::Megumin, true, [0x0d0e10, 0x15171a, 0x1e2125, 0x2a2e33, 0xeceff3, 0x9aa2ad, 0xff6a00, 0x160800], 0.14, [3.0, 4.0, 4.0]),
+            (Look::Bluearchive, Character::Megumin, false, [0xeaf6ff, 0xffffff, 0xe3f1fc, 0xc4def3, 0x1d2b45, 0x536580, 0x0a72c2, 0xffffff], 0.12, [4.0, 6.0, 6.0]),
+            (Look::Bluearchive, Character::Megumin, true, [0x0e1a2e, 0x15243b, 0x1c2f4b, 0x27405f, 0xeef6ff, 0xa6bdd6, 0x4cb8ff, 0x04121f], 0.16, [4.0, 6.0, 6.0]),
+            (Look::Konosuba, Character::Megumin, false, [0xf3ead6, 0xfbf5e6, 0xece0c4, 0xd8c6a0, 0x2b1d10, 0x5e4a33, 0xa3122a, 0xffffff], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Konosuba, Character::Megumin, true, [0x120a0c, 0x1c1013, 0x26161a, 0x3a2026, 0xf8eef0, 0xc9a8ae, 0xff5470, 0x1a0007], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Konosuba, Character::Aqua, false, [0xe8f3fb, 0xf7fbff, 0xdcecf8, 0xb9d6ee, 0x0d2235, 0x3e5a73, 0x0b65a8, 0xffffff], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Konosuba, Character::Aqua, true, [0x071726, 0x0c2033, 0x132b42, 0x1f3d5a, 0xe8f5ff, 0x9fc0dc, 0x5cc8ff, 0x04121d], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Konosuba, Character::Darkness, false, [0xeceef2, 0xf8f9fb, 0xe1e4ea, 0xc4c9d3, 0x141a26, 0x475166, 0x7a5c0a, 0xffffff], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Konosuba, Character::Darkness, true, [0x0b1120, 0x111a2e, 0x18243d, 0x26375a, 0xeef2fa, 0xa7b4cc, 0xe3b93c, 0x1a1200], 0.12, [4.0, 6.0, 8.0]),
+            (Look::Material, Character::Aqua, false, [0xf9f9f9, 0xf3f3f3, 0xe8e8e8, 0xc4c7c5, 0x1b1b1b, 0x474747, 0x5d5f5f, 0xffffff], 0.14, [8.0, 12.0, 16.0]),
+            (Look::Glass, Character::Aqua, true, [0x11131a, 0x1b1e27, 0x242834, 0x2e3342, 0xf4f6fb, 0xb3bacb, 0xa8b1ff, 0x14163a], 0.18, [8.0, 10.0, 14.0]),
+        ];
+        for (look, character, dark, colors, select, radii) in cases {
+            let a = music_backend::settings::Appearance { look, character, accent: Accent::Own, ..Default::default() };
+            let t = tokens_of(a, dark);
+            let got = [t.bg, t.surface, t.raised, t.line, t.text, t.muted, t.accent, t.on_accent];
+            assert_eq!(got, colors.map(hex), "{look:?} {character:?} dark={dark}");
+            assert_eq!(t.select.a(), (select * 255.0_f32).round() as u8, "{look:?} select");
+            assert_eq!([t.radius_small, t.radius, t.radius_large], radii, "{look:?} radii");
+        }
+        // A chosen accent replaces the look's own in every look.
+        let a = music_backend::settings::Appearance { look: Look::Neon, accent: Accent::Teal, ..Default::default() };
+        assert_eq!(tokens_of(a, false).accent, hex(0x0f766e));
+    }
+
+    #[test]
+    fn dialogs_have_each_looks_corners() {
+        let radius = |look| tokens(look, false, Accent::Own).radius_dialog;
+        let looks = [(Look::Material, 28.0), (Look::Glass, 16.0), (Look::Vinyl, 3.0), (Look::Neon, 10.0), (Look::Future, 0.0), (Look::Studio, 4.0), (Look::Dj, 6.0), (Look::Bluearchive, 8.0), (Look::Konosuba, 10.0)];
+        for (look, want) in looks {
+            assert_eq!(radius(look), want, "{look:?}");
+        }
+        assert_eq!(tokens(Look::Material, false, Accent::Own).pill(), 999.0);
+        assert_eq!(tokens(Look::Future, false, Accent::Own).pill(), 0.0);
+        assert_eq!(tokens(Look::Neon, true, Accent::Own).look, Look::Neon);
     }
 }

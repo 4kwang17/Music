@@ -10,12 +10,12 @@ pub fn show(ui: &mut egui::Ui, empty: &Empty, t: &Tokens) -> bool {
     let mut clicked = false;
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() / 2.0 - 60.0).max(24.0));
-        ui.label(egui::RichText::new(&empty.title).size(18.0).strong().color(t.text));
+        ui.label(egui::RichText::new(&empty.title).size(26.0).family(crate::fonts::record()).color(t.text));
         ui.add_space(6.0);
         ui.label(egui::RichText::new(&empty.text).color(t.muted));
         if let Some(action) = &empty.action {
             ui.add_space(14.0);
-            let button = egui::Button::new(egui::RichText::new(action).color(t.on_accent)).fill(t.accent).corner_radius(999.0);
+            let button = egui::Button::new(egui::RichText::new(action).color(t.on_accent)).fill(t.accent).corner_radius(t.pill());
             clicked = ui.add(button).clicked();
         }
     });
