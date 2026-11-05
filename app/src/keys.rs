@@ -54,6 +54,24 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
     })
 }
 
+/// What has the keyboard: a text field, another widget (Tab moved there), or nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyFocus {
+    Text,
+    Widget,
+    Nothing,
+}
+
+pub fn key_focus(ctx: &eframe::egui::Context) -> KeyFocus {
+    if ctx.text_edit_focused() {
+        KeyFocus::Text
+    } else if ctx.memory(|m| m.focused()).is_some() {
+        KeyFocus::Widget
+    } else {
+        KeyFocus::Nothing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +111,22 @@ mod tests {
         assert_eq!(action(Key::ArrowRight, COMMAND, true), None, "the field moves by word");
         assert_eq!(action(Key::F, COMMAND, true), Some(Action::FocusSearch));
         assert_eq!(action(Key::Escape, NONE, true), Some(Action::Escape));
+    }
+
+    /// Draw `ui` for a few frames (focus requests land on the next one), then ask what has focus.
+    fn focus_after(mut ui: impl FnMut(&mut eframe::egui::Ui)) -> KeyFocus {
+        let ctx = eframe::egui::Context::default();
+        for _ in 0..3 {
+            ctx.run_ui(Default::default(), |root| ui(root)).textures_delta.clear();
+        }
+        key_focus(&ctx)
+    }
+
+    #[test]
+    fn a_focused_button_is_not_typing() {
+        assert_eq!(focus_after(|ui| { ui.button("x").request_focus(); }), KeyFocus::Widget);
+        let mut text = String::new();
+        assert_eq!(focus_after(|ui| { ui.text_edit_singleline(&mut text).request_focus(); }), KeyFocus::Text);
+        assert_eq!(focus_after(|ui| { ui.button("x"); }), KeyFocus::Nothing);
     }
 }

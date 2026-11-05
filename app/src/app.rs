@@ -130,7 +130,9 @@ impl MusicApp {
     /// Do what the keyboard asks (keys.rs).
     fn apply_keys(&mut self, ctx: &egui::Context) {
         use crate::keys::{Action, action};
-        let typing = ctx.egui_wants_keyboard_input();
+        // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
+        let focus = crate::keys::key_focus(ctx);
+        let typing = focus == crate::keys::KeyFocus::Text;
         let pressed: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
             i.events
                 .iter()
@@ -142,6 +144,10 @@ impl MusicApp {
         });
         for (key, mods) in pressed {
             let Some(act) = action(key, mods, typing) else { continue };
+            // Enter still presses a focused button.
+            if act == Action::PlaySelected && focus == crate::keys::KeyFocus::Widget {
+                continue;
+            }
             ctx.input_mut(|i| i.consume_key(mods, key));
             let rows = self.model.visible().len() as isize;
             match act {
