@@ -36,6 +36,8 @@ pub struct MusicApp {
     scroll_to: Option<usize>,
     /// How many rows the Songs list shows (Page Up/Down).
     page_rows: usize,
+    /// The window's size and place as last drawn, saved on exit.
+    place: Option<music_backend::settings::WindowPlace>,
     covers: crate::covers::Covers,
     drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
@@ -64,10 +66,7 @@ impl MusicApp {
         music_backend::view::text::use_language(system_languages().first().map(String::as_str));
         still_style(ctx);
         crate::fonts::install(ctx);
-        let paths = match &args.data {
-            Some(dir) => Paths::in_dirs(dir.join("config"), dir.join("cache")),
-            None => Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders"),
-        };
+        let paths = paths(&args);
         let (events_tx, events) = events::channel(ctx);
         let (queue, main) = MainQueue::new(ctx);
         let backend = backend::start(paths, events_tx, args.folder.clone());
@@ -105,7 +104,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -261,6 +260,18 @@ impl eframe::App for MusicApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.stats.frame(std::time::Instant::now());
+        // The size from the window's area in points (Wayland gives no inner rect); the position
+        // only where the system tells it.
+        self.place = ui.ctx().input(|i| {
+            let size = i.viewport_rect().size();
+            let outer = i.viewport().outer_rect;
+            (size.x > 0.0 && size.y > 0.0).then(|| music_backend::settings::WindowPlace {
+                width: size.x,
+                height: size.y,
+                x: outer.map(|r| r.min.x),
+                y: outer.map(|r| r.min.y),
+            })
+        }).or(self.place);
         self.keep_theme(ui.ctx());
         self.apply_keys(ui.ctx());
         let tokens = self.theme.map(|(t, _)| t).expect("kept above");
@@ -328,7 +339,12 @@ impl eframe::App for MusicApp {
         if self.args.seconds.is_some() {
             println!("{}", self.stats.summary(std::time::Instant::now()));
         }
-        backend::save_settings_if_dirty(&self.backend);
+        if let Some(place) = self.place {
+            backend::lock(&self.backend.settings).window = Some(place);
+            let _ = backend::save_settings_now(&self.backend);
+        } else {
+            backend::save_settings_if_dirty(&self.backend);
+        }
     }
 }
 
@@ -358,4 +374,12 @@ fn window_handle(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> 
 #[cfg(not(windows))]
 fn window_handle(_cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
+}
+
+/// The app's folders: its own (as Tauri gave them), or `--data`'s.
+pub fn paths(args: &Args) -> Paths {
+    match &args.data {
+        Some(dir) => Paths::in_dirs(dir.join("config"), dir.join("cache")),
+        None => Paths::for_identifier(crate::APP_ID).expect("this system has config and cache folders"),
+    }
 }

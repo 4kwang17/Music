@@ -13,6 +13,7 @@ mod instance;
 mod keys;
 mod model;
 mod perf;
+mod place;
 mod theme;
 mod ui;
 
@@ -69,11 +70,16 @@ fn main() -> eframe::Result {
             instance::Claim::First(listener) => Some(listener),
         },
     };
-    let viewport = egui::ViewportBuilder::default()
+    let paths = app::paths(&args);
+    let (size, position) = place::opening(music_backend::settings::load(&paths.settings_file).window);
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title("Music Player")
         .with_app_id(APP_ID)
-        .with_inner_size([1180.0, 760.0])
-        .with_min_inner_size([820.0, 520.0]);
+        .with_inner_size(size)
+        .with_min_inner_size(place::MIN_SIZE);
+    if let Some(position) = position {
+        viewport = viewport.with_position(position);
+    }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args, listener)))))
 }
