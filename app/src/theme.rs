@@ -135,7 +135,7 @@ fn mix(a: Color32, share: f32, b: Color32) -> Color32 {
 }
 
 /// An accent swatch's colour and the colour on it (looks/accents.css); `None` for the look's own.
-fn accent_colors(accent: Accent, dark: bool) -> Option<(Color32, Color32)> {
+pub(crate) fn accent_colors(accent: Accent, dark: bool) -> Option<(Color32, Color32)> {
     let (light, dark_pair) = match accent {
         Accent::Own => return None,
         Accent::Rose => ((0xc2185b, 0xffffff), (0xff7aa8, 0x2a0716)),
