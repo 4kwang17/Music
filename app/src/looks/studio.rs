@@ -389,7 +389,7 @@ pub fn paint_bridge(painter: &egui::Painter, top: Rect, g: &Gear, playing: bool)
         shadow(painter, lamp, 3.0, [0, 0], 14, glow);
     }
     painter.rect(lamp, 3.0, fill, egui::Stroke::new(1.0, Color32::BLACK), egui::StrokeKind::Inside);
-    let galley = spaced(painter, "ON AIR", egui::FontId::new(10.0, crate::fonts::numbers()), text, 0.8);
+    let galley = spaced(painter, "ON AIR", egui::FontId::new(10.0, crate::fonts::bold()), text, 0.8);
     painter.galley(lamp.center() - galley.size() / 2.0, galley, text);
 }
 
@@ -479,7 +479,7 @@ pub fn tape_tab(ui: &mut egui::Ui, t: &Tokens, g: &Gear, label: &str, selected: 
     let center = rect.center();
     let quad = |r: Rect| -> Vec<Pos2> { [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].iter().map(|&p| center + rot * (p - center)).collect() };
     let painter = ui.painter();
-    painter.add(egui::Shape::convex_polygon(quad(rect.translate(vec2(0.0, 1.0)).expand(0.5)), Color32::from_black_alpha(40), egui::Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(quad(rect.translate(vec2(0.0, 1.0)).expand(0.5)), Color32::from_black_alpha(64), egui::Stroke::NONE));
     let fill = if response.hovered() { lerp(g.tape, Color32::BLACK, 0.04) } else { g.tape };
     painter.add(egui::Shape::convex_polygon(quad(rect), fill, egui::Stroke::NONE));
     if selected {
@@ -513,9 +513,10 @@ pub fn key(ui: &mut egui::Ui, g: &Gear, icon: crate::ui::icons::Icon, size: egui
 }
 
 /// A slider of `size`: a press or a drag sets `value` in `range`, the handle `margin` in from
-/// each end (as a range input's thumb).
+/// each end (as a range input's thumb). It senses drags only, as egui's Slider: a press is a drag
+/// at once, so a held press doesn't count as one change after another.
 pub fn slide(ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, size: egui::Vec2, margin: f32, enabled: bool) -> egui::Response {
-    let sense = if enabled { egui::Sense::click_and_drag() } else { egui::Sense::hover() };
+    let sense = if enabled { egui::Sense::drag() } else { egui::Sense::hover() };
     let (rect, mut response) = ui.allocate_exact_size(size, sense);
     if enabled && let Some(pointer) = response.interact_pointer_pos() {
         let span = (rect.width() - 2.0 * margin).max(1.0);
@@ -624,7 +625,7 @@ pub fn paint_prompter_glass(painter: &egui::Painter, pane: Rect) {
 pub fn paint_patch(painter: &egui::Painter, g: &Gear, at: Pos2, n: usize) {
     let label = Rect::from_min_size(at - vec2(0.0, 9.0), vec2(26.0, 18.0));
     painter.rect_filled(label, 2.0, g.tape);
-    painter.text(label.center(), egui::Align2::CENTER_CENTER, patch(n), egui::FontId::new(11.0, crate::fonts::numbers()), g.on_tape);
+    painter.text(label.center(), egui::Align2::CENTER_CENTER, patch(n), egui::FontId::new(11.0, crate::fonts::bold()), g.on_tape);
 }
 
 #[cfg(test)]
@@ -749,5 +750,32 @@ mod tests {
         assert!(on_desk_at(&studio, 981.0));
         assert!(!on_desk_at(&studio, 980.0));
         assert!(!on_desk_at(&crate::theme::tokens(Look::Vinyl, false, Accent::Own), 1573.0));
+    }
+
+    #[test]
+    fn holding_still_on_the_ruler_seeks_once() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let at = egui::pos2(100.0, 10.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let mut frames = vec![vec![egui::Event::PointerMoved(at)], vec![button(true)]];
+        frames.extend((0..6).map(|_| vec![]));
+        frames.push(vec![button(false)]);
+        frames.push(vec![]);
+        let mut seeks = 0;
+        for (i, events) in frames.into_iter().enumerate() {
+            let input = egui::RawInput { events, time: Some(i as f64 * 0.15), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                // As the player does: each frame starts again from where the song is.
+                let mut value = 0.0;
+                let response = slide(ui, &mut value, 0.0..=1000.0, egui::vec2(400.0, 18.0), 0.0, true);
+                if response.drag_stopped() || (response.changed() && !response.dragged()) {
+                    seeks += 1;
+                }
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(seeks, 1);
     }
 }

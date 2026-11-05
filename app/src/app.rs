@@ -731,13 +731,15 @@ impl MusicApp {
         }
     }
 
-    /// Where the song is now: the last position heard, moved on by the time since while playing.
-    /// How far the playing song is, 0–1 (0 when its length isn't known).
+    /// How far the playing song is, 0–1 (0 when its length isn't known), from the position last
+    /// heard: it moves with the player's position events and with nothing else.
     fn progress(&self) -> f32 {
-        let duration = self.player.as_ref().and_then(|p| p.duration_ms).unwrap_or(0);
-        if duration == 0 { 0.0 } else { (self.position_now() as f32 / duration as f32).clamp(0.0, 1.0) }
+        let Some(player) = &self.player else { return 0.0 };
+        let duration = player.duration_ms.unwrap_or(0);
+        if duration == 0 { 0.0 } else { (player.position_ms as f32 / duration as f32).clamp(0.0, 1.0) }
     }
 
+    /// Where the song is now: the last position heard, moved on by the time since while playing.
     fn position_now(&self) -> u64 {
         let Some(player) = &self.player else { return 0 };
         if !player.playing {
@@ -1256,7 +1258,8 @@ impl eframe::App for MusicApp {
         let viewport = ui.ctx().viewport_rect();
         // Behind everything: Glass's gradient and the playing cover, blurred, under its veil (also
         // the lyrics view's background).
-        let wants_cover = tokens.glass.is_some() || self.view_open;
+        // Studio's teleprompter stands in a dark room: no cover behind it.
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if let Some(glass) = tokens.glass {

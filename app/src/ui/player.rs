@@ -157,7 +157,12 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 }
                 None => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
-            let slider = if lossless { slider.on_disabled_hover_text(full) } else { slider };
+            // The desk's fader is drawn dimmed in an enabled ui, so its note shows on hover.
+            let slider = match (lossless, console.is_some()) {
+                (true, true) => slider.on_hover_text(full),
+                (true, false) => slider.on_disabled_hover_text(full),
+                _ => slider,
+            };
             if slider.changed() {
                 out.volume = Some(value);
             }

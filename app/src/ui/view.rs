@@ -30,6 +30,16 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     let prompter = t.look == music_backend::settings::Look::Studio;
     let prompter_tokens = crate::looks::studio::prompter_tokens(t);
     let t = if prompter { &prompter_tokens } else { t };
+    if prompter {
+        // The prompter's own accent for its link and buttons (studio.css .lyrics-view --accent).
+        let visuals = ui.visuals_mut();
+        visuals.hyperlink_color = t.accent;
+        visuals.override_text_color = Some(t.text);
+        for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+            w.bg_fill = t.raised;
+            w.weak_bg_fill = t.raised;
+        }
+    }
     match backdrop.filter(|_| !prompter) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
