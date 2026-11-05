@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tauri::{Manager, RunEvent};
 
 use music_backend::backend::{self, Backend};
-use music_backend::{host, media, photos};
+use music_backend::{media, photos};
 
 fn main() {
     let app = tauri::Builder::default()
@@ -44,15 +44,6 @@ fn main() {
             commands::get_photos,
             commands::set_photo,
             commands::remove_photo,
-            commands::pick_images,
-            commands::add_pictures,
-            commands::remove_picture,
-            commands::choose_picture,
-            commands::set_cutout,
-            commands::retry_cutout,
-            commands::get_host,
-            commands::set_hosting,
-            commands::new_host_code,
             commands::set_language,
             commands::set_shown_names,
             commands::get_aliases,
@@ -68,9 +59,6 @@ fn main() {
             commands::look_again_lyrics,
             commands::set_lyrics_netease,
             commands::set_lyrics_files,
-            commands::set_lyrics_recognize,
-            commands::set_lyrics_timing,
-            commands::time_lyrics,
             commands::lyrics_preview,
             commands::lyrics_queries,
             commands::own_lyrics,
@@ -119,7 +107,6 @@ fn main() {
         if let RunEvent::Exit = event {
             let state = app.state::<Arc<Backend>>();
             backend::save_settings_if_dirty(&state);
-            host::control::stop(&state);
         }
     });
 }

@@ -1,4 +1,4 @@
-//! Lyrics: a song's lyrics, Find lyrics…, timing, and the lyrics settings.
+//! Lyrics: a song's lyrics, Find lyrics…, and the lyrics settings.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::settings::{SettingsDto, settings_dto};
 use super::update_settings;
 use crate::backend::{self, Backend, lock};
-use crate::events::{Event, LyricsChanged, TimingModel};
+use crate::events::{Event, LyricsChanged};
 use crate::lyrics::names::Names;
 use crate::lyrics::netease::{Netease, NeteaseSong, clean_credits};
 use crate::lyrics::Lrclib;
@@ -37,10 +37,8 @@ pub struct LyricsDto {
     pub state: &'static str,
     pub lines: Vec<LineDto>,
     pub text: String,
-    /// "file", "lrclib" or "own".
+    /// "file", "lrclib", "own", "netease" or "timed".
     pub source: Option<&'static str>,
-    /// The name Shazam heard the song as, when its lyrics were found under it ("LOCO — ITZY").
-    pub recognized: Option<String>,
 }
 
 pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -> LyricsDto {
@@ -70,26 +68,7 @@ pub fn lyrics_dto(track_id: TrackId, lyrics: &Lyrics, source: Option<&Source>) -
 
 /// Lyrics that couldn't be shown: `state` is "unreachable" or "off".
 pub fn state_dto(track_id: TrackId, state: &'static str) -> LyricsDto {
-    LyricsDto { track_id, state, lines: Vec::new(), text: String::new(), source: None, recognized: None }
-}
-
-/// "LOCO — ITZY": the name Shazam heard the song as, when lyrics were found under it.
-pub fn recognized_credit(entry: &lyrics::cache::Entry) -> Option<String> {
-    let heard = entry.recognized.as_ref().filter(|h| h.credited)?;
-    let title = heard.title.as_deref().filter(|_| entry.lyrics != Lyrics::None && entry.source != Some(Source::Own))?;
-    Some(match heard.artist.as_deref() {
-        Some(artist) => format!("{title} — {artist}"),
-        None => title.to_string(),
-    })
-}
-
-/// Find lyrics…'s queries: the name Shazam heard first, then the song's other names.
-pub fn queries_with(heard: Option<&lyrics::cache::Recognition>, others: Vec<(String, Option<String>)>) -> Vec<QueryDto> {
-    let heard = heard.and_then(|h| h.title.clone().map(|title| (title, h.artist.clone())));
-    let key = |(title, artist): &(String, Option<String>)| (title.to_lowercase(), artist.as_deref().map(str::to_lowercase));
-    let first = heard.clone().into_iter();
-    let others = others.into_iter().filter(|q| heard.as_ref().is_none_or(|h| key(h) != key(q)));
-    first.chain(others).map(|(title, artist)| QueryDto { title, artist }).collect()
+    LyricsDto { track_id, state, lines: Vec::new(), text: String::new(), source: None }
 }
 
 /// An LRCLIB search result for Find lyrics.
@@ -185,9 +164,6 @@ pub struct QueryDto {
     pub artist: Option<String>,
 }
 
-/// What Time automatically says when it isn't sure.
-pub const UNSURE_TIMING: &str = "Couldn't time these lyrics confidently";
-
 impl Backend {
     /// The first lines of a Find lyrics… result whose lyrics weren't in the search. Blocks.
     pub fn lyrics_preview(&self, source: String, id: u64) -> Result<Vec<String>, String> {
@@ -206,7 +182,7 @@ impl Backend {
             (cache.current(&track.path, stamp).cloned(), cache.needs_check(&track.path, stamp, now))
         };
         let shown = |entry: Option<&lyrics::cache::Entry>, otherwise| match entry {
-            Some(e) => LyricsDto { recognized: recognized_credit(e), ..lyrics_dto(track_id, &e.lyrics, e.source.as_ref()) },
+            Some(e) => lyrics_dto(track_id, &e.lyrics, e.source.as_ref()),
             None => state_dto(track_id, otherwise),
         };
         if cached.is_some() && !needs_check {
@@ -278,8 +254,7 @@ impl Backend {
         let track = backend::track_info(self, track_id).ok_or(GONE)?;
         let book = self.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let names = Names::of(&track.title, track.artist.as_deref(), &book);
-        let heard = lock(&self.lyrics.cache).recognized(&track.path, file_stamp(&track.path)).cloned();
-        Ok(queries_with(heard.as_ref(), names.other_names()))
+        Ok(names.other_names().into_iter().map(|(title, artist)| QueryDto { title, artist }).collect())
     }
 
     /// Keep the person's own lyrics (pasted, or from a .lrc file) for the song.
@@ -308,12 +283,6 @@ impl Backend {
     pub fn set_lyrics_online(&self, on: bool) -> Result<SettingsDto, String> {
         update_settings(self, |settings| settings.lyrics_online = on);
         self.lyrics.pass.set_enabled(on);
-        self.lyrics.recognizer.set_enabled(on && lock(&self.settings).lyrics_recognize);
-        if on && lock(&self.settings).lyrics_timing {
-            backend::start_timing(self);
-        } else {
-            self.lyrics.timer.set_enabled(false);
-        }
         let saved = backend::save_settings_now(self);
         saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
         Ok(settings_dto(self))
@@ -334,54 +303,6 @@ impl Backend {
         if on {
             self.lyrics.sweep.restart();
         }
-        let saved = backend::save_settings_now(self);
-        saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
-        Ok(settings_dto(self))
-    }
-
-    /// Time plain lyrics on this PC, or not. Saved at once; turning it on
-    /// downloads the models first (`timing-model` events).
-    pub fn set_lyrics_timing(&self, on: bool) -> Result<SettingsDto, String> {
-        update_settings(self, |settings| settings.lyrics_timing = on);
-        if on && lock(&self.settings).lyrics_online {
-            backend::start_timing(self);
-        } else {
-            self.lyrics.timer.set_enabled(false);
-        }
-        let saved = backend::save_settings_now(self);
-        saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
-        Ok(settings_dto(self))
-    }
-
-    /// Find lyrics… → Sync… → Time automatically: each line's start in the song
-    /// (ms), timed now (the models downloaded first if needed). Blocks.
-    pub fn time_lyrics(&self, track_id: TrackId, lines: Vec<String>) -> Result<Vec<u64>, String> {
-        let track = backend::track_info(self, track_id).ok_or(GONE)?;
-        let engine = &self.lyrics.engine;
-        // The background pass makes way until this is done.
-        let _wanted = engine.want();
-        let models = engine.ensure(&mut |done, total| {
-            let event = TimingModel { state: "downloading", progress: done as f64 / total.max(1) as f64, error: None };
-            if done == total || done % (8 << 20) < 65_536 {
-                self.send(Event::TimingModel(event));
-            }
-        });
-        let (state, error) = match &models {
-            Ok(_) => ("ready", None),
-            Err(e) => ("failed", Some(e.clone())),
-        };
-        self.send(Event::TimingModel(TimingModel { state, progress: 1.0, error }));
-        models?;
-        match engine.time(&track.path, &lines)? {
-            Some(times) => Ok(times),
-            None => Err(UNSURE_TIMING.to_string()),
-        }
-    }
-
-    /// Recognize songs still without lyrics with Shazam, or not. Saved at once.
-    pub fn set_lyrics_recognize(&self, on: bool) -> Result<SettingsDto, String> {
-        update_settings(self, |settings| settings.lyrics_recognize = on);
-        self.lyrics.recognizer.set_enabled(on && lock(&self.settings).lyrics_online);
         let saved = backend::save_settings_now(self);
         saved.map_err(|_| "Couldn't save the Lyrics setting".to_string())?;
         Ok(settings_dto(self))
@@ -483,44 +404,5 @@ mod tests {
         assert!(requests.lock().unwrap()[0].contains("id=77"));
         assert_eq!(chosen_lyrics(&lrclib, &netease, Some(choice)), Err("Those lyrics are no longer on NetEase".into()));
         assert_eq!(chosen_lyrics(&lrclib, &netease, None), Ok((Lyrics::None, None)));
-    }
-
-    fn heard_entry(lyrics: Lyrics, source: Option<Source>) -> crate::lyrics::cache::Entry {
-        crate::lyrics::cache::Entry {
-            mtime_ms: 1,
-            size: 2,
-            lyrics,
-            source,
-            pinned: false,
-            checked_at_ms: 0,
-            finder: 3,
-            lrc: None,
-            recognized: Some(crate::lyrics::cache::Recognition { title: Some("LOCO".into()), artist: Some("ITZY".into()), at_ms: 0, fitted: true, credited: true }),
-            timing: None,
-        }
-    }
-
-    #[test]
-    fn the_credit_names_what_shazam_heard() {
-        let found = heard_entry(Lyrics::Plain { text: "a".into() }, Some(Source::Lrclib(1)));
-        assert_eq!(recognized_credit(&found).as_deref(), Some("LOCO — ITZY"));
-        assert_eq!(recognized_credit(&heard_entry(Lyrics::None, None)), None, "nothing found under it");
-        let own = heard_entry(Lyrics::Plain { text: "a".into() }, Some(Source::Own));
-        assert_eq!(recognized_credit(&own), None, "the person's own lyrics");
-        let mut other = found.clone();
-        other.recognized.as_mut().unwrap().credited = false;
-        assert_eq!(recognized_credit(&other), None, "lyrics from elsewhere since");
-        let nothing = crate::lyrics::cache::Entry { recognized: None, ..found };
-        assert_eq!(recognized_credit(&nothing), None);
-    }
-
-    #[test]
-    fn find_lyrics_tries_the_recognized_name_first() {
-        let heard = heard_entry(Lyrics::None, None).recognized.unwrap();
-        let others = vec![("Loco".to_string(), None), ("loco".to_string(), Some("itzy".to_string()))];
-        let queries = queries_with(Some(&heard), others);
-        let names: Vec<(String, Option<String>)> = queries.into_iter().map(|q| (q.title, q.artist)).collect();
-        assert_eq!(names, vec![("LOCO".into(), Some("ITZY".into())), ("Loco".into(), None)]);
-        assert_eq!(queries_with(None, vec![("A".into(), None)]).len(), 1);
     }
 }

@@ -38,7 +38,7 @@ names ignore letter case): `a_case_only_rename_follows`, `a_failed_write_leaves_
 | 9 | Editing | Right-click a song → Edit…, change its title, save; change it back | | | |
 | 10 | Playlists | Create a playlist, add a song, rename it, delete it | | | |
 | 11 | Photos | On an artist's page, set a photo, then remove it | | | |
-| 12 | Phone page | Settings → Hosting on: the address opens on a phone and plays; turn it off again | | | |
+| 12 | Phone page | Removed with the lightweight player (spec §13): no Phones & other devices section in Settings | ✓ | | |
 | 13 | Second launch | Starting the app again brings the running window forward | | | |
 | 14 | No video | No YouTube tab, no video over the cover or in the lyrics view, no video rows in Settings | ✓ | | |
 

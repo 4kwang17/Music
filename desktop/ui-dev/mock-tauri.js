@@ -95,10 +95,8 @@
     if (params.has("lyricsOff")) return { trackId, state: "off", lines: [], text: "", source: null };
     if (trackId === 0) {
       const lines = SYNCED.map((text, i) => ({ atMs: i * 4000, text }));
-      // ?recognized: its lyrics were found under the name Shazam heard.
-      const recognized = params.has("recognized") ? "LOCO — ITZY" : null;
-      // ?timed: its lyrics were timed on this PC.
-      return { trackId, state: "synced", lines, text: "", source: params.has("timed") ? "timed" : "lrclib", recognized };
+      // ?timed: its lyrics were timed on this PC (by an earlier version).
+      return { trackId, state: "synced", lines, text: "", source: params.has("timed") ? "timed" : "lrclib" };
     }
     const plain = "Plain words\n\nNo timing here\nThird line";
     if (trackId === 1) return { trackId, state: "plain", lines: [], text: plain, source: "file" };
@@ -109,8 +107,6 @@
   let lyricsNetease = !params.has("neteaseOff");
   // .lrc files beside songs: on, and a sweep reports 300 ms after load (?filesFailed: 3 couldn't be saved).
   let lyricsFiles = true;
-  let lyricsRecognize = !params.has("recognizeOff");
-  let lyricsTiming = params.has("timingOn");
   let filesSaved = 0;
   let filesFailed = 0;
   setTimeout(() => {
@@ -118,7 +114,6 @@
     filesFailed = params.has("filesFailed") ? 3 : 0;
     emit("lyrics-files", { saved: filesSaved, failed: filesFailed });
   }, 300);
-  let host = { on: false, address: null, code: null, error: null };
   // ?language=kr (or en, jp) is the saved Language; ?aliases starts with two aliases for mock artists.
   let language = params.get("language") ?? "system";
   let aliases = params.has("aliases")
@@ -158,17 +153,9 @@
     lyricsFiles,
     lyricsFilesSaved: filesSaved,
     lyricsFilesFailed: filesFailed,
-    lyricsRecognize,
-    lyricsRecognizedNamed: 31,
-    lyricsRecognizedAsked: 54,
-    lyricsTiming,
-    lyricsTimed: 9,
-    lyricsTimingTotal: 23,
-    lyricsTimingLeft: params.has("timingDone") ? 0 : 5,
     language,
     lyricsChecked: 812,
     lyricsTotal: 5031,
-    pictures: structuredClone(galleries),
   });
   const FOUND = [
     { id: 11, title: "Far Away", artist: "Someone", album: "Long", durationMs: 400000, synced: true,
@@ -187,53 +174,6 @@
   };
   const photoKey = (name) => name.normalize("NFC").toLowerCase();
   let photoVersion = 1;
-  // The picture galleries: ?lobby starts Blue Archive's with a picture (and
-  // ?pictures=megumin,aqua Konosuba's). Added pictures are cut out 300 ms
-  // later (?cutFails: the cut fails; ?modelProgress: the model downloads
-  // first); ?addFails makes adding fail.
-  const galleries = Object.fromEntries(
-    ["bluearchive", "megumin", "aqua", "darkness"].map((slot) => [slot, { slot, chosen: null, items: [], revision: 0 }]),
-  );
-  let pictureCount = 0;
-  const changed = (slot) => {
-    galleries[slot].revision += 1;
-    return structuredClone(galleries[slot]);
-  };
-  const newPicture = (slot, state) => {
-    const id = `p${String(++pictureCount).padStart(7, "0")}`;
-    galleries[slot].items.push({ id, cutout: false, cut: false, state, error: null });
-    galleries[slot].chosen ??= id;
-    return id;
-  };
-  for (const slot of [
-    ...(params.has("lobby") ? ["bluearchive"] : []),
-    ...(params.get("pictures")?.split(",").filter(Boolean) ?? []),
-  ]) {
-    newPicture(slot, "ready");
-  }
-  const pictureItem = (slot, id) => {
-    const item = galleries[slot]?.items.find((it) => it.id === id);
-    if (!item) throw "That picture is gone";
-    return item;
-  };
-  let modelReady = !params.has("modelProgress");
-  const cutLater = (slot, id, { fails = params.has("cutFails") } = {}) => {
-    let wait = 300;
-    if (!modelReady) {
-      modelReady = true;
-      emit("cutout-model", { state: "downloading", progress: 0, error: null });
-      setTimeout(() => emit("cutout-model", { state: "downloading", progress: 0.42, error: null }), 100);
-      setTimeout(() => emit("cutout-model", { state: "ready", progress: 1, error: null }), 1000);
-      wait = 1300;
-    }
-    setTimeout(() => {
-      const item = galleries[slot].items.find((it) => it.id === id);
-      if (!item) return;
-      if (fails) Object.assign(item, { state: "failed", error: "Couldn't download the cutout model: offline" });
-      else Object.assign(item, { state: "ready", error: null, cut: true, cutout: true });
-      emit("picture-changed", { slot, gallery: changed(slot) });
-    }, wait);
-  };
   const photos = {
     artists: new Set(params.has("artistPhoto") ? [photoKey(params.get("artistPhoto"))] : []),
     genres: new Set(),
@@ -345,25 +285,6 @@
       lyricsFiles = on;
       return settingsDto();
     },
-    // ?timingFails: Time automatically isn't sure. The switch "downloads" in two steps.
-    set_lyrics_timing: ({ on }) => {
-      lyricsTiming = on;
-      if (on) {
-        setTimeout(() => emit("timing-model", { state: "downloading", progress: 0.3, error: null }), 100);
-        setTimeout(() => emit("timing-model", { state: "downloading", progress: 0.8, error: null }), 200);
-        setTimeout(() => emit("timing-model", { state: "ready", progress: 1, error: null }), 300);
-      }
-      return settingsDto();
-    },
-    time_lyrics: async ({ lines }) => {
-      await new Promise((resolve) => setTimeout(resolve, Number(params.get("timingDelay") ?? 300)));
-      if (params.has("timingFails")) throw "Couldn't time these lyrics confidently";
-      return lines.map((_, i) => 2000 + i * 4000);
-    },
-    set_lyrics_recognize: ({ on }) => {
-      lyricsRecognize = on;
-      return settingsDto();
-    },
     set_lyrics_netease: ({ on }) => {
       lyricsNetease = on;
       return settingsDto();
@@ -433,55 +354,6 @@
     pick_image: async () => {
       await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
       return params.has("pickCancel") ? null : "C:\\Pictures\\photo.jpg";
-    },
-    pick_images: async () => {
-      await new Promise((resolve) => setTimeout(resolve, Number(params.get("pickDelay") ?? 0)));
-      return params.has("pickCancel") ? [] : ["C:\\Pictures\\one.png", "C:\\Pictures\\two.jpg"];
-    },
-    add_pictures: ({ slot, paths }) => {
-      if (params.has("addFails")) throw "Couldn't open that image: The image format could not be determined";
-      const gallery = galleries[slot];
-      const skipped = [];
-      for (const _ of paths) {
-        if (gallery.items.length >= 50) {
-          skipped.push("A gallery holds up to 50 pictures");
-          break;
-        }
-        cutLater(slot, newPicture(slot, "cutting"));
-      }
-      return { ...changed(slot), ...(skipped.length ? { skipped } : {}) };
-    },
-    remove_picture: ({ slot, id }) => {
-      const gallery = galleries[slot];
-      const at = gallery.items.indexOf(pictureItem(slot, id));
-      gallery.items.splice(at, 1);
-      if (gallery.chosen === id) gallery.chosen = (gallery.items[at] ?? gallery.items[at - 1])?.id ?? null;
-      return changed(slot);
-    },
-    choose_picture: ({ slot, id }) => {
-      pictureItem(slot, id);
-      galleries[slot].chosen = id;
-      return changed(slot);
-    },
-    set_cutout: ({ slot, id, on }) => {
-      pictureItem(slot, id).cutout = on;
-      return changed(slot);
-    },
-    retry_cutout: ({ slot, id }) => {
-      Object.assign(pictureItem(slot, id), { state: "cutting", error: null });
-      cutLater(slot, id, { fails: false });
-      return changed(slot);
-    },
-    get_host: () => host,
-    set_hosting: ({ on }) => {
-      host = on
-        ? { on, address: "http://192.168.1.20:8734", code: host.code ?? "482913", error: null }
-        : { on, address: null, code: null, error: null };
-      return host;
-    },
-    new_host_code: () => {
-      host = { ...host, code: "730264" };
-      return host;
     },
     set_language: ({ language: next }) => {
       if (params.has("languageFails")) throw "Couldn't save the Language setting";
@@ -687,20 +559,6 @@
     return `data:image/svg+xml,${encodeURIComponent(svg)}#artwork`;
   }
 
-  // The lobby image: a standing figure with a halo on a transparent background.
-  const LOBBY_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 140">' +
-    '<ellipse cx="30" cy="7" rx="12" ry="3.5" fill="none" stroke="#ffd43b" stroke-width="2"/>' +
-    '<circle cx="30" cy="22" r="11" fill="#f2d3c2"/><path d="M18 20q12-16 24 0v8q-12-6-24 0z" fill="#2b4f86"/>' +
-    '<path d="M16 38q14-6 28 0l4 46H12z" fill="#1d6fd1"/><path d="M12 84h36l6 26H6z" fill="#173d73"/>' +
-    '<rect x="20" y="110" width="7" height="28" fill="#f2d3c2"/><rect x="33" y="110" width="7" height="28" fill="#f2d3c2"/></svg>';
-
-  // Each picture its own coat color, so the harness can tell them apart.
-  const lobbySvg = (path) => {
-    const hue = [...path].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 0);
-    return LOBBY_SVG.replace("#1d6fd1", `hsl(${hue} 70% 47%)`);
-  };
-
   const dropHandlers = [];
   window.__mockDrop = (payload) => dropHandlers.forEach((handler) => handler({ payload }));
 
@@ -720,12 +578,7 @@
         }
         return result ?? null;
       },
-      convertFileSrc: (path, protocol) =>
-        protocol === "artwork"
-          ? path.startsWith("picture/")
-            ? `data:image/svg+xml,${encodeURIComponent(lobbySvg(path))}#${path}`
-            : artworkUrl(path)
-          : coverUrl(Number(path)),
+      convertFileSrc: (path, protocol) => (protocol === "artwork" ? artworkUrl(path) : coverUrl(Number(path))),
     },
     webview: {
       getCurrentWebview: () => ({

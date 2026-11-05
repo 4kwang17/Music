@@ -21,10 +21,6 @@ use crate::aliases::{Alias, AliasBook};
 use netease::Netease;
 use sidecar::{SidecarSweep, Sidecars};
 
-use crate::recognize::shazam::{self, Shazam};
-use crate::recognize::{Parts, Recognize, Recognizer};
-use crate::timing::Engine;
-use crate::timing::timer::{self, Timer};
 
 pub use cache::{LyricsCache, file_stamp};
 pub use find::{Tried, find, without_times};
@@ -35,8 +31,6 @@ pub use pass::{Finder, LyricsPass, Progress};
 pub const LRCLIB: &str = "https://lrclib.net";
 /// Where synced lyrics LRCLIB lacks are looked up.
 pub const NETEASE: &str = "https://music.163.com";
-/// Shazam, for songs still without lyrics.
-pub const SHAZAM: &str = "https://amp.shazam.com";
 
 /// The app's lyrics: the cache, the services' clients, the aliases lookups
 /// try, the NetEase switch and the background pass.
@@ -50,11 +44,6 @@ pub struct Lyricist {
     pub sidecars: Arc<Sidecars>,
     pub sweep: SidecarSweep,
     pub pass: LyricsPass,
-    /// Songs still without lyrics, recognized from their audio.
-    pub recognizer: Recognizer,
-    /// Plain lyrics timed on this PC: the models, and the pass that uses them.
-    pub engine: Arc<Engine>,
-    pub timer: Timer,
 }
 
 /// Lookups on LRCLIB (and NetEase while its switch is on) with the aliases of the moment.
@@ -84,19 +73,14 @@ impl Finder for Lookup {
 }
 
 impl Lyricist {
-    #[allow(clippy::too_many_arguments)]
     pub fn start(
         cache_file: &Path,
         base_url: &str,
         netease_url: &str,
-        shazam_url: &str,
-        models_dir: &Path,
         aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Arc<dyn Fn(&Path) + Send + Sync>,
         on_files: Box<dyn Fn(usize, usize) + Send>,
-        on_recognized: Box<dyn Fn(usize, usize) + Send + Sync>,
-        on_timing: Box<dyn Fn(usize, usize, usize) + Send + Sync>,
     ) -> Lyricist {
         let sidecars = Sidecars::new();
         let mut loaded = LyricsCache::load(cache_file);
@@ -112,57 +96,15 @@ impl Lyricist {
             aliases: Arc::clone(&aliases),
             netease_on: Arc::clone(&netease_on),
         };
-        let finder = Arc::new(finder);
-        let found = Arc::clone(&on_found);
         let pass = LyricsPass::start(
             Arc::clone(&cache),
-            finder.clone(),
+            Arc::new(finder),
             Arc::new(SystemClock),
             on_progress,
-            Box::new(move |path| found(path)),
+            Box::new(move |path| on_found(path)),
         );
         let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
-        let shazam = Shazam::new(shazam_url, Arc::new(SystemClock));
-        // A file that can't be decoded is a song that can't be recognized.
-        let recognize: Recognize = Arc::new(move |t: &TrackInfo| match crate::audio16k::snippets_16k(&t.path, t.duration_ms) {
-            Ok(snippets) => shazam::recognize(&shazam, &snippets),
-            Err(_) => Ok(None),
-        });
-        let recognizer = Recognizer::start(Parts {
-            cache: Arc::clone(&cache),
-            finder,
-            recognize,
-            pass_idle: pass.idle(),
-            in_flight: Arc::clone(pass.in_flight()),
-            clock: Arc::new(SystemClock),
-            stat: Box::new(file_stamp),
-            on_found: Box::new({
-                let found = Arc::clone(&on_found);
-                move |path| found(path)
-            }),
-            on_progress: on_recognized,
-        });
-        let engine = Arc::new(Engine::new(models_dir.to_path_buf()));
-        let timing = Arc::clone(&engine);
-        let timer = Timer::start(timer::Parts {
-            cache: Arc::clone(&cache),
-            time: Arc::new(move |path, lines| timing.time(path, lines)),
-            // After the lookups, and never while the person's Time automatically waits.
-            pass_idle: {
-                let (lookups_done, engine) = (pass.idle(), Arc::clone(&engine));
-                Arc::new(move || lookups_done() && !engine.wanted())
-            },
-            in_flight: Arc::clone(pass.in_flight()),
-            clock: Arc::new(SystemClock),
-            stat: Box::new(file_stamp),
-            on_timed: Box::new(move |path| on_found(path)),
-            on_progress: on_timing,
-            on_idle: {
-                let engine = Arc::clone(&engine);
-                Box::new(move || engine.unload())
-            },
-        });
-        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass, recognizer, engine, timer }
+        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass }
     }
 }
 

@@ -1,7 +1,7 @@
 // Wires the UI to the backend: library, tabs and pages, events and keyboard.
 
-import { artworkUrl, coverUrl, invoke, listen, photoVersion, pictureUrl, setPhotoVersion } from "./api.js";
-import { applyAppearance, cacheAppearance, normalizeAppearance, pictureSlot, windowStorage } from "./appearance.js";
+import { artworkUrl, coverUrl, invoke, listen, photoVersion, setPhotoVersion } from "./api.js";
+import { applyAppearance, cacheAppearance, normalizeAppearance, windowStorage } from "./appearance.js";
 import { aliasesText, aliasWords, createAliasIndex, naming, resolveLanguage, shownTrack } from "./aliases.js";
 import { createAliasDialog } from "./aliasdialog.js";
 import { createBrowser, picture, songsAndAlbums } from "./browse.js";
@@ -14,7 +14,6 @@ import { formatCount, formatDuration } from "./format.js";
 import { genreLookups, saveFailure } from "./genres.js";
 import { NO_GENRE, UNKNOWN_ALBUM, UNKNOWN_ARTIST, albumKeyOf, findGroup, groupAlbums, groupArtists, groupGenres, splitArtists } from "./groups.js";
 import { hideMenu, showMenu } from "./menu.js";
-import { galleryLabel, galleryTiles, isNewer, nextChosen } from "./gallery.js";
 import { photoNames, pictureOf } from "./pictures.js";
 import { createPlayer } from "./player.js";
 import { addedMessage, keepsOrder, moveTarget, nudgeTarget, playlistGroups } from "./playlists.js";
@@ -76,22 +75,11 @@ const state = {
     files: true,
     filesSaved: 0,
     filesFailed: 0,
-    recognize: true,
-    recognizedNamed: 0,
-    recognizedAsked: 0,
-    timing: false,
-    timed: 0,
-    timingTotal: 0,
-    timingLeft: 0,
-    timingModel: null,
     checked: 0,
     total: 0,
   },
   // Keys of the photos that exist, per kind.
   photos: { artists: new Set(), genres: new Set(), playlists: new Set() },
-  // The looks' picture galleries by slot (Blue Archive's lobby, Konosuba's characters), as gallery.js reads them.
-  galleries: {},
-  modelStatus: "", // the cutout model's download, said in the gallery row
   shownSong: undefined, // the song the now-playing panel last showed
 };
 
@@ -250,98 +238,11 @@ const settings = createSettings(document, {
   onLyricsOnline: chooseLyricsOnline,
   onLyricsNetease: chooseLyricsNetease,
   onLyricsFiles: chooseLyricsFiles,
-  onLyricsRecognize: chooseLyricsRecognize,
-  onLyricsTiming: chooseLyricsTiming,
   onLookAgain: lookAgainForLyrics,
-  onHosting: chooseHosting,
-  onNewHostCode: replaceHostCode,
   onFindGenres: openFindGenres,
   onLanguage: chooseLanguage,
   onEditAliases: () => openAliases(),
-  onGallery: {
-    add: addPictures,
-    choose: (id) => changeGallery("choose_picture", { id }),
-    remove: removePicture,
-    cutout: (id, on) => changeGallery("set_cutout", { id, on }),
-    retry: (id) => changeGallery("retry_cutout", { id }),
-  },
 });
-
-// The looks' pictures (Blue Archive's lobby, Konosuba's characters): a
-// gallery each, one picture shown
-
-/** A picture's address; it changes when the picture switches between its cutout and its original. */
-const pictureAddress = (slot) => (item) => pictureUrl(`${slot}/${item.id}`, item.cutout && item.cut ? "cut" : "original");
-
-/** The gallery the current look and character use (its slot; none for other looks). */
-function currentGallery() {
-  const slot = pictureSlot(state.appearance.look, state.appearance.character);
-  return { slot, gallery: slot ? state.galleries[slot] : undefined };
-}
-
-/** The gallery row as Settings shows it; `focus` as `showGallery` takes it. */
-function gallerySetting(focus) {
-  const { slot, gallery } = currentGallery();
-  return {
-    slot,
-    label: slot ? galleryLabel(slot) : "",
-    tiles: slot ? galleryTiles(gallery, pictureAddress(slot)) : [],
-    status: state.modelStatus,
-    focus,
-  };
-}
-
-/** Show the current look's chosen picture, or none. */
-function applyLobby() {
-  const root = document.documentElement;
-  const { slot, gallery } = currentGallery();
-  const chosen = gallery?.items.find((item) => item.id === gallery.chosen);
-  root.classList.toggle("has-lobby", Boolean(chosen));
-  if (chosen) root.style.setProperty("--lobby", `url("${pictureAddress(slot)(chosen)}")`);
-  else root.style.removeProperty("--lobby");
-}
-
-/** Keep `gallery` as `slot`'s and show it, unless a newer copy is already here. */
-function setGallery(slot, gallery, focus) {
-  if (!isNewer(state.galleries[slot], gallery)) return;
-  state.galleries = { ...state.galleries, [slot]: gallery };
-  applyLobby();
-  settings.showGallery(gallerySetting(focus));
-}
-
-let adding = false; // a picker or an add is under way; Add… waits for it
-
-async function addPictures() {
-  const { slot } = currentGallery();
-  if (!slot || adding) return;
-  adding = true;
-  settings.showGalleryBusy(true);
-  try {
-    const paths = await run("pick_images");
-    if (!paths?.length) return;
-    const gallery = await run("add_pictures", { slot, paths });
-    if (!gallery) return;
-    for (const message of gallery.skipped ?? []) toast(message);
-    setGallery(slot, gallery);
-  } finally {
-    adding = false;
-    settings.showGalleryBusy(false);
-  }
-}
-
-/** Run a gallery command on picture `args.id` of the current gallery and show the result. */
-async function changeGallery(command, args, focus) {
-  const { slot } = currentGallery();
-  if (!slot) return;
-  const gallery = await run(command, { slot, ...args });
-  if (gallery) setGallery(slot, gallery, focus);
-}
-
-/** Remove a picture; focus moves to the next tile, else the previous, else Add…. */
-function removePicture(id) {
-  const items = currentGallery().gallery?.items ?? [];
-  return changeGallery("remove_picture", { id }, nextChosen(items, id, id) ?? "add");
-}
 
 // Find genres
 
@@ -426,26 +327,6 @@ async function chooseLyricsFiles(on) {
   }
 }
 
-/** The Shazam switch in Settings: applies at once, then it's saved. */
-async function chooseLyricsRecognize(on) {
-  state.lyricsSettings = { ...state.lyricsSettings, recognize: on };
-  try {
-    await invoke("set_lyrics_recognize", { on });
-  } catch {
-    toast("Couldn't save the Lyrics setting");
-  }
-}
-
-/** The timing switch in Settings: applies at once (the models download first), then it's saved. */
-async function chooseLyricsTiming(on) {
-  state.lyricsSettings = { ...state.lyricsSettings, timing: on };
-  try {
-    await invoke("set_lyrics_timing", { on });
-  } catch {
-    toast("Couldn't save the Lyrics setting");
-  }
-}
-
 /** Look again for songs without lyrics (Settings): the background pass takes them. */
 async function lookAgainForLyrics() {
   try {
@@ -497,24 +378,6 @@ const aliasDialog = createAliasDialog(document, {
     ]),
 });
 
-
-// Hosting: the web page for phones and other devices on this network
-
-async function chooseHosting(on) {
-  try {
-    settings.showHost(await invoke("set_hosting", { on }));
-  } catch (error) {
-    toast(String(error));
-  }
-}
-
-async function replaceHostCode() {
-  try {
-    settings.showHost(await invoke("new_host_code"));
-  } catch (error) {
-    toast(String(error));
-  }
-}
 
 /** Lossless switched in Settings: lock the volume at once, then save. */
 async function chooseLossless(on) {
@@ -668,7 +531,6 @@ async function loadSettings() {
   const loaded = await run("get_settings");
   if (!loaded) return;
   state.views = loaded.views;
-  state.galleries = loaded.pictures ?? {};
   state.sound = { lossless: loaded.lossless, losslessAvailable: loaded.losslessAvailable };
   state.lyricsSettings = {
     online: loaded.lyricsOnline,
@@ -676,14 +538,6 @@ async function loadSettings() {
     files: loaded.lyricsFiles,
     filesSaved: loaded.lyricsFilesSaved,
     filesFailed: loaded.lyricsFilesFailed,
-    recognize: loaded.lyricsRecognize,
-    recognizedNamed: loaded.lyricsRecognizedNamed,
-    recognizedAsked: loaded.lyricsRecognizedAsked,
-    timing: loaded.lyricsTiming,
-    timed: loaded.lyricsTimed,
-    timingTotal: loaded.lyricsTimingTotal,
-    timingLeft: loaded.lyricsTimingLeft,
-    timingModel: state.lyricsSettings.timingModel,
     checked: loaded.lyricsChecked,
     total: loaded.lyricsTotal,
   };
@@ -702,10 +556,8 @@ async function setAppearance(appearance, { cache = true } = {}) {
   }
   state.appearance = next;
   if (cache) cacheAppearance(windowStorage(), next);
-  applyLobby();
   // The rows in Settings that depend on the look
   settings.showCharacter(next.look);
-  settings.showGallery(gallerySetting());
   // Looks set the rows' height (Blue Archive's task cards are taller).
   tracklist.relayout();
   pageList.relayout();
@@ -718,7 +570,6 @@ async function loadPhotos() {
   const photos = await run("get_photos");
   if (!photos) return;
   setPhotoVersion(photos.version);
-  applyLobby();
   state.photos = {
     artists: new Set(photos.artists.map((key) => key.normalize("NFC"))),
     genres: new Set(photos.genres.map((key) => key.normalize("NFC"))),
@@ -1359,9 +1210,7 @@ $("folder-button").addEventListener("click", chooseFolder);
 function openSettings() {
   settings.showLanguage(state.languageSetting);
   settings.showAliases(aliasesText(state.aliases.length));
-  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting(), gallerySetting());
-  // Asked each time: this PC's address changes with the network it's on.
-  invoke("get_host").then(settings.showHost).catch(() => {});
+  settings.open(state.views, state.appearance, state.sound, state.lyricsSettings, genresSetting());
 }
 
 $("settings-button").addEventListener("click", openSettings);
@@ -1526,21 +1375,6 @@ async function start() {
       state.lyricsSettings = { ...state.lyricsSettings, filesSaved: saved, filesFailed: failed };
       settings.showLyricsFiles(saved, failed);
     }),
-    listen("timing-progress", ({ timed, total, left }) => {
-      state.lyricsSettings = { ...state.lyricsSettings, timed, timingTotal: total, timingLeft: left };
-      settings.showLyricsTiming({ timed, total, left, model: state.lyricsSettings.timingModel });
-    }),
-    listen("timing-model", (model) => {
-      // A finished download leaves the line to the songs' count.
-      const timingModel = model.state === "ready" ? null : model;
-      state.lyricsSettings = { ...state.lyricsSettings, timingModel };
-      const { timed, timingTotal, timingLeft } = state.lyricsSettings;
-      settings.showLyricsTiming({ timed, total: timingTotal, left: timingLeft, model: timingModel });
-    }),
-    listen("lyrics-recognized", ({ named, asked }) => {
-      state.lyricsSettings = { ...state.lyricsSettings, recognizedNamed: named, recognizedAsked: asked };
-      settings.showLyricsRecognized(named, asked);
-    }),
     listen("lyrics-progress", ({ checked, total }) => {
       state.lyricsSettings = { ...state.lyricsSettings, checked, total };
       settings.showLyricsProgress(checked, total);
@@ -1550,11 +1384,6 @@ async function start() {
     }),
     listen("player-error", ({ message }) => toast(message)),
     listen("photos-changed", loadPhotos),
-    listen("picture-changed", ({ slot, gallery }) => setGallery(slot, gallery)),
-    listen("cutout-model", ({ state: model, progress }) => {
-      state.modelStatus = model === "downloading" ? `Downloading the cutout model… ${Math.floor(progress * 100)}%` : "";
-      settings.showGalleryStatus(state.modelStatus);
-    }),
     listen("playlists-changed", loadPlaylists),
   ]);
   watchDrops();

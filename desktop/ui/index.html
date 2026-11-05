@@ -217,7 +217,6 @@
       </div>
       <div class="lv-stage">
         <div class="lv-side">
-          <div class="lv-lobby" aria-hidden="true"></div>
           <button class="lv-cover" id="lv-cover-button" type="button" aria-label="Close lyrics" title="Close (Esc)">
             <span class="np-spin">
               <img id="lv-cover" alt="" hidden />
@@ -276,7 +275,6 @@
           <div class="find-sync-tools">
             <button class="button-secondary" id="find-sync-tap" type="button">Tap</button>
             <button class="button-secondary" id="find-sync-undo" type="button">Undo</button>
-            <button class="button-secondary" id="find-sync-auto" type="button">Time automatically</button>
             <button class="button-secondary" id="find-sync-play" type="button">Pause</button>
             <span class="find-sync-position" id="find-sync-position"></span>
           </div>
@@ -372,15 +370,6 @@
               <label><input type="radio" name="character" value="darkness" /> Darkness</label>
             </div>
           </div>
-          <div class="setting-row gallery-row" id="gallery-row" hidden>
-            <span id="gallery-label">Lobby pictures</span>
-            <div class="gallery">
-              <ul class="gallery-tiles" id="gallery-tiles" aria-labelledby="gallery-label"></ul>
-              <button class="button-secondary gallery-add" id="gallery-add" type="button" aria-describedby="gallery-label">Add…</button>
-            </div>
-            <p class="gallery-status" id="gallery-status" aria-live="polite"></p>
-            <p class="setting-help" id="gallery-help">Kept on this PC only. Pictures are cut out automatically; already transparent ones are kept as they are.</p>
-          </div>
         </section>
         <section class="settings-section" id="language-settings" aria-labelledby="language-heading">
           <h3 class="settings-heading" id="language-heading">Language &amp; aliases</h3>
@@ -422,18 +411,6 @@
             <p class="setting-help" id="lyrics-netease-help">Titles and artists of songs LRCLIB has no synced lyrics for are sent to music.163.com (NetEase Cloud Music).</p>
           </div>
           <div class="setting-row switch-row">
-            <label for="lyrics-recognize">Recognize songs without lyrics (Shazam)</label>
-            <input class="switch" id="lyrics-recognize" type="checkbox" role="switch" aria-describedby="lyrics-recognize-help lyrics-recognize-count" />
-            <p class="setting-help" id="lyrics-recognize-help">A fingerprint of a few seconds of each song without lyrics is sent to Shazam to learn its name; the audio stays on this PC.</p>
-            <p class="setting-help" id="lyrics-recognize-count" aria-live="polite"></p>
-          </div>
-          <div class="setting-row switch-row">
-            <label for="lyrics-timing">Time plain lyrics on this PC</label>
-            <input class="switch" id="lyrics-timing" type="checkbox" role="switch" aria-describedby="lyrics-timing-help lyrics-timing-count" />
-            <p class="setting-help" id="lyrics-timing-help">Times lyrics that have no timing by listening to the song, on this PC. Only timings it's sure of are kept. Needs a one-time download of about 440 MB. Uses the MMS speech model (Meta, CC-BY-NC 4.0: personal use only).</p>
-            <p class="setting-help" id="lyrics-timing-count" aria-live="polite"></p>
-          </div>
-          <div class="setting-row switch-row">
             <label for="lyrics-files">Save lyrics as .lrc files beside songs</label>
             <input class="switch" id="lyrics-files" type="checkbox" role="switch" aria-describedby="lyrics-files-help lyrics-files-count" />
             <p class="setting-help" id="lyrics-files-help">Other players and this app on other PCs read them.</p>
@@ -443,23 +420,6 @@
             <span id="lyrics-again-label">Songs without lyrics</span>
             <button class="button-secondary" id="lyrics-look-again" type="button" aria-describedby="lyrics-again-label lyrics-look-again-status">Look again for songs without lyrics</button>
             <p class="setting-help" id="lyrics-look-again-status" aria-live="polite"></p>
-          </div>
-        </section>
-        <section class="settings-section" id="host-settings" aria-labelledby="host-heading">
-          <h3 class="settings-heading" id="host-heading">Phones &amp; other devices</h3>
-          <div class="setting-row switch-row">
-            <label for="hosting">Host on this network</label>
-            <input class="switch" id="hosting" type="checkbox" role="switch" aria-describedby="hosting-help" />
-            <p class="setting-help" id="hosting-help">Browse your library and play songs in the browser of a phone or other device on the same Wi-Fi. The sound plays on that device. Stays available while this app is open. If a device can't connect, allow Music Player through this PC's firewall.</p>
-            <p class="host-error" id="host-error" role="alert"></p>
-            <dl class="host-details" id="host-details" hidden>
-              <dt>Address</dt>
-              <dd id="host-address"></dd>
-              <dt>Code</dt>
-              <dd id="host-code"></dd>
-            </dl>
-            <button class="button-secondary host-new-code" id="host-new-code" type="button" aria-describedby="host-new-code-help">New code</button>
-            <p class="setting-help" id="host-new-code-help">Each device asks for the code once. A new code signs every device out.</p>
           </div>
         </section>
         <section class="settings-section" aria-labelledby="views-heading">

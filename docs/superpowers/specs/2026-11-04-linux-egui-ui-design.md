@@ -2,7 +2,9 @@
 
 Status: the person approved the direction on 2026-11-04 after the measurements below ("approved, mac and
 windows can stay on webkit"), and this spec on 2026-11-05 ("approved"). Amended on 2026-11-05: the person
-removed every video feature, YouTube included, from the app on all three systems (§12). Calls marked
+removed every video feature, YouTube included, from the app on all three systems (§12). Amended again on
+2026-11-05: the person made the app a lightweight music player, removing timing lyrics on this PC, Shazam,
+the looks' picture galleries and cut-outs, and the phone page (§13). Calls marked
 **(my call)** were made by me, not the person.
 
 ## 1. Why
@@ -61,7 +63,6 @@ Non-goals:
 - egui on Windows or macOS.
 - New features, or changes to the web UI. The web UI's behaviour is the spec for the egui one.
 - Pixel-identical looks. Close enough that someone who knows the look recognises it.
-- The phone page (`desktop/web/`): it stays HTML, served by the backend, unchanged.
 - Full screen-reader support. egui's AccessKit output is turned on, but matching WebKit isn't a goal.
 
 Anti-goals (a failure even if it runs):
@@ -75,9 +76,9 @@ Anti-goals (a failure even if it runs):
 
 ### 4.1 The backend crate (new): `backend/`, crate `music-backend`
 
-Everything in `desktop/src/` that isn't Tauri glue moves here: `AppState` and the modules (lyrics, timing,
-recognize, host, genres, pictures, cutter, cutout, photos, playlists, settings, aliases, model, textmatch,
-lobby, audio16k, media). The video and YouTube modules are gone by then (§12). Its tests move with it. It
+Everything in `desktop/src/` that isn't Tauri glue moves here: `AppState` and the modules (lyrics, genres,
+photos, playlists, settings, aliases, textmatch, media). The video and YouTube modules are gone by then (§12),
+and timing, recognize, host, pictures, cutter, cutout, model, lobby and audio16k since (§13). Its tests move with it. It
 must not depend on `tauri`.
 
 The Tauri ties are replaced like this:
@@ -154,12 +155,11 @@ Each item behaves as the web UI does; when in doubt, the web UI's code (`desktop
 - **Player:** play/pause, previous/next, seek, volume, shuffle, repeat, the lossless badge where shown, and
   the cover.
 - **Lyrics:** the side pane and the full lyrics view (L), synced highlighting.
-- **Dialogs:** Settings (every section, including hosting, language for names, lyrics sources, timing, looks
+- **Dialogs:** Settings (every section, including language for names, lyrics sources, looks
   with previews), Edit tags (one and several songs, with its
-  report), Find lyrics (results, preview, own lyrics, open .lrc, tap to sync, auto timing progress), Find
+  report), Find lyrics (results, preview, own lyrics, open .lrc, tap to sync), Find
   genres, aliases, name (new / rename playlist), confirm, report.
-- **Pictures:** the looks' galleries (add, remove, choose, cut-out status).
-- **Everything else the backend sends:** scan progress, errors, model downloads, hosting status.
+- **Everything else the backend sends:** scan progress, errors.
 
 Input: the README's keyboard table, mouse wheel and touchpad scrolling, right-click menus, and IME typing in
 every text field.
@@ -170,7 +170,7 @@ A look is data plus a few painters:
 - **Tokens** for light and dark: colours, accent default, corner radii, spacing, fonts, shadows, and which
   material panels use (solid, frosted glass, …).
 - **Backdrops and decorations** drawn by code where tokens can't do it (Glass's glowing cover, Vinyl's record,
-  Neon's glow, the character pictures of Konosuba and Blue Archive, …), using `gfx/`.
+  Neon's glow, Konosuba's character effects, …), using `gfx/`.
 
 The CSS in `desktop/ui/looks/*.css` and `styles.css` is the reference. Each look is checked by screenshots of
 both apps at the same window size, side by side, in light and dark **(my call on the check)**. Order: Glass (the
@@ -194,13 +194,13 @@ Each phase leaves both apps working and is merged on its own.
 0b. **Remove the video features** from the app on all three systems (§12), so phase 1 moves less code.
 1. **Backend crate:** §4.1. The Tauri app unchanged on all three systems; all tests pass. I run
    `cargo check` for the Windows and macOS targets; then the person builds and runs the Tauri app on their
-   Windows PC (and Mac) and checks playback, media keys, lossless, lyrics and hosting before it is
+   Windows PC (and Mac) and checks playback, media keys, lossless and lyrics before it is
    merged. A short checklist for that run is part of the phase.
 2. **egui shell:** window, tabs, songs list, player bar, playback, search, keyboard, single instance, MPRIS,
    settings saved, Material look.
 3. **Now playing:** side pane, lyrics view, the Glass look. This is where goal 1 is
    checked for real.
-4. **The rest of §5:** browse and pages, playlists, dialogs, pictures.
+4. **The rest of §5:** browse and pages, playlists, dialogs.
 5. **The other seven looks.**
 6. **Switch:** the README says Linux runs `music-linux`.
 
@@ -252,3 +252,30 @@ What stays **(my calls)**:
 - **Old settings files open.** `videoFeatures`, `showVideos` and `geminiKey` in an existing `settings.json` are
   ignored and dropped at the next save; nothing else in the file changes.
 - **The phone page** keeps streaming songs in byte ranges (the range parser moves from `video.rs` to `host/`).
+  (Superseded: the phone page went too, §13.)
+
+## 13. A lightweight music player (amendment, 2026-11-05)
+
+The person asked for "a lightweight, music player focused app" and chose what goes: **timing lyrics on this
+PC, Shazam recognition, the looks' picture galleries with their cut-outs, and the phone page**, on all three
+systems. The looks (all nine), aliases and NetEase lyrics stay.
+
+What goes:
+- Timing plain lyrics on this PC: Settings → Time plain lyrics on this PC, Find lyrics… → Sync… → Time
+  automatically, the MMS and Demucs models it downloaded (about 440 MB) and the Japanese dictionary built into
+  the app for it (most of the app's size).
+- Shazam: Settings → Recognize songs without lyrics, and the "recognized as" credit under lyrics.
+- The picture galleries: Settings → Appearance → Lobby pictures / Pictures of <character>, the cut-out model,
+  and the pictures drawn behind Blue Archive's and Konosuba's panels. Both looks, and Konosuba's characters
+  (their colors and effects), stay.
+- Settings → Phones & other devices, the web page it served (`desktop/web/`) and its server.
+- ONNX Runtime, `lindera`, `rubato`, `rustfft`, `tiny_http` and the other crates only these used.
+
+What stays **(my calls)**:
+- **Lyrics already timed on this PC** stay synced and still say "Timed on this PC"; lyrics found under a name
+  Shazam heard stay too. The lyrics cache's `recognized` and `timing` marks are ignored and dropped as each
+  entry is next saved.
+- **Old settings files open.** `lyricsRecognize`, `lyricsTiming`, `hostOn` and `hostAccess` are ignored and
+  dropped at the next save.
+- **Files left on disk, unread:** the downloaded models in the cache folder (`models/`) and the galleries'
+  pictures in the config folder (`pictures/`). The README says where they are so they can be deleted.

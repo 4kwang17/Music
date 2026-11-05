@@ -164,10 +164,6 @@ fn named_photo(
 }
 
 pub fn artwork_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
-    // The looks' pictures live in the config folder, not the music folder.
-    if let Some(response) = crate::pictures::picture_response(&backend.pictures, request_path) {
-        return response;
-    }
     let root = music_root(backend);
     artwork_response(root.as_deref(), request_path)
 }
