@@ -328,8 +328,7 @@ impl eframe::App for MusicApp {
         let mut fills = (tokens.bg, tokens.surface);
         if let Some(frost) = &mut self.frost {
             let rect = ui.ctx().viewport_rect();
-            let size = [rect.width() as u32, rect.height() as u32];
-            if let Some(texture) = frost.backdrop(ui.ctx(), &self.backend, current, size) {
+            if let Some(texture) = frost.backdrop(ui.ctx(), &self.backend, current) {
                 let uv = cover_uv(texture.size_vec2(), rect.size());
                 ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
                 fills = (tokens.bg.gamma_multiply(0.55), tokens.surface.gamma_multiply(0.6));

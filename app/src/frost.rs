@@ -15,19 +15,25 @@ use music_core::TrackId;
 /// The blurred copy's longer side: small, then stretched by the GPU's filtering.
 const SMALL: u32 = 96;
 
-/// When the blurred backdrop has to be made again.
+/// When the blurred backdrop has to be made again: only for a new cover (the blurred copy is
+/// always small, and drawing stretches it to the window, so the window's size doesn't matter).
 #[derive(Default)]
 pub struct FrostCache {
-    key: Option<(Option<TrackId>, [u32; 2])>,
+    /// The cover last asked for (`Some(None)`: no cover).
+    key: Option<Option<TrackId>>,
 }
 
 impl FrostCache {
-    /// Whether the backdrop for `cover` at window `size` has to be made (it changed).
-    pub fn needs_redraw(&mut self, cover: Option<TrackId>, size: [u32; 2]) -> bool {
-        let key = Some((cover, size));
-        let changed = self.key != key;
-        self.key = key;
+    /// Whether the backdrop for `cover` has to be made (it changed).
+    pub fn needs_redraw(&mut self, cover: Option<TrackId>) -> bool {
+        let changed = self.key != Some(cover);
+        self.key = Some(cover);
         changed
+    }
+
+    /// Whether a finished blur of `cover` is still the one wanted (an older one is dropped).
+    pub fn wanted(&self, cover: Option<TrackId>) -> bool {
+        self.key == Some(cover)
     }
 }
 
@@ -77,8 +83,8 @@ pub fn on() -> bool {
 pub struct Frost {
     cache: FrostCache,
     texture: Option<egui::TextureHandle>,
-    tx: Sender<Option<egui::ColorImage>>,
-    rx: Receiver<Option<egui::ColorImage>>,
+    tx: Sender<(Option<TrackId>, Option<egui::ColorImage>)>,
+    rx: Receiver<(Option<TrackId>, Option<egui::ColorImage>)>,
 }
 
 impl Frost {
@@ -87,12 +93,14 @@ impl Frost {
         Frost { cache: FrostCache::default(), texture: None, tx, rx }
     }
 
-    /// The backdrop for `cover` at the window's `size` (it's made again when either changes).
-    pub fn backdrop(&mut self, ctx: &egui::Context, backend: &Arc<Backend>, cover: Option<TrackId>, size: [u32; 2]) -> Option<egui::TextureHandle> {
-        if let Some(image) = self.rx.try_iter().last() {
-            self.texture = image.map(|image| ctx.load_texture("frost", image, egui::TextureOptions::LINEAR));
+    /// The backdrop for `cover` (made again when it changes).
+    pub fn backdrop(&mut self, ctx: &egui::Context, backend: &Arc<Backend>, cover: Option<TrackId>) -> Option<egui::TextureHandle> {
+        for (made_for, image) in self.rx.try_iter().collect::<Vec<_>>() {
+            if self.cache.wanted(made_for) {
+                self.texture = image.map(|image| ctx.load_texture("frost", image, egui::TextureOptions::LINEAR));
+            }
         }
-        if self.cache.needs_redraw(cover, size) {
+        if self.cache.needs_redraw(cover) {
             let (backend, tx, ctx) = (Arc::clone(backend), self.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let image = cover.and_then(|id| backend.cover_image(id)).and_then(|bytes| image::load_from_memory(&bytes).ok());
@@ -100,7 +108,7 @@ impl Frost {
                     let small = blur(&image.to_rgba8(), 6, 1.4);
                     egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], small.as_raw())
                 });
-                let _ = tx.send(made);
+                let _ = tx.send((cover, made));
                 ctx.request_repaint();
             });
         }
@@ -113,14 +121,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_blur_is_redrawn_only_when_its_input_changes() {
+    fn the_blur_is_redrawn_only_when_the_cover_changes() {
         let mut cache = FrostCache::default();
-        assert!(cache.needs_redraw(Some(1), [800, 600]), "first time");
-        assert!(!cache.needs_redraw(Some(1), [800, 600]), "same cover, same size");
-        assert!(cache.needs_redraw(Some(1), [1024, 600]), "a new size");
-        assert!(cache.needs_redraw(Some(2), [1024, 600]), "a new cover");
-        assert!(cache.needs_redraw(None, [1024, 600]), "no cover any more");
-        assert!(!cache.needs_redraw(None, [1024, 600]));
+        assert!(cache.needs_redraw(Some(1)), "first time");
+        assert!(!cache.needs_redraw(Some(1)), "same cover (a window resize doesn't matter: the copy is always small)");
+        assert!(cache.needs_redraw(Some(2)), "a new cover");
+        assert!(cache.needs_redraw(None), "no cover any more");
+        assert!(!cache.needs_redraw(None));
+    }
+
+    #[test]
+    fn a_blur_finished_for_an_older_cover_is_dropped() {
+        let mut cache = FrostCache::default();
+        cache.needs_redraw(Some(1));
+        cache.needs_redraw(Some(2));
+        assert!(!cache.wanted(Some(1)), "cover 1's blur came back after cover 2 was asked for");
+        assert!(cache.wanted(Some(2)));
     }
 
     #[test]
