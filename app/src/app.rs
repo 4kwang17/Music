@@ -38,6 +38,8 @@ pub struct MusicApp {
     page_rows: usize,
     /// The window's size and place as last drawn, saved on exit.
     place: Option<music_backend::settings::WindowPlace>,
+    /// Whether the window's kept position was checked against the monitor (first frame).
+    placed: bool,
     covers: crate::covers::Covers,
     /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
     frost: Option<crate::frost::Frost>,
@@ -106,7 +108,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -117,6 +119,16 @@ impl MusicApp {
         if self.theme != Some((tokens, dark)) {
             crate::theme::apply(ctx, &tokens, dark);
             self.theme = Some((tokens, dark));
+        }
+    }
+
+    /// A window kept on a monitor that's gone comes back where it can be seen (once, at start).
+    fn bring_on_screen(&mut self, ctx: &egui::Context) {
+        let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+        let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
+        self.placed = true;
+        if !crate::place::reachable(outer.min.into(), outer.size().into(), monitor.into()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(40.0, 40.0)));
         }
     }
 
@@ -275,6 +287,9 @@ impl eframe::App for MusicApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.stats.frame(std::time::Instant::now());
+        if !self.placed {
+            self.bring_on_screen(ui.ctx());
+        }
         // The size from the window's area in points (Wayland gives no inner rect); the position
         // only where the system tells it.
         self.place = ui.ctx().input(|i| {
