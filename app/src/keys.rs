@@ -127,6 +127,6 @@ mod tests {
         assert_eq!(focus_after(|ui| { ui.button("x").request_focus(); }), KeyFocus::Widget);
         let mut text = String::new();
         assert_eq!(focus_after(|ui| { ui.text_edit_singleline(&mut text).request_focus(); }), KeyFocus::Text);
-        assert_eq!(focus_after(|ui| { ui.button("x"); }), KeyFocus::Nothing);
+        assert_eq!(focus_after(|ui| { let _ = ui.button("x"); }), KeyFocus::Nothing);
     }
 }

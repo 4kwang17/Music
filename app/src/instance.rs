@@ -5,6 +5,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// What a launch found.
@@ -15,35 +16,87 @@ pub enum Claim {
     Second,
 }
 
+/// The first launch's end: later launches are answered from the moment it claims, and the
+/// "show" they ask for waits until the window is up ([`Listener::on_show`]).
 pub struct Listener {
-    listener: Option<TcpListener>,
-    hello: String,
+    shows: Option<Arc<Shows>>,
 }
 
-/// The loopback port for `name`: the same for every launch, in the dynamic range.
-fn port(name: &str) -> u16 {
+/// Shows asked for, and what to do for each once the window is up.
+#[derive(Default)]
+struct Shows {
+    state: Mutex<(usize, Option<Box<dyn Fn() + Send>>)>,
+}
+
+impl Shows {
+    fn ask(&self) {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &state.1 {
+            Some(show) => show(),
+            None => state.0 += 1,
+        }
+    }
+}
+
+/// The loopback port for `key`: the same for every launch, in the dynamic range.
+fn port(key: &str) -> u16 {
     let mut hash: u32 = 0x811c_9dc5;
-    for byte in name.bytes() {
+    for byte in key.bytes() {
         hash ^= byte as u32;
         hash = hash.wrapping_mul(0x0100_0193);
     }
     49152 + (hash % 16384) as u16
 }
 
-/// What a later launch says, and what the first answers.
-fn hello(name: &str) -> String {
-    format!("{name} show")
-}
 const ANSWER: &str = "ok";
 
-/// Claim the app's single instance under `name`.
+/// This user's name, so two people on one computer each run their own app.
+fn user() -> String {
+    ["USER", "USERNAME", "LOGNAME"].iter().find_map(|v| std::env::var(v).ok()).unwrap_or_default()
+}
+
+/// Claim the app's single instance under `name`, for the user running it.
 pub fn claim(name: &str) -> Claim {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port(name)));
-    if asked_first(addr, &hello(name)) {
-        return Claim::Second;
+    claim_as(name, &user())
+}
+
+/// Claim the single instance under `name` for `user`.
+pub fn claim_as(name: &str, user: &str) -> Claim {
+    let key = format!("{name}\u{1}{user}");
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port(&key)));
+    let hello = format!("{key} show");
+    // Twice: a launch started at the same moment may have just taken the port.
+    for attempt in 0..3 {
+        if asked_first(addr, &hello) {
+            return Claim::Second;
+        }
+        if let Ok(listener) = TcpListener::bind(addr) {
+            return Claim::First(Listener { shows: Some(listen(listener, hello)) });
+        }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
     }
-    // Nobody answered as the app: be the first. If something else holds the port, run all the same.
-    Claim::First(Listener { listener: TcpListener::bind(addr).ok(), hello: hello(name) })
+    // Something else holds the port and isn't the app: run on its own.
+    Claim::First(Listener { shows: None })
+}
+
+/// Answer later launches from now on, keeping their "show"s for the window.
+fn listen(listener: TcpListener, hello: String) -> Arc<Shows> {
+    let shows = Arc::new(Shows::default());
+    let asked = Arc::clone(&shows);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut line = String::new();
+            let Ok(reader) = stream.try_clone() else { continue };
+            if BufReader::new(reader).read_line(&mut line).is_ok() && line.trim() == hello {
+                let _ = writeln!(stream, "{ANSWER}");
+                asked.ask();
+            }
+        }
+    });
+    shows
 }
 
 /// Whether the app is listening at `addr` and agreed to show itself.
@@ -58,21 +111,15 @@ fn asked_first(addr: SocketAddr, hello: &str) -> bool {
 }
 
 impl Listener {
-    /// Run `show` (on a background thread) each time a later launch asks.
+    /// Run `show` (on a background thread) for each later launch: at once for those that
+    /// already asked, then as they ask.
     pub fn on_show(self, show: impl Fn() + Send + 'static) {
-        let Some(listener) = self.listener else { return };
-        let hello = self.hello;
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                let mut line = String::new();
-                let Ok(reader) = stream.try_clone() else { continue };
-                if BufReader::new(reader).read_line(&mut line).is_ok() && line.trim() == hello {
-                    let _ = writeln!(stream, "{ANSWER}");
-                    show();
-                }
-            }
-        });
+        let Some(shows) = self.shows else { return };
+        let mut state = shows.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for _ in 0..std::mem::take(&mut state.0) {
+            show();
+        }
+        state.1 = Some(Box::new(show));
     }
 }
 
@@ -105,8 +152,35 @@ mod tests {
     fn a_stranger_on_the_port_is_not_mistaken_for_the_app() {
         let name = format!("music-app-stranger-{}", std::process::id());
         // Something else holds the port and answers nothing useful.
-        let _stranger = TcpListener::bind((Ipv4Addr::LOCALHOST, port(&name))).unwrap();
-        assert!(matches!(claim(&name), Claim::First(_)), "runs on its own rather than exiting");
+        let _stranger = TcpListener::bind((Ipv4Addr::LOCALHOST, port(&format!("{name}\u{1}someone")))).unwrap();
+        assert!(matches!(claim_as(&name, "someone"), Claim::First(_)), "runs on its own rather than exiting");
+    }
+
+    #[test]
+    fn another_users_app_is_not_mistaken_for_ours() {
+        let name = format!("music-app-users-{}", std::process::id());
+        let Claim::First(alice) = claim_as(&name, "alice") else { panic!("alice's first launch") };
+        alice.on_show(|| {});
+        assert!(matches!(claim_as(&name, "bob"), Claim::First(_)), "bob runs his own app");
+        assert!(matches!(claim_as(&name, "alice"), Claim::Second), "alice's second launch finds hers");
+    }
+
+    #[test]
+    fn a_launch_that_asks_before_the_window_is_up_is_answered_and_shown_later() {
+        let name = format!("music-app-early-{}", std::process::id());
+        let Claim::First(first) = claim(&name) else { panic!("the first claim is the first") };
+        // The second launch asks while the first is still starting (no on_show yet).
+        assert!(matches!(claim(&name), Claim::Second), "answered right away");
+        let shown = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&shown);
+        first.on_show(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        while shown.load(Ordering::SeqCst) == 0 && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(shown.load(Ordering::SeqCst), 1, "shown once the window is up");
     }
 
     #[test]
