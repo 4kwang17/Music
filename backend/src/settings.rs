@@ -508,4 +508,33 @@ mod tests {
         let off = Settings { lyrics_files: false, ..Settings::default() };
         assert!(serde_json::to_string(&off).unwrap().contains(r#""lyricsFiles":false"#));
     }
+
+    #[test]
+    fn the_ids_are_the_web_uis() {
+        // A new variant must be added here too: these matches fail to compile until it is.
+        let _ = |m: ColorMode| match m { ColorMode::System | ColorMode::Light | ColorMode::Dark => () };
+        let _ = |a: Accent| match a {
+            Accent::Own | Accent::Rose | Accent::Red | Accent::Orange | Accent::Amber | Accent::Lime => (),
+            Accent::Green | Accent::Teal | Accent::Sky | Accent::Blue | Accent::Violet => (),
+        };
+        let _ = |l: Look| match l {
+            Look::Glass | Look::Studio | Look::Vinyl | Look::Neon | Look::Future | Look::Dj | Look::Material | Look::Konosuba | Look::Bluearchive => (),
+        };
+        let _ = |c: Character| match c { Character::Megumin | Character::Aqua | Character::Darkness => () };
+        let ids = |values: Vec<serde_json::Value>| values.iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // The lists in desktop/ui/js/appearance.js: COLOR_MODES, ACCENTS, LOOKS, CHARACTERS.
+        assert_eq!(ids([ColorMode::System, ColorMode::Light, ColorMode::Dark].iter().map(|v| serde_json::to_value(v).unwrap()).collect()), ["system", "light", "dark"]);
+        let accents = [Accent::Own, Accent::Rose, Accent::Red, Accent::Orange, Accent::Amber, Accent::Lime, Accent::Green, Accent::Teal, Accent::Sky, Accent::Blue, Accent::Violet];
+        assert_eq!(
+            ids(accents.iter().map(|v| serde_json::to_value(v).unwrap()).collect()),
+            ["own", "rose", "red", "orange", "amber", "lime", "green", "teal", "sky", "blue", "violet"]
+        );
+        let looks = [Look::Glass, Look::Studio, Look::Vinyl, Look::Neon, Look::Future, Look::Dj, Look::Material, Look::Konosuba, Look::Bluearchive];
+        assert_eq!(
+            ids(looks.iter().map(|v| serde_json::to_value(v).unwrap()).collect()),
+            ["glass", "studio", "vinyl", "neon", "future", "dj", "material", "konosuba", "bluearchive"]
+        );
+        let characters = [Character::Megumin, Character::Aqua, Character::Darkness];
+        assert_eq!(ids(characters.iter().map(|v| serde_json::to_value(v).unwrap()).collect()), ["megumin", "aqua", "darkness"]);
+    }
 }
