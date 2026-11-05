@@ -14,7 +14,27 @@ use crate::theme::Tokens;
 #[derive(Default)]
 pub struct Lines {
     pub follow: Follow,
-    shown_sung: Option<Option<usize>>,
+    /// The lyrics (whose, which state) and the line last scrolled to; `None`: scroll again.
+    scrolled: Option<(u32, String, Option<usize>)>,
+}
+
+impl Lines {
+    /// Where to scroll for these lyrics (`key`: whose they are) with line `sung`, if anywhere:
+    /// to the sung line when it changes, and to the sung line (or the first) when the lyrics are
+    /// new or were just shown again (lyrics.js render and recenter).
+    pub fn scroll_target(&mut self, key: (u32, &str), sung: Option<usize>) -> Option<usize> {
+        let now = (key.0, key.1.to_string(), sung);
+        if self.scrolled.as_ref() == Some(&now) {
+            return None;
+        }
+        self.scrolled = Some(now);
+        Some(sung.unwrap_or(0))
+    }
+
+    /// The list was just shown again (the view opened, the Lyrics tab chosen): put the sung line in view.
+    pub fn recenter(&mut self) {
+        self.scrolled = None;
+    }
 }
 
 /// What the person did in the lyrics.
@@ -38,7 +58,6 @@ pub const VIEW: Size = Size { text: 30.0, gap: 9.0 };
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
     if let Some(message) = shown.message() {
-        state.shown_sung = None;
         ui.vertical_centered(|ui| {
             ui.add_space(24.0);
             ui.label(RichText::new(message).color(t.muted).size(size.text * 0.9));
@@ -55,7 +74,12 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
         return out;
     }
     let now = Instant::now();
-    egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+    // Each song's lyrics have their own scroll position, starting at the top.
+    let key = match shown {
+        LyricsShown::Ready(dto) => (dto.track_id, dto.state),
+        _ => (0, ""),
+    };
+    egui::ScrollArea::vertical().id_salt((id, key.0, key.1)).auto_shrink([false, false]).show(ui, |ui| {
         if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.smooth_scroll_delta.y != 0.0) {
             state.follow.scrolled(now);
         }
@@ -69,8 +93,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
             }
         } else {
             let sung = sung_index(lines, position_ms);
-            let moved = state.shown_sung != Some(sung);
-            state.shown_sung = Some(sung);
+            let target = state.scroll_target(key, sung).filter(|_| state.follow.follows(now));
             for (i, line) in lines.iter().enumerate() {
                 let is_sung = Some(i) == sung;
                 let color = if is_sung { t.text } else { t.text.gamma_multiply(0.4) };
@@ -81,7 +104,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     state.follow.resume();
                     out.seek = Some(line.at_ms);
                 }
-                if is_sung && moved && state.follow.follows(now) {
+                if target == Some(i) {
                     response.scroll_to_me(Some(egui::Align::Center));
                 }
                 ui.add_space(size.gap);
@@ -93,4 +116,22 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
         }
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_lyrics_and_a_new_line_scroll_and_nothing_else_does() {
+        let mut lines = Lines::default();
+        assert_eq!(lines.scroll_target((1, "synced"), None), Some(0), "new lyrics start at the top (no line sung yet)");
+        assert_eq!(lines.scroll_target((1, "synced"), None), None);
+        assert_eq!(lines.scroll_target((1, "synced"), Some(3)), Some(3), "a new sung line");
+        assert_eq!(lines.scroll_target((1, "synced"), Some(3)), None);
+        assert_eq!(lines.scroll_target((2, "synced"), Some(3)), Some(3), "another song's lyrics, even on the same line number");
+        lines.recenter();
+        assert_eq!(lines.scroll_target((2, "synced"), Some(3)), Some(3), "shown again: back to the sung line");
+        assert_eq!(lines.scroll_target((2, "plain"), None), Some(0), "plain lyrics start at the top");
+    }
 }

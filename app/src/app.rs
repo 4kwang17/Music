@@ -222,7 +222,8 @@ impl MusicApp {
                     self.playback.run(|b| { let _ = b.next_track(); });
                 }
                 Action::FocusSearch => self.focus_search = true,
-                Action::LyricsView => self.view_open = !self.view_open,
+                Action::LyricsView if self.view_open => self.view_open = false,
+                Action::LyricsView => self.open_view(),
                 Action::Escape if self.view_open => self.view_open = false,
                 Action::Escape => {
                     if !self.model.query().is_empty() {
@@ -288,6 +289,12 @@ impl MusicApp {
         if let Some(next) = crate::nowplaying::next_line_at(self.lyrics.shown.lines(), now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(next - now));
         }
+    }
+
+    /// Open the full-window lyrics with the sung line in view (lyrics.js openView → recenter).
+    fn open_view(&mut self) {
+        self.view_open = true;
+        self.view_lines.recenter();
     }
 
     /// The panel's chosen tab, kept in the settings (saved within a second).
@@ -548,10 +555,11 @@ impl MusicApp {
         let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
         let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab);
         if top.open_view {
-            self.view_open = true;
+            self.open_view();
         }
         if let Some(tab) = top.tab {
             self.set_panel_tab(tab);
+            self.panel_lines.recenter();
         }
         let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4));
         inner.show(ui, |ui| match self.panel_tab {
