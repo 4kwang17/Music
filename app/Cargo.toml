@@ -11,12 +11,17 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "wayl
 egui_extras = { version = "0.37", default-features = false }
 # The system language: names sort and show in it
 sys-locale = "0.3"
-# File and folder pickers (the XDG portal on Linux)
-rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+# File and folder pickers. GTK3 on Linux while the Tauri app (whose dialog plugin uses it) shares the
+# workspace: rfd refuses both backends at once. The XDG portal (lighter) once Tauri goes (phase 6).
+rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 fontdb = "0.23"
 # Which scripts a font covers (fonts.rs); already a dependency of fontdb
 ttf-parser = "0.25"
+
+[build-dependencies]
+# The icon and the name "Music Player" in the Windows program (build.rs)
+winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 # The window's HWND, which Windows' media controls need (app.rs)

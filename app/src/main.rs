@@ -78,6 +78,9 @@ fn main() -> eframe::Result {
         .with_app_id(APP_ID)
         .with_inner_size(size)
         .with_min_inner_size(place::MIN_SIZE);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")) {
+        viewport = viewport.with_icon(icon);
+    }
     if let Some(position) = position {
         viewport = viewport.with_position(position);
     }
