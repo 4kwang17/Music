@@ -57,6 +57,14 @@ pub fn paint_picture(ui: &mut egui::Ui, t: &Tokens, picture: &Picture, rect: egu
     }
 }
 
+/// Studio's pictures have a hairline ring (studio.css .card-picture, .page-cover).
+pub fn ring(ui: &egui::Ui, t: &Tokens, rect: egui::Rect, round: bool, corner: f32) {
+    if t.look == music_backend::settings::Look::Studio {
+        let radius = if round { rect.width() / 2.0 } else { corner };
+        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Outside);
+    }
+}
+
 /// Draw `entries` as cards or a list; `menu` draws an entry's right-click menu.
 #[allow(clippy::too_many_arguments)]
 pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
@@ -94,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 let width = rect.right() - text_at.x - 12.0;
                 let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(egui::pos2(text_at.x, rect.top()), egui::vec2(width, rect.height())));
                 painter.text(text_at - egui::vec2(0.0, 9.0), egui::Align2::LEFT_CENTER, &entry.title, egui::FontId::proportional(14.0), t.text);
-                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, egui::FontId::proportional(12.5), t.muted);
+                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), t.muted);
                 clicked(response, i);
             }
         });
@@ -115,6 +123,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let response = ui.interact(cell, ui.scope_id().with(("card", i)), egui::Sense::click());
                     let picture = egui::Rect::from_min_size(cell.min, egui::vec2(card, card));
                     paint_picture(ui, t, &entry.picture, picture, t.radius, source);
+                    ring(ui, t, picture, entry.picture.round, t.radius);
                     if response.hovered() {
                         let radius = if entry.picture.round { card / 2.0 } else { t.radius };
                         ui.painter().rect_stroke(picture.expand(3.0), radius + 3.0, egui::Stroke::new(2.0, t.line), egui::StrokeKind::Middle);
@@ -123,7 +132,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let x = if entry.picture.round { cell.center().x } else { cell.left() };
                     let painter = ui.painter().with_clip_rect(cell);
                     painter.text(egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text);
-                    painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, egui::FontId::proportional(12.5), t.muted);
+                    painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), t.muted);
                     clicked(response, i);
                 }
             }

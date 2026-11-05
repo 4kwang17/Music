@@ -21,8 +21,21 @@ const ROW: f32 = 44.0;
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) -> Output {
     let mut out = Output::default();
+    // Studio's desk: queue items as numbered patch-bay labels (one count through both sections).
+    let patches = crate::looks::studio::on_desk(t, ui.ctx()).then(|| {
+        let mut n = 0;
+        let numbers: Vec<usize> = rows.iter().map(|row| match row {
+            UpNextRow::Queue { .. } | UpNextRow::Context { .. } => {
+                n += 1;
+                n
+            }
+            _ => 0,
+        }).collect();
+        (crate::looks::studio::gear(t.dark), numbers)
+    });
     egui::ScrollArea::vertical().id_salt("upnext").auto_shrink([false, false]).show_rows(ui, ROW, rows.len(), |ui, range| {
-        for row in &rows[range] {
+        let start = range.start;
+        for (i, row) in rows[range].iter().enumerate() {
             let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
             match row {
@@ -44,6 +57,11 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) ->
                         ui.painter().rect_filled(rect, t.radius, t.container);
                     }
                     let song = model.track(*id);
+                    if let Some((g, numbers)) = &patches {
+                        let at = child.cursor().min;
+                        crate::looks::studio::paint_patch(child.painter(), g, egui::pos2(at.x + 4.0, rect.center().y), numbers[start + i]);
+                        child.add_space(38.0);
+                    }
                     let title = song.map_or(String::new(), |s| s.title.clone());
                     let artist = song.and_then(|s| s.artist.clone()).unwrap_or_else(|| "Unknown artist".into());
                     child.vertical(|ui| {

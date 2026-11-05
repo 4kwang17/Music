@@ -52,8 +52,18 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             out.choose_folder = true;
         }
         ui.add_space(8.0);
-        for each in Tab::ALL.into_iter().filter(|_| show_tabs) {
+        // Studio's desk: the tabs are scribble strips of console tape.
+        let tape = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
+        for (index, each) in Tab::ALL.into_iter().filter(|_| show_tabs).enumerate() {
             let selected = each == tab;
+            if let Some(g) = &tape {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if crate::looks::studio::tape_tab(ui, t, g, each.label(), selected, index).clicked() && !selected {
+                    out.tab = Some(each);
+                }
+                ui.spacing_mut().item_spacing.x = 6.0;
+                continue;
+            }
             let fill = if selected { t.container } else { egui::Color32::TRANSPARENT };
             let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 32.0));
             if ui.add(button).clicked() && !selected {
@@ -72,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
-            ui.label(RichText::new(status).color(t.muted).size(12.5));
+            ui.label(RichText::new(status).color(t.muted).size(12.5).family(crate::looks::studio::numbers_font(t)));
         });
     });
     out

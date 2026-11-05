@@ -191,6 +191,15 @@ fn system_fonts() -> &'static fontdb::Database {
 pub const RECORD: &str = "record";
 pub const NUMBERS: &str = "numbers";
 pub const BOLD: &str = "bold";
+/// Studio's console tape (`--font-tape`, its tabs); the UI font in other looks.
+pub const TAPE: &str = "tape";
+
+/// Studio's tape font list (studio.css `--font-tape`).
+pub const TAPE_FONTS: &[&str] = &["Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", "cursive"];
+
+pub fn tape() -> FontFamily {
+    FontFamily::Name(TAPE.into())
+}
 
 pub fn record() -> FontFamily {
     FontFamily::Name(RECORD.into())
@@ -262,9 +271,11 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
         faces(NUMBERS, lists.numbers, 400)
     };
     let bold = faces(BOLD, lists.ui, 600);
+    // Read from disk only for Studio; every look has the family, so asking for it never fails.
+    let tape = if look == music_backend::settings::Look::Studio { faces(TAPE, TAPE_FONTS, 600) } else { bold.clone() };
     let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
     let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold)] {
+    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold), (TAPE, tape)] {
         definitions.families.insert(FontFamily::Name(family.into()), faces.into_iter().chain(egui_own.iter().cloned()).collect());
     }
     let proportional = definitions.families.entry(FontFamily::Proportional).or_default();

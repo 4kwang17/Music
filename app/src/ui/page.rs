@@ -43,6 +43,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
     let picture = egui::Rect::from_min_size(egui::pos2(back.right() + 20.0, rect.top() + 18.0), egui::vec2(132.0, 132.0));
     // The page's picture uses the large radius (styles.css .page-cover); artists stay round.
     paint_picture(ui, t, header.picture, picture, t.radius_large, source);
+    crate::ui::browse::ring(ui, t, picture, header.picture.round, t.radius_large);
     if header.drop_target {
         let radius = if header.picture.round { 66.0 } else { t.radius_large };
         ui.painter().rect_stroke(picture.expand(4.0), radius + 4.0, egui::Stroke::new(3.0, t.accent), egui::StrokeKind::Middle);
@@ -65,7 +66,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
         egui::Popup::menu(&response).show(|ui| menu(ui));
     });
     child.add_space(10.0);
-    child.add(egui::Label::new(RichText::new(header.meta).size(13.0).color(t.muted)).truncate());
+    child.add(egui::Label::new(RichText::new(header.meta).size(13.0).color(t.muted).family(crate::looks::studio::numbers_font(t))).truncate());
     if let Some(subtitle) = header.subtitle {
         child.add(egui::Label::new(RichText::new(subtitle).size(14.0).color(t.text)).truncate());
     }

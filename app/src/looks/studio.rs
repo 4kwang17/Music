@@ -205,7 +205,7 @@ pub fn screws(unit: Rect) -> [Pos2; 4] {
 
 /// A scribble strip's tilt in radians: the first, third, … lean left (-0.8°), the others right.
 pub fn tilt(index: usize) -> f32 {
-    if index % 2 == 0 { -0.8_f32.to_radians() } else { 0.7_f32.to_radians() }
+    if index.is_multiple_of(2) { -0.8_f32.to_radians() } else { 0.7_f32.to_radians() }
 }
 
 /// A queue item's patch-bay label: its place, two digits ("01").
@@ -232,6 +232,399 @@ pub fn lamp_colors(playing: bool) -> (Color32, Color32, Option<Color32>) {
 /// Whether the window is wide enough for the desk (studio.css `min-width: 981px`) in Studio.
 pub fn on_desk_at(t: &Tokens, width: f32) -> bool {
     t.look == music_backend::settings::Look::Studio && width >= 981.0
+}
+
+/// Whether this window draws the desk: Studio, wide enough.
+pub fn on_desk(t: &Tokens, ctx: &egui::Context) -> bool {
+    on_desk_at(t, ctx.viewport_rect().width())
+}
+
+/// The font of numbers that line up (studio.css: times, counts, metas): the numbers font in
+/// Studio, the UI font elsewhere.
+pub fn numbers_font(t: &Tokens) -> egui::FontFamily {
+    if t.look == music_backend::settings::Look::Studio { crate::fonts::numbers() } else { egui::FontFamily::Proportional }
+}
+
+/// The console's tokens: its text and muted colours are the desk's.
+pub fn console_tokens(t: &Tokens, g: &Gear) -> Tokens {
+    Tokens { text: g.on_desk, muted: g.on_desk_muted, ..*t }
+}
+
+/// The teleprompter's tokens (studio.css `.lyrics-view`, every width): its own dark surfaces and
+/// an accent light enough for the black screen, whatever accent is chosen.
+pub fn prompter_tokens(t: &Tokens) -> Tokens {
+    Tokens {
+        bg: hex(0x0a0a0a),
+        text: hex(0xf4f4f4),
+        muted: hex(0xb8b8b8),
+        surface: hex(0x141414),
+        raised: hex(0x262626),
+        line: hex(0x3a3a3a),
+        accent: hex(0xffc061),
+        on_accent: hex(0x1a1205),
+        container: mix(hex(0xffc061), 0.16, hex(0x141414)),
+        ..*t
+    }
+}
+
+/// `a` to `b` by `share` (opaque colours).
+fn lerp(a: Color32, b: Color32, share: f32) -> Color32 {
+    let c = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * share).round() as u8;
+    Color32::from_rgba_premultiplied(c(a.r(), b.r()), c(a.g(), b.g()), c(a.b(), b.b()), c(a.a(), b.a()))
+}
+
+/// The colour at `at` (0–1) of a gradient's `stops`.
+fn at_stop(stops: &[(f32, Color32)], at: f32) -> Color32 {
+    let mut previous = stops[0];
+    for &stop in stops {
+        if at <= stop.0 {
+            let span = stop.0 - previous.0;
+            return if span <= 0.0 { stop.1 } else { lerp(previous.1, stop.1, (at - previous.0) / span) };
+        }
+        previous = stop;
+    }
+    previous.1
+}
+
+/// A linear gradient over `rect`, top to bottom (`vertical`) or left to right.
+pub fn gradient(painter: &egui::Painter, rect: Rect, stops: &[(f32, Color32)], vertical: bool) {
+    let mut mesh = egui::Mesh::default();
+    for (i, &(at, color)) in stops.iter().enumerate() {
+        let (a, b) = if vertical {
+            (pos2(rect.left(), rect.top() + rect.height() * at), pos2(rect.right(), rect.top() + rect.height() * at))
+        } else {
+            (pos2(rect.left() + rect.width() * at, rect.top()), pos2(rect.left() + rect.width() * at, rect.bottom()))
+        };
+        mesh.colored_vertex(a, color);
+        mesh.colored_vertex(b, color);
+        if i > 0 {
+            let n = (i * 2) as u32;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    painter.add(mesh);
+}
+
+/// A two-colour gradient, top to bottom, with rounded corners.
+pub fn rounded_gradient(painter: &egui::Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let corners = [(rect.right() - r, rect.bottom() - r, 0.0), (rect.left() + r, rect.bottom() - r, 90.0), (rect.left() + r, rect.top() + r, 180.0), (rect.right() - r, rect.top() + r, 270.0)];
+    let mut mesh = egui::Mesh::default();
+    let color = |y: f32| lerp(top, bottom, ((y - rect.top()) / rect.height()).clamp(0.0, 1.0));
+    mesh.colored_vertex(rect.center(), color(rect.center().y));
+    for (cx, cy, from) in corners {
+        for step in 0..=4 {
+            let (sin, cos) = (from + 22.5 * step as f32).to_radians().sin_cos();
+            let p = pos2(cx + cos * r, cy + sin * r);
+            mesh.colored_vertex(p, color(p.y));
+        }
+    }
+    let n = mesh.vertices.len() as u32;
+    for i in 1..n {
+        mesh.add_triangle(0, i, if i + 1 < n { i + 1 } else { 1 });
+    }
+    painter.add(mesh);
+}
+
+/// A VU meter's lit face: radial-gradient(120% 120% at 50% 100%, …) over `face`.
+fn meter_face(painter: &egui::Painter, face: Rect, colors: [Color32; 3]) {
+    let stops = [(0.0, colors[0]), (0.7, colors[1]), (1.0, colors[2])];
+    let (nx, ny) = (16, 12);
+    let mut mesh = egui::Mesh::default();
+    let pivot = face.center_bottom();
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let p = pos2(face.left() + face.width() * i as f32 / nx as f32, face.top() + face.height() * j as f32 / ny as f32);
+            let d = (((p.x - pivot.x) / (1.2 * face.width())).powi(2) + ((p.y - pivot.y) / (1.2 * face.height())).powi(2)).sqrt();
+            mesh.colored_vertex(p, at_stop(&stops, d.min(1.0)));
+        }
+    }
+    let w = nx + 1;
+    for j in 0..ny {
+        for i in 0..nx {
+            let a = (j * w + i) as u32;
+            mesh.add_triangle(a, a + 1, a + w as u32);
+            mesh.add_triangle(a + 1, a + w as u32, a + w as u32 + 1);
+        }
+    }
+    painter.add(mesh);
+}
+
+fn shadow(painter: &egui::Painter, rect: Rect, radius: f32, offset: [i8; 2], blur: u8, color: Color32) {
+    let shadow = egui::epaint::Shadow { offset, blur, spread: 0, color };
+    painter.add(shadow.as_shape(rect, radius));
+}
+
+/// Text with letters spaced apart, as one galley.
+fn spaced(painter: &egui::Painter, text: &str, font: egui::FontId, color: Color32, spacing: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, egui::TextFormat { font_id: font, color, extra_letter_spacing: spacing, ..Default::default() });
+    painter.layout_job(job)
+}
+
+/// One line of text cut with … at `width`.
+pub fn line(painter: &egui::Painter, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat::simple(font, color));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+/// The meter bridge: the gear, its edge, the two VU meters and the ON AIR lamp.
+pub fn paint_bridge(painter: &egui::Painter, top: Rect, g: &Gear, playing: bool) {
+    gradient(painter, top, &[(0.0, g.gear[0]), (1.0, g.gear[1])], true);
+    painter.hline(top.x_range(), top.bottom() - 0.5, egui::Stroke::new(1.0, g.gear_edge));
+    let faces = meters(top);
+    let housing = faces[0].union(faces[1]);
+    painter.rect_stroke(housing, 3.0, egui::Stroke::new(2.0, g.gear_edge), egui::StrokeKind::Outside);
+    for (face, degrees) in faces.into_iter().zip(needles(playing)) {
+        meter_face(painter, face, g.meter_face);
+        let clipped = painter.with_clip_rect(face.intersect(painter.clip_rect()));
+        clipped.circle_stroke(face.center_bottom(), 34.0, egui::Stroke::new(1.0, g.meter_ink));
+        clipped.add(egui::Shape::convex_polygon(needle(face, degrees).to_vec(), g.needle, egui::Stroke::NONE));
+    }
+    let lamp = lamp(top);
+    let (fill, text, glow) = lamp_colors(playing);
+    if let Some(glow) = glow {
+        shadow(painter, lamp, 3.0, [0, 0], 14, glow);
+    }
+    painter.rect(lamp, 3.0, fill, egui::Stroke::new(1.0, Color32::BLACK), egui::StrokeKind::Inside);
+    let galley = spaced(painter, "ON AIR", egui::FontId::new(10.0, crate::fonts::numbers()), text, 0.8);
+    painter.galley(lamp.center() - galley.size() / 2.0, galley, text);
+}
+
+/// A monitor: a cabinet with a tweeter and a woofer, standing still (the cone at rest).
+pub fn paint_monitor(painter: &egui::Painter, rect: Rect, g: &Gear) {
+    gradient(painter, rect, &[(0.0, g.cabinet[0]), (0.5, g.cabinet[1]), (1.0, g.cabinet[0])], false);
+    let at = |y: f32| pos2(rect.center().x, rect.top() + rect.height() * y);
+    for (radius, color) in [(11.5, hex(0x4a4a4a)), (9.5, hex(0x1c1c1c)), (4.5, hex(0x6b6b6b))] {
+        painter.circle_filled(at(0.22), radius, color);
+    }
+    for (radius, color) in [(20.5, hex(0x474747)), (17.5, hex(0x161616)), (5.5, hex(0x5c5c5c))] {
+        painter.circle_filled(at(0.58), radius, color);
+    }
+    painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_white_alpha(15)), egui::StrokeKind::Inside);
+}
+
+/// The rack: the gear with rails marked along both edges.
+pub fn paint_rack(painter: &egui::Painter, panel: Rect, g: &Gear) {
+    gradient(painter, panel, &[(0.0, g.gear[0]), (1.0, g.gear[1])], true);
+    let mark = egui::Stroke::new(1.0, Color32::from_black_alpha(46));
+    for y in rails(panel) {
+        painter.hline(panel.left()..=panel.left() + 10.0, y + 0.5, mark);
+        painter.hline(panel.right() - 10.0..=panel.right(), y + 0.5, mark);
+    }
+}
+
+/// A rack unit's chassis: its face, edge, shadow and a screw in each corner.
+pub fn paint_unit(painter: &egui::Painter, unit: Rect, g: &Gear) {
+    shadow(painter, unit, 3.0, [0, 2], 4, Color32::from_black_alpha(46));
+    rounded_gradient(painter, unit, 3.0, g.unit[0], g.unit[1]);
+    painter.rect_stroke(unit, 3.0, egui::Stroke::new(1.0, g.gear_edge), egui::StrokeKind::Inside);
+    for screw in screws(unit) {
+        painter.circle_filled(screw, 3.6, g.screw[1]);
+        painter.circle_filled(screw, 2.2, g.screw[0]);
+    }
+}
+
+/// The top unit: the cover beside an LCD with the title, artist and album. True when the cover
+/// was clicked (the full-window lyrics).
+pub fn np_unit(ui: &mut egui::Ui, t: &Tokens, g: &Gear, unit: Rect, cover: Option<&egui::TextureHandle>, names: &crate::ui::panel::Names) -> bool {
+    paint_unit(ui.painter(), unit, g);
+    let cover_rect = Rect::from_min_size(unit.min + vec2(18.0, 18.0), vec2(112.0, 112.0));
+    match cover {
+        Some(texture) => egui::Image::new(texture).corner_radius(2.0).paint_at(ui, cover_rect),
+        None => {
+            ui.painter().rect_filled(cover_rect, 2.0, t.raised);
+            let note = Rect::from_center_size(cover_rect.center(), vec2(34.0, 34.0));
+            crate::ui::icons::paint(ui.painter(), crate::ui::icons::Icon::Note, note, t.muted);
+        }
+    }
+    ui.painter().rect_stroke(cover_rect, 2.0, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Outside);
+    let response = ui.interact(cover_rect, ui.scope_id().with("studio-np-cover"), egui::Sense::click()).on_hover_text("Full-window lyrics (L)");
+    let lcd = Rect::from_min_max(pos2(cover_rect.right() + 12.0, cover_rect.top()), pos2(unit.right() - 18.0, cover_rect.bottom()));
+    let painter = ui.painter();
+    painter.rect_filled(lcd, 2.0, g.lcd);
+    for (i, alpha) in [36u8, 24, 14, 6].into_iter().enumerate() {
+        painter.rect_stroke(lcd.shrink(1.0 + 2.0 * i as f32), 2.0, egui::Stroke::new(2.0, Color32::from_black_alpha(alpha)), egui::StrokeKind::Inside);
+    }
+    painter.rect_stroke(lcd, 2.0, egui::Stroke::new(1.0, Color32::from_black_alpha(153)), egui::StrokeKind::Inside);
+    let width = lcd.width() - 20.0;
+    let title = if names.title.is_empty() { "Nothing playing" } else { names.title };
+    let mut y = lcd.top() + 10.0;
+    for (text, size, color) in [(title, 16.0, g.lcd_text), (names.artist, 13.0, g.lcd_text), (names.album, 12.0, g.lcd_muted)] {
+        let galley = line(painter, text, egui::FontId::new(size, crate::fonts::numbers()), color, width);
+        let height = galley.size().y;
+        painter.galley(pos2(lcd.left() + 10.0, y), galley, color);
+        y += height + 4.0;
+    }
+    response.clicked()
+}
+
+/// The console: the desk and its edge along the top.
+pub fn paint_console(painter: &egui::Painter, player: Rect, g: &Gear) {
+    gradient(painter, player, &[(0.0, g.desk[0]), (0.6, g.desk[1]), (1.0, g.desk[2])], true);
+    painter.hline(player.x_range(), player.top() + 0.5, egui::Stroke::new(1.0, g.gear_edge));
+}
+
+/// A scribble strip of console tape for a tab, tilted; the chosen one has a strip of coloured
+/// tape along its bottom.
+pub fn tape_tab(ui: &mut egui::Ui, t: &Tokens, g: &Gear, label: &str, selected: bool, index: usize) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::new(15.0, crate::fonts::tape()), g.on_tape);
+    let size = vec2(galley.size().x + 20.0, 28.0);
+    let (slot, response) = ui.allocate_exact_size(size + vec2(0.0, 2.0), egui::Sense::click());
+    let rect = Rect::from_min_size(slot.min + vec2(0.0, 2.0), size);
+    let angle = tilt(index);
+    let rot = egui::emath::Rot2::from_angle(angle);
+    let center = rect.center();
+    let quad = |r: Rect| -> Vec<Pos2> { [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].iter().map(|&p| center + rot * (p - center)).collect() };
+    let painter = ui.painter();
+    painter.add(egui::Shape::convex_polygon(quad(rect.translate(vec2(0.0, 1.0)).expand(0.5)), Color32::from_black_alpha(40), egui::Stroke::NONE));
+    let fill = if response.hovered() { lerp(g.tape, Color32::BLACK, 0.04) } else { g.tape };
+    painter.add(egui::Shape::convex_polygon(quad(rect), fill, egui::Stroke::NONE));
+    if selected {
+        let strip = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 5.0), rect.max);
+        painter.add(egui::Shape::convex_polygon(quad(strip), t.accent, egui::Stroke::NONE));
+    }
+    let text_at = center - galley.size() / 2.0 - vec2(0.0, if selected { 1.0 } else { 0.0 });
+    painter.add(egui::epaint::TextShape::new(text_at, galley, g.on_tape).with_angle_and_anchor(angle, egui::Align2::CENTER_CENTER));
+    response
+}
+
+/// A square hardware key with `icon`; `lit`: the Play key while playing (green, glowing).
+pub fn key(ui: &mut egui::Ui, g: &Gear, icon: crate::ui::icons::Icon, size: egui::Vec2, color: Color32, tooltip: &str, lit: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    let edge = if lit { hex(0x0f4a1f) } else { g.key_edge };
+    if lit {
+        shadow(painter, rect, 3.0, [0, 0], 12, Color32::from_rgba_unmultiplied(46, 204, 92, 115));
+    }
+    painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 3.0, edge);
+    painter.rect_filled(rect.expand(1.0), 4.0, edge);
+    if lit {
+        painter.rect_filled(rect, 3.0, hex(0x1e7f37));
+    } else {
+        rounded_gradient(painter, rect, 3.0, g.key[0], g.key[1]);
+    }
+    let side = size.y.min(size.x) * 0.55;
+    let inner = Rect::from_center_size(rect.center(), vec2(side, side));
+    crate::ui::icons::paint(painter, icon, inner, if lit { Color32::WHITE } else { color });
+    response.on_hover_text(tooltip)
+}
+
+/// A slider of `size`: a press or a drag sets `value` in `range`, the handle `margin` in from
+/// each end (as a range input's thumb).
+pub fn slide(ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, size: egui::Vec2, margin: f32, enabled: bool) -> egui::Response {
+    let sense = if enabled { egui::Sense::click_and_drag() } else { egui::Sense::hover() };
+    let (rect, mut response) = ui.allocate_exact_size(size, sense);
+    if enabled && let Some(pointer) = response.interact_pointer_pos() {
+        let span = (rect.width() - 2.0 * margin).max(1.0);
+        let share = ((pointer.x - rect.left() - margin) / span).clamp(0.0, 1.0) as f64;
+        let new = range.start() + (range.end() - range.start()) * share;
+        if new != *value {
+            *value = new;
+            response.mark_changed();
+        }
+    }
+    response
+}
+
+/// The playback line: a timeline ruler with tick marks, `share` of it played (`None`: nothing to
+/// play, a plain line).
+pub fn paint_ruler(ui: &egui::Ui, response: &egui::Response, t: &Tokens, g: &Gear, share: Option<f32>) {
+    let rect = response.rect;
+    let hot = response.hovered() || response.dragged();
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), if hot { 5.0 } else { 3.0 }));
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    painter.rect_filled(rail, 0.0, t.accent);
+    let x = rail.left() + rail.width() * share.clamp(0.0, 1.0);
+    painter.rect_filled(Rect::from_min_max(pos2(x, rail.top()), rail.max), 0.0, g.on_desk.gamma_multiply(0.25));
+    for tick in ticks(rail, 0.025) {
+        painter.vline(tick + 0.5, rail.y_range(), egui::Stroke::new(1.0, g.on_desk.gamma_multiply(0.45)));
+    }
+    if hot {
+        painter.circle_filled(pos2(x, rail.center().y), 6.5, g.on_desk);
+    }
+}
+
+/// The volume: a long channel fader with a cap and tick marks.
+pub fn paint_fader(ui: &egui::Ui, rect: Rect, t: &Tokens, g: &Gear, value: f32, enabled: bool) {
+    let painter = ui.painter();
+    let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
+    let x = rail.left() + rail.width() * value.clamp(0.0, 1.0);
+    painter.rect_filled(rail, 1.0, dim(g.on_desk.gamma_multiply(0.3)));
+    painter.rect_filled(Rect::from_min_max(rail.min, pos2(x, rail.bottom())), 1.0, dim(t.accent));
+    for tick in ticks(rail, 0.1) {
+        painter.vline(tick + 0.5, rail.y_range(), egui::Stroke::new(1.0, dim(g.on_desk.gamma_multiply(0.55))));
+    }
+    let cap_x = rect.left() + 7.0 + (rect.width() - 14.0) * value.clamp(0.0, 1.0);
+    let cap = Rect::from_center_size(pos2(cap_x, rect.center().y), vec2(14.0, 26.0));
+    shadow(painter, cap, 2.0, [0, 1], 3, dim(Color32::from_black_alpha(128)));
+    painter.rect_filled(cap.expand(1.0), 3.0, dim(hex(0x6b6b6b)));
+    rounded_gradient(painter, cap, 2.0, dim(hex(0xfafafa)), dim(hex(0xbdbdbd)));
+    let groove = Rect::from_min_max(pos2(cap.left(), cap.top() + 26.0 * 0.46), pos2(cap.right(), cap.top() + 26.0 * 0.54));
+    painter.rect_filled(groove, 0.0, dim(hex(0x1a1a1a)));
+}
+
+/// A lane's drawing behind its cells: its background (selected or hovered), its line, its clip
+/// and, in the playing song's, the playhead.
+pub struct Lane {
+    pub row: Rect,
+    /// Where the lane number ends and where the time begins.
+    pub start: f32,
+    pub end: f32,
+    pub length: f32,
+    pub cue: Option<u8>,
+    pub background: Option<Color32>,
+    pub progress: Option<f32>,
+}
+
+pub fn lane_shapes(t: &Tokens, lane: &Lane) -> Vec<egui::Shape> {
+    let g = gear(t.dark);
+    let mut shapes = Vec::new();
+    if let Some(fill) = lane.background {
+        shapes.push(egui::Shape::rect_filled(lane.row, 0.0, fill));
+    }
+    let line = t.line.gamma_multiply(0.55);
+    shapes.push(egui::Shape::hline(lane.row.x_range(), lane.row.bottom() - 0.5, egui::Stroke::new(1.0, line)));
+    let ch = channel(&g, lane.cue);
+    let clip = clip(lane.row, lane.start, lane.end, lane.length);
+    shapes.push(egui::Shape::rect_filled(clip, 3.0, clip_fill(&g, ch)));
+    let edge = Rect::from_min_max(clip.min, pos2(clip.left() + 3.0, clip.bottom()));
+    shapes.push(egui::Shape::rect_filled(edge, egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, ch));
+    if let Some(progress) = lane.progress {
+        shapes.push(egui::Shape::rect_filled(playhead(lane.row, lane.start, lane.end, lane.length, progress), 0.0, t.accent));
+    }
+    shapes
+}
+
+/// The playing song's mark: three bars standing still (styles.css's reduced-motion frame, 70 %).
+pub fn paint_bars(painter: &egui::Painter, center: Pos2, color: Color32) {
+    for i in 0..3 {
+        let x = center.x - 6.5 + 5.0 * i as f32;
+        let bar = Rect::from_min_max(pos2(x, center.y + 6.0 - 12.0 * 0.7), pos2(x + 3.0, center.y + 6.0));
+        painter.rect_filled(bar, 1.0, color);
+    }
+}
+
+/// The teleprompter's screen: black glass in a thin frame.
+pub fn paint_prompter_glass(painter: &egui::Painter, pane: Rect) {
+    shadow(painter, pane.translate(vec2(0.0, 20.0)).shrink(20.0), 4.0, [0, 0], 60, Color32::from_black_alpha(204));
+    painter.rect_filled(pane.expand(1.0), 5.0, hex(0x3a3a3a));
+    painter.rect_filled(pane, 4.0, hex(0x1f1f1f));
+    painter.rect_filled(pane.shrink(6.0), 0.0, Color32::BLACK);
+}
+
+/// A patch-bay label for Up next's `n`th item, at the left of `item`.
+pub fn paint_patch(painter: &egui::Painter, g: &Gear, at: Pos2, n: usize) {
+    let label = Rect::from_min_size(at - vec2(0.0, 9.0), vec2(26.0, 18.0));
+    painter.rect_filled(label, 2.0, g.tape);
+    painter.text(label.center(), egui::Align2::CENTER_CENTER, patch(n), egui::FontId::new(11.0, crate::fonts::numbers()), g.on_tape);
 }
 
 #[cfg(test)]
