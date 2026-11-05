@@ -54,6 +54,9 @@ pub struct Empty {
     pub action: Option<String>,
 }
 
+/// What the player bar says when no sound output could be opened (main.js).
+pub const NO_AUDIO: &str = "Music Player can't find a sound output. Connect speakers or headphones, then restart Music Player.";
+
 /// The player bar's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerLine {
@@ -365,7 +368,7 @@ impl Model {
         PlayerLine {
             title: song.map(|t| t.title.clone()).unwrap_or_default(),
             artist: song.and_then(|t| t.artist.clone()).unwrap_or_default(),
-            error: audio_error.map(Into::into),
+            error: audio_error.map(|_| NO_AUDIO.to_string()),
         }
     }
 
@@ -552,8 +555,12 @@ mod tests {
     #[test]
     fn player_state_without_an_engine_shows_the_audio_error() {
         let m = three();
-        let line = m.player_line(None, Some("No sound device"));
-        assert_eq!(line.error.as_deref(), Some("No sound device"));
+        let line = m.player_line(None, Some("cpal: no default output device"));
+        assert_eq!(
+            line.error.as_deref(),
+            Some("Music Player can't find a sound output. Connect speakers or headphones, then restart Music Player."),
+            "the web UI's words, not the device library's"
+        );
         let playing = m.player_line(Some(0), None);
         assert_eq!((playing.title.as_str(), playing.artist.as_str(), playing.error), ("Rain", "Yorushika", None));
         assert_eq!(m.player_line(None, None), PlayerLine { title: String::new(), artist: String::new(), error: None });

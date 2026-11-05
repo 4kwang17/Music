@@ -32,6 +32,13 @@ pub struct Drag {
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&PlayerState>, cover: Option<egui::TextureHandle>, drag: &mut Drag) -> Output {
     let mut out = Output::default();
+    // Without a sound output, the bar only says so (styles.css .player.no-audio).
+    if let Some(error) = &line.error {
+        ui.centered_and_justified(|ui| {
+            ui.label(RichText::new(error).color(t.muted));
+        });
+        return out;
+    }
     let width = ui.available_width();
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
