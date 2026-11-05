@@ -385,7 +385,8 @@ impl MusicApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
         let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
         let focus = std::mem::take(&mut self.focus_search);
-        let bar = crate::ui::topbar::show(ui, t, self.folder.as_deref(), self.tab, self.model.query(), &status, focus, show_tabs);
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, query: self.model.query(), status: &status, focus_search: focus, show_tabs };
+        let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
         }

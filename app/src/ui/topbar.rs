@@ -16,8 +16,20 @@ pub struct Output {
 }
 
 /// Draw the bar. `focus_search` puts the cursor in the search field (Ctrl/⌘+F).
-/// `show_tabs` false when the look draws the tabs elsewhere (Glass's pill).
-pub fn show(ui: &mut egui::Ui, t: &Tokens, folder: Option<&str>, tab: Tab, query: &str, status: &str, focus_search: bool, show_tabs: bool) -> Output {
+/// What the bar shows.
+pub struct Bar<'a> {
+    pub folder: Option<&'a str>,
+    pub tab: Tab,
+    pub query: &'a str,
+    pub status: &'a str,
+    /// Put the cursor in the search field (Ctrl/⌘+F).
+    pub focus_search: bool,
+    /// False when the look draws the tabs elsewhere (Glass's pill).
+    pub show_tabs: bool,
+}
+
+pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
+    let Bar { folder, tab, query, status, focus_search, show_tabs } = *bar;
     let mut out = Output::default();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
