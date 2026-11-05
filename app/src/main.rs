@@ -17,6 +17,7 @@ mod perf;
 mod place;
 mod theme;
 mod ui;
+mod worker;
 
 use std::path::PathBuf;
 

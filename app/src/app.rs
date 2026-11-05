@@ -41,6 +41,8 @@ pub struct MusicApp {
     /// Whether the window's kept position was checked against the monitor (first frame).
     placed: bool,
     covers: crate::covers::Covers,
+    /// Playback calls, off the UI thread (they open files and the sound device).
+    playback: crate::worker::Worker<Arc<Backend>>,
     /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
     frost: Option<crate::frost::Frost>,
     drag: crate::ui::player::Drag,
@@ -96,6 +98,7 @@ impl MusicApp {
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
+        let playback = crate::worker::Worker::new(Arc::clone(&backend));
         // The OS's media keys and now playing: their callbacks run on this (the UI) thread.
         let ui = music_backend::media::MediaUi {
             run_on_main: Box::new({
@@ -108,7 +111,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -175,13 +178,13 @@ impl MusicApp {
             let rows = self.model.visible().len() as isize;
             match act {
                 Action::PlayPause => {
-                    let _ = self.backend.toggle_play();
+                    self.playback.run(|b| { let _ = b.toggle_play(); });
                 }
                 Action::PlaySelected => {
                     let row = self.model.focus().or_else(|| (rows > 0).then_some(0));
                     if let Some(row) = row {
                         let (ids, start) = self.model.play_request(row);
-                        let _ = self.backend.play_context(ids, start);
+                        self.playback.run(move |b| { let _ = b.play_context(ids, start); });
                     }
                 }
                 Action::Move(step) => self.model.move_focus(step, false),
@@ -194,14 +197,14 @@ impl MusicApp {
                     if let Some(player) = &self.player {
                         let to = (player.position_ms as i64 + by).max(0) as u64;
                         let to = player.duration_ms.map_or(to, |d| to.min(d));
-                        let _ = self.backend.seek(to);
+                        self.playback.run(move |b| { let _ = b.seek(to); });
                     }
                 }
                 Action::Previous => {
-                    let _ = self.backend.previous_track();
+                    self.playback.run(|b| { let _ = b.previous_track(); });
                 }
                 Action::Next => {
-                    let _ = self.backend.next_track();
+                    self.playback.run(|b| { let _ = b.next_track(); });
                 }
                 Action::FocusSearch => self.focus_search = true,
                 Action::Escape => {
@@ -224,27 +227,27 @@ impl MusicApp {
 
     /// Do what was clicked in the player bar.
     fn apply_player(&mut self, out: crate::ui::player::Output) {
-        let b = &self.backend;
+        let run = |job: Box<dyn FnOnce(&Arc<Backend>) + Send>| self.playback.run(job);
         if out.toggle_play {
-            let _ = b.toggle_play();
+            run(Box::new(|b| drop(b.toggle_play())));
         }
         if out.previous {
-            let _ = b.previous_track();
+            run(Box::new(|b| drop(b.previous_track())));
         }
         if out.next {
-            let _ = b.next_track();
+            run(Box::new(|b| drop(b.next_track())));
         }
         if let Some(on) = out.shuffle {
-            let _ = b.set_shuffle(on);
+            run(Box::new(move |b| drop(b.set_shuffle(on))));
         }
         if let Some(mode) = out.repeat {
-            let _ = b.set_repeat(mode);
+            run(Box::new(move |b| drop(b.set_repeat(mode))));
         }
         if let Some(ms) = out.seek {
-            let _ = b.seek(ms);
+            run(Box::new(move |b| drop(b.seek(ms))));
         }
         if let Some(volume) = out.volume {
-            let _ = b.set_volume(volume);
+            run(Box::new(move |b| drop(b.set_volume(volume))));
         }
     }
 
@@ -292,7 +295,7 @@ impl eframe::App for MusicApp {
         if self.args.play && !self.model.visible().is_empty() {
             self.args.play = false;
             let (ids, start) = self.model.play_request(0);
-            let _ = self.backend.play_context(ids, start);
+            self.playback.run(move |b| { let _ = b.play_context(ids, start); });
         }
     }
 
@@ -373,7 +376,7 @@ impl eframe::App for MusicApp {
                 self.page_rows = ((ui.available_height() / tokens.row_height) as usize).saturating_sub(2).max(1);
                 let out = crate::ui::songs::show(ui, &mut self.model, &tokens, current, self.scroll_to.take(), offset);
                 if let Some((ids, start)) = out.play {
-                    let _ = self.backend.play_context(ids, start);
+                    self.playback.run(move |b| { let _ = b.play_context(ids, start); });
                 }
             }
         });
