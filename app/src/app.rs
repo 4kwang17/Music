@@ -10,7 +10,7 @@ use music_backend::settings::Appearance;
 use music_backend::view::naming::resolve_language;
 use music_core::PlayerState;
 
-use crate::model::Model;
+use crate::model::{Empty, Model, Tab};
 
 use crate::Args;
 use crate::events::{self, MainQueue, MainRunner};
@@ -28,7 +28,12 @@ pub struct MusicApp {
     overlay: bool,
     appearance: Appearance,
     model: Model,
+    tab: Tab,
+    /// The music folder's name, shown on the folder button.
+    folder: Option<String>,
     player: Option<PlayerState>,
+    /// Put the cursor in the search field at the next frame.
+    focus_search: bool,
     /// Measuring: how far the Songs list has scrolled by itself.
     autoscroll: f32,
     /// The tokens drawn with, and whether they're dark (redone when either changes).
@@ -61,6 +66,9 @@ impl MusicApp {
         if let Some(seconds) = args.seconds {
             perf::quit_after(ctx, seconds);
         }
+        if let Some(path) = &args.shot {
+            perf::shoot_later(ctx, path.clone());
+        }
         let stats = Stats::new(std::time::Instant::now());
         let (appearance, language) = {
             let settings = backend::lock(&backend.settings);
@@ -69,12 +77,14 @@ impl MusicApp {
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
         model.set_aliases(backend.get_aliases());
+        let mut folder = None;
         if let Ok(library) = backend.get_library() {
+            folder = library.root_name.clone();
             model.set_library(library);
         }
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
-        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, player, autoscroll: 0.0 }
+        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -88,12 +98,23 @@ impl MusicApp {
         }
     }
 
+    /// Pick a music folder (the picker waits on its own thread), then scan it.
+    fn choose_folder(&self) {
+        let backend = self.backend.clone();
+        std::thread::spawn(move || {
+            if let Some(folder) = rfd::FileDialog::new().set_title("Choose music folder").pick_folder() {
+                backend.open_folder(folder);
+            }
+        });
+    }
+
     fn take_events(&mut self) {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
             match event {
                 Event::LibraryChanged => {
                     if let Ok(library) = self.backend.get_library() {
+                        self.folder = library.root_name.clone();
                         self.model.set_library(library);
                     }
                 }
@@ -126,10 +147,34 @@ impl eframe::App for MusicApp {
             ui.ctx().request_repaint();
             self.autoscroll
         });
-        egui::CentralPanel::default().show(ui, |ui| match self.model.empty() {
+        let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(10, 0)));
+        let bar = top.show(ui, |ui| {
+            let status = if self.tab == Tab::Songs { self.model.status() } else { String::new() };
+            crate::ui::topbar::show(ui, &tokens, self.folder.as_deref(), self.tab, self.model.query(), &status, std::mem::take(&mut self.focus_search))
+        });
+        let bar = bar.inner;
+        if bar.choose_folder {
+            self.choose_folder();
+        }
+        if let Some(tab) = bar.tab {
+            self.tab = tab;
+        }
+        if let Some(query) = bar.query {
+            self.model.set_query(&query);
+        }
+        let empty = match self.tab {
+            Tab::Songs => self.model.empty(),
+            // Albums, Artists, Genres and Playlists come in a later phase.
+            _ => Some(Empty { title: "Coming in a later version".into(), text: format!("{} will show here.", self.tab.label()), action: None }),
+        };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.bg).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| match empty {
             Some(empty) => {
-                if crate::ui::empty::show(ui, &empty, &tokens) && empty.action.as_deref() == Some("Clear search") {
-                    self.model.set_query("");
+                if crate::ui::empty::show(ui, &empty, &tokens) {
+                    match empty.action.as_deref() {
+                        Some("Clear search") => self.model.set_query(""),
+                        Some(_) => self.choose_folder(),
+                        None => {}
+                    }
                 }
             }
             None => {

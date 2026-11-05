@@ -11,6 +11,9 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "wayl
 egui_extras = { version = "0.37", default-features = false }
 # The system language: names sort and show in it
 sys-locale = "0.3"
+# File and folder pickers (the XDG portal on Linux)
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 fontdb = "0.23"
 # Which scripts a font covers (fonts.rs); already a dependency of fontdb
 ttf-parser = "0.25"

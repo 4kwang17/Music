@@ -138,3 +138,22 @@ mod tests {
         assert!(stats.summary(start + Duration::from_secs(10)).redraws_per_s < 0.5);
     }
 }
+
+/// After 3 seconds, save a screenshot to `path` and quit (`--shot`).
+pub fn shoot_later(ctx: &eframe::egui::Context, path: std::path::PathBuf) {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        let quit = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let [w, h] = image.size;
+            let pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+            if let Some(buffer) = image::RgbaImage::from_raw(w as u32, h as u32, pixels) {
+                let _ = buffer.save(&path);
+            }
+            quit.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+            quit.request_repaint();
+        });
+        ctx.request_repaint();
+    });
+}

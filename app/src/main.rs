@@ -31,6 +31,8 @@ pub struct Args {
     pub autoscroll: bool,
     /// Keep settings and caches here instead of the app's folders (measuring and testing).
     pub data: Option<PathBuf>,
+    /// Save a screenshot here after 3 seconds, then quit (checking how it looks).
+    pub shot: Option<PathBuf>,
 }
 
 fn args() -> Args {
@@ -41,6 +43,7 @@ fn args() -> Args {
             "--seconds" => args.seconds = it.next().and_then(|v| v.parse().ok()),
             "--autoscroll" => args.autoscroll = true,
             "--data" => args.data = it.next().map(PathBuf::from),
+            "--shot" => args.shot = it.next().map(PathBuf::from),
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }
