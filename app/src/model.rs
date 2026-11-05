@@ -325,6 +325,34 @@ impl Model {
     }
 }
 
+/// The lossless badge (player.js): how the song reaches the speakers.
+pub fn badge(output: &music_core::OutputInfo) -> String {
+    match output.mode {
+        music_core::OutputMode::BitPerfect => format!("Bit-perfect · {}", output.format),
+        music_core::OutputMode::Exclusive => format!("Exclusive · {}", output.format),
+        music_core::OutputMode::Shared => "Shared".into(),
+    }
+}
+
+/// Repeat's next mode on a click: off → all → one → off.
+pub fn next_repeat(repeat: music_core::Repeat) -> music_core::Repeat {
+    use music_core::Repeat::*;
+    match repeat {
+        Off => All,
+        All => One,
+        One => Off,
+    }
+}
+
+/// The repeat button's tooltip.
+pub fn repeat_label(repeat: music_core::Repeat) -> &'static str {
+    match repeat {
+        music_core::Repeat::Off => "Repeat: off",
+        music_core::Repeat::All => "Repeat: all",
+        music_core::Repeat::One => "Repeat: one",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,5 +507,25 @@ mod tests {
         let playing = m.player_line(Some(0), None);
         assert_eq!((playing.title.as_str(), playing.artist.as_str(), playing.error), ("Rain", "Yorushika", None));
         assert_eq!(m.player_line(None, None), PlayerLine { title: String::new(), artist: String::new(), error: None });
+    }
+
+    #[test]
+    fn the_badge_says_how_the_song_reaches_the_speakers() {
+        use music_core::{OutputInfo, OutputMode};
+        let info = |mode, format: &str| OutputInfo { mode, format: format.into(), reason: None };
+        assert_eq!(badge(&info(OutputMode::BitPerfect, "24-bit / 96 kHz")), "Bit-perfect · 24-bit / 96 kHz");
+        assert_eq!(badge(&info(OutputMode::Exclusive, "44.1 kHz")), "Exclusive · 44.1 kHz");
+        assert_eq!(badge(&info(OutputMode::Shared, "44.1 kHz")), "Shared");
+    }
+
+    #[test]
+    fn repeat_cycles_off_all_one() {
+        use music_core::Repeat;
+        assert_eq!(next_repeat(Repeat::Off), Repeat::All);
+        assert_eq!(next_repeat(Repeat::All), Repeat::One);
+        assert_eq!(next_repeat(Repeat::One), Repeat::Off);
+        assert_eq!(repeat_label(Repeat::Off), "Repeat: off");
+        assert_eq!(repeat_label(Repeat::All), "Repeat: all");
+        assert_eq!(repeat_label(Repeat::One), "Repeat: one");
     }
 }

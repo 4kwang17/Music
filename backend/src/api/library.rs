@@ -33,3 +33,38 @@ impl Backend {
         backend::edit_tracks(self, &track_ids, &edit, generation)
     }
 }
+
+/// The cover of track `id` (its file's picture, else a cover file beside it), as image bytes.
+pub fn cover_image(state: &crate::backend::AppState, id: TrackId) -> Option<Vec<u8>> {
+    let library = backend::loaded_library(state);
+    let track = library.get(id)?;
+    music_core::find_cover(&track.path).map(|cover| cover.data)
+}
+
+impl Backend {
+    /// The cover of track `id` as image bytes, for a UI that draws it itself.
+    pub fn cover_image(&self, id: TrackId) -> Option<Vec<u8>> {
+        cover_image(self, id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use music_core::scan;
+    use music_core::testutil::{solid_png, write_wav};
+
+    use super::*;
+
+    #[test]
+    fn cover_image_gives_a_songs_cover_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
+        fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
+        let state = crate::backend::test_state(scan(dir.path(), None, |_, _| {}), 1);
+        let bytes = cover_image(&state, 0).expect("the song's cover");
+        assert_eq!(bytes, solid_png(4, [1, 2, 3]));
+        assert_eq!(cover_image(&state, 99), None, "no such song");
+    }
+}

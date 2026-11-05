@@ -34,6 +34,8 @@ pub struct MusicApp {
     player: Option<PlayerState>,
     /// Put the cursor in the search field at the next frame.
     focus_search: bool,
+    covers: crate::covers::Covers,
+    drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
     autoscroll: f32,
     /// The tokens drawn with, and whether they're dark (redone when either changes).
@@ -84,7 +86,8 @@ impl MusicApp {
         }
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
-        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, autoscroll: 0.0 }
+        let covers = crate::covers::Covers::new(Arc::clone(&backend));
+        MusicApp { backend, events, main, queue, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -95,6 +98,32 @@ impl MusicApp {
         if self.theme != Some((tokens, dark)) {
             crate::theme::apply(ctx, &tokens, dark);
             self.theme = Some((tokens, dark));
+        }
+    }
+
+    /// Do what was clicked in the player bar.
+    fn apply_player(&mut self, out: crate::ui::player::Output) {
+        let b = &self.backend;
+        if out.toggle_play {
+            let _ = b.toggle_play();
+        }
+        if out.previous {
+            let _ = b.previous_track();
+        }
+        if out.next {
+            let _ = b.next_track();
+        }
+        if let Some(on) = out.shuffle {
+            let _ = b.set_shuffle(on);
+        }
+        if let Some(mode) = out.repeat {
+            let _ = b.set_repeat(mode);
+        }
+        if let Some(ms) = out.seek {
+            let _ = b.seek(ms);
+        }
+        if let Some(volume) = out.volume {
+            let _ = b.set_volume(volume);
         }
     }
 
@@ -116,6 +145,7 @@ impl MusicApp {
                     if let Ok(library) = self.backend.get_library() {
                         self.folder = library.root_name.clone();
                         self.model.set_library(library);
+                        self.covers.clear();
                     }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
@@ -162,6 +192,11 @@ impl eframe::App for MusicApp {
         if let Some(query) = bar.query {
             self.model.set_query(&query);
         }
+        let line = self.model.player_line(current, self.backend.audio_error.as_deref());
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(tokens.surface).inner_margin(egui::Margin::symmetric(16, 8)));
+        let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover, &mut self.drag)).inner;
+        self.apply_player(player);
         let empty = match self.tab {
             Tab::Songs => self.model.empty(),
             // Albums, Artists, Genres and Playlists come in a later phase.
