@@ -57,8 +57,10 @@ pub struct MusicApp {
     toast: Option<(String, std::time::Instant)>,
     /// Playback calls, off the UI thread (they open files and the sound device).
     playback: crate::worker::Worker<Arc<Backend>>,
+    /// The playing song's cover, blurred: the lyrics view's background (and Glass's).
+    backdrop: crate::frost::Frost,
     /// `MUSIC_FROST=1`: the blurred cover behind see-through panels.
-    frost: Option<crate::frost::Frost>,
+    frost: bool,
     drag: crate::ui::player::Drag,
     /// Measuring: how far the Songs list has scrolled by itself.
     autoscroll: f32,
@@ -97,6 +99,7 @@ impl MusicApp {
             perf::shoot_later(ctx, path.clone());
         }
         let stats = Stats::new(std::time::Instant::now());
+        let view_open = args.view;
         let (appearance, language, panel_tab) = {
             let settings = backend::lock(&backend.settings);
             (settings.appearance, settings.language, settings.panel_tab)
@@ -125,7 +128,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open: false, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, frost: crate::frost::on().then(crate::frost::Frost::new), covers, drag: Default::default(), autoscroll: 0.0 }
+        MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab: Tab::Songs, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), frost: crate::frost::on(), covers, drag: Default::default(), autoscroll: 0.0 }
     }
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
@@ -221,6 +224,8 @@ impl MusicApp {
                     self.playback.run(|b| { let _ = b.next_track(); });
                 }
                 Action::FocusSearch => self.focus_search = true,
+                Action::LyricsView => self.view_open = !self.view_open,
+                Action::Escape if self.view_open => self.view_open = false,
                 Action::Escape => {
                     if !self.model.query().is_empty() {
                         self.search("");
@@ -378,6 +383,29 @@ impl MusicApp {
 }
 
 impl MusicApp {
+    /// The toast and the perf numbers, over everything.
+    fn draw_overlays(&mut self, ui: &mut egui::Ui, tokens: &crate::theme::Tokens) {
+        if let Some((text, until)) = &self.toast {
+            if std::time::Instant::now() < *until {
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast")));
+                let at = ui.ctx().viewport_rect().center_bottom() - egui::vec2(0.0, 110.0);
+                let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
+                let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(28.0, 16.0));
+                painter.rect_filled(rect, 999.0, tokens.accent);
+                painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
+            } else {
+                self.toast = None;
+            }
+        }
+        if self.overlay {
+            let summary = self.stats.summary(std::time::Instant::now());
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("perf")));
+            let font = egui::FontId::monospace(12.0);
+            painter.text(egui::pos2(8.0, 8.0), egui::Align2::LEFT_TOP, summary.to_string(), font, egui::Color32::from_rgb(255, 80, 80));
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// The now-playing panel: the cover and names, then Up next or the lyrics.
     fn panel(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>) {
         use music_backend::settings::PanelTab;
@@ -460,13 +488,36 @@ impl eframe::App for MusicApp {
         });
         // Frosted: the blurred cover fills the window and the panels let it show through.
         let mut fills = (tokens.bg, tokens.surface);
-        if let Some(frost) = &mut self.frost {
+        if self.frost {
             let rect = ui.ctx().viewport_rect();
-            if let Some(texture) = frost.backdrop(ui.ctx(), &self.backend, current) {
+            if let Some(texture) = self.backdrop.backdrop(ui.ctx(), &self.backend, current) {
                 let uv = cover_uv(texture.size_vec2(), rect.size());
                 ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
                 fills = (tokens.bg.gamma_multiply(0.55), tokens.surface.gamma_multiply(0.6));
             }
+        }
+        if self.view_open {
+            let line = self.model.player_line(current, self.backend.audio_error.as_deref());
+            let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+            let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(tokens.surface).inner_margin(egui::Margin::symmetric(16, 8)));
+            let player = bottom.show(ui, |ui| crate::ui::player::show(ui, &tokens, &line, self.player.as_ref(), cover.clone(), &mut self.drag)).inner;
+            self.apply_player(player);
+            let backdrop = self.backdrop.backdrop(ui.ctx(), &self.backend, current);
+            let song = current.and_then(|id| self.model.track(id));
+            let (title, artist) = song.map_or((String::new(), String::new()), |s| (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into())));
+            let position = self.position_now();
+            let view = egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+                let song = crate::ui::view::Song { title: &title, artist: &artist, cover: cover.as_ref() };
+                crate::ui::view::show(ui, &tokens, &song, backdrop.as_ref(), &self.lyrics.shown, position, &mut self.view_lines)
+            });
+            let out = view.inner;
+            if out.close {
+                self.view_open = false;
+            }
+            self.apply_lyrics(ui.ctx(), out.lyrics);
+            self.wake_for_next_line(ui.ctx());
+            self.draw_overlays(ui, &tokens);
+            return;
         }
         let top = egui::Panel::top("topbar").exact_size(56.0).frame(egui::Frame::new().fill(fills.0).inner_margin(egui::Margin::symmetric(10, 0)));
         let bar = top.show(ui, |ui| {
@@ -517,25 +568,7 @@ impl eframe::App for MusicApp {
             }
         });
         self.wake_for_next_line(ui.ctx());
-        if let Some((text, until)) = &self.toast {
-            if std::time::Instant::now() < *until {
-                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast")));
-                let at = ui.ctx().viewport_rect().center_bottom() - egui::vec2(0.0, 110.0);
-                let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
-                let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(28.0, 16.0));
-                painter.rect_filled(rect, 999.0, tokens.accent);
-                painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
-            } else {
-                self.toast = None;
-            }
-        }
-        if self.overlay {
-            let summary = self.stats.summary(std::time::Instant::now());
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("perf")));
-            let font = egui::FontId::monospace(12.0);
-            painter.text(egui::pos2(8.0, 8.0), egui::Align2::LEFT_TOP, summary.to_string(), font, egui::Color32::from_rgb(255, 80, 80));
-            ui.ctx().request_repaint();
-        }
+        self.draw_overlays(ui, &tokens);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -592,7 +625,7 @@ pub fn paths(args: &Args) -> Paths {
 }
 
 /// The part of a picture of `image` size that covers `area` (CSS `object-fit: cover`), as UVs.
-fn cover_uv(image: egui::Vec2, area: egui::Vec2) -> egui::Rect {
+pub fn cover_uv(image: egui::Vec2, area: egui::Vec2) -> egui::Rect {
     let (image_aspect, area_aspect) = (image.x / image.y.max(1.0), area.x / area.y.max(1.0));
     if image_aspect > area_aspect {
         let w = area_aspect / image_aspect;

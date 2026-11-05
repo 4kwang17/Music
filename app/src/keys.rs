@@ -22,6 +22,8 @@ pub enum Action {
     FocusSearch,
     /// Clear the search (or leave the field).
     Escape,
+    /// L: open or close the full-window lyrics.
+    LyricsView,
 }
 
 /// The action for `key` with `mods` (`mods.command` is Ctrl, or ⌘ on a Mac); `typing` while a
@@ -48,6 +50,7 @@ pub fn action(key: Key, mods: Modifiers, typing: bool) -> Option<Action> {
         Key::ArrowDown if !mods.alt => Action::Move(1),
         Key::PageUp => Action::Page(-1),
         Key::PageDown => Action::Page(1),
+        Key::L if !command && !mods.alt => Action::LyricsView,
         Key::Home => Action::First,
         Key::End => Action::Last,
         _ => return None,
@@ -128,5 +131,13 @@ mod tests {
         let mut text = String::new();
         assert_eq!(focus_after(|ui| { ui.text_edit_singleline(&mut text).request_focus(); }), KeyFocus::Text);
         assert_eq!(focus_after(|ui| { let _ = ui.button("x"); }), KeyFocus::Nothing);
+    }
+
+    #[test]
+    fn l_toggles_the_lyrics_view_and_esc_closes_it_first() {
+        assert_eq!(action(Key::L, NONE, false), Some(Action::LyricsView));
+        assert_eq!(action(Key::L, NONE, true), None, "typing an l");
+        assert_eq!(action(Key::L, COMMAND, false), None);
+        assert_eq!(action(Key::L, Modifiers::ALT, false), None);
     }
 }
