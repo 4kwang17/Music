@@ -5,4 +5,5 @@
 
 pub mod groups;
 pub mod naming;
+pub mod songs;
 pub mod text;
