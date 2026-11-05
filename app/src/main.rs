@@ -8,6 +8,7 @@
 mod app;
 mod events;
 mod fonts;
+mod model;
 mod perf;
 mod theme;
 

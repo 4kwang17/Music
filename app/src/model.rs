@@ -1,0 +1,483 @@
+//! What the window shows, apart from drawing it: the library as shown (names
+//! through aliases), the Songs list after search and sort, the selection, and
+//! the status line and empty states (main.js, tracklist.js).
+
+use std::collections::HashSet;
+
+use music_backend::aliases::Alias;
+use music_backend::backend::LibraryDto;
+use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
+use music_backend::view::songs::{SongSearch, SortKey, compare_songs, normalize_query};
+use music_backend::view::text::{format_count, format_number};
+use music_core::TrackId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Songs,
+    Albums,
+    Artists,
+    Genres,
+    Playlists,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 5] = [Tab::Songs, Tab::Albums, Tab::Artists, Tab::Genres, Tab::Playlists];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Songs => "Songs",
+            Tab::Albums => "Albums",
+            Tab::Artists => "Artists",
+            Tab::Genres => "Genres",
+            Tab::Playlists => "Playlists",
+        }
+    }
+}
+
+/// The search field's placeholder on `tab` (main.js PLACEHOLDERS).
+pub fn placeholder(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Songs => "Search songs, artists, albums",
+        Tab::Albums => "Search albums",
+        Tab::Artists => "Search artists",
+        Tab::Genres => "Search genres",
+        Tab::Playlists => "Search playlists",
+    }
+}
+
+/// An empty state: what the list says instead of rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Empty {
+    pub title: String,
+    pub text: String,
+    /// A button's label ("Choose folder", "Clear search").
+    pub action: Option<String>,
+}
+
+/// The player bar's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerLine {
+    pub title: String,
+    pub artist: String,
+    /// Why nothing can play (no sound device), shown instead of the song.
+    pub error: Option<String>,
+}
+
+pub struct Model {
+    root: Option<String>,
+    root_name: Option<String>,
+    scanning: bool,
+    scan: Option<(usize, usize)>,
+    index: AliasIndex,
+    lang: Lang,
+    tracks: Vec<music_backend::backend::TrackDto>,
+    shown: Vec<ShownTrack>,
+    search: SongSearch,
+    query: String,
+    sort: Option<(SortKey, bool)>,
+    visible: Vec<usize>,
+    selected: HashSet<TrackId>,
+    focus: Option<usize>,
+    anchor: Option<usize>,
+    loaded: bool,
+}
+
+impl Model {
+    pub fn new() -> Model {
+        Model {
+            root: None,
+            root_name: None,
+            scanning: false,
+            scan: None,
+            index: AliasIndex::new(&[]),
+            lang: Lang::En,
+            tracks: Vec::new(),
+            shown: Vec::new(),
+            search: SongSearch::new::<ShownTrack>(&[]),
+            query: String::new(),
+            sort: None,
+            visible: Vec::new(),
+            selected: HashSet::new(),
+            focus: None,
+            anchor: None,
+            loaded: false,
+        }
+    }
+
+    pub fn set_library(&mut self, lib: LibraryDto) {
+        self.root = lib.root;
+        self.root_name = lib.root_name;
+        self.scanning = lib.scanning;
+        if !lib.scanning {
+            self.scan = None;
+        }
+        self.tracks = lib.tracks;
+        self.loaded = true;
+        self.reshow();
+    }
+
+    /// A scan's progress (`library-scan`).
+    pub fn set_scan(&mut self, done: usize, total: usize) {
+        self.scanning = true;
+        self.scan = Some((done, total));
+    }
+
+    pub fn set_aliases(&mut self, rows: Vec<Alias>) {
+        self.index = AliasIndex::new(&rows);
+        self.reshow();
+    }
+
+    pub fn set_language(&mut self, lang: Lang) {
+        self.lang = lang;
+        self.reshow();
+    }
+
+    /// The songs as shown and their search text, made again after the library, aliases or language change.
+    fn reshow(&mut self) {
+        self.shown = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
+        self.search = SongSearch::new(&self.shown);
+        self.rebuild();
+    }
+
+    /// The visible rows after search and sort; hidden songs leave the selection, focus follows its song.
+    fn rebuild(&mut self) {
+        let focused = self.focus.and_then(|row| self.id_at(row));
+        let anchored = self.anchor.and_then(|row| self.id_at(row));
+        let mut visible = self.search.filter(&self.query);
+        if let Some((key, ascending)) = self.sort {
+            let shown = &self.shown;
+            visible.sort_by(|&a, &b| compare_songs(&shown[a], &shown[b], key, ascending));
+        }
+        self.visible = visible;
+        let ids: HashSet<TrackId> = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
+        self.selected.retain(|id| ids.contains(id));
+        self.focus = focused.and_then(|id| self.row_of(id));
+        self.anchor = anchored.and_then(|id| self.row_of(id));
+    }
+
+    fn id_at(&self, row: usize) -> Option<TrackId> {
+        self.visible.get(row).map(|&i| self.shown[i].track.id)
+    }
+
+    fn row_of(&self, id: TrackId) -> Option<usize> {
+        self.visible.iter().position(|&i| self.shown[i].track.id == id)
+    }
+
+    pub fn set_query(&mut self, text: &str) {
+        if normalize_query(text) == normalize_query(&self.query) {
+            self.query = text.to_string();
+            return;
+        }
+        self.query = text.to_string();
+        self.rebuild();
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn shown(&self) -> &[ShownTrack] {
+        &self.shown
+    }
+
+    /// The rows after search and sort, as indexes into [`Model::shown`].
+    pub fn visible(&self) -> &[usize] {
+        &self.visible
+    }
+
+    /// No sort → ascending → descending → no sort (a third click turns sorting off).
+    pub fn click_header(&mut self, key: SortKey) {
+        self.sort = match self.sort {
+            Some((k, true)) if k == key => Some((key, false)),
+            Some((k, false)) if k == key => None,
+            _ => Some((key, true)),
+        };
+        self.rebuild();
+    }
+
+    pub fn sort(&self) -> Option<(SortKey, bool)> {
+        self.sort
+    }
+
+    /// A click on visible row `row`: alone, Ctrl/⌘ toggles it, Shift selects from the anchor.
+    pub fn click_row(&mut self, row: usize, ctrl: bool, shift: bool) {
+        let Some(id) = self.id_at(row) else { return };
+        if shift {
+            self.select_range(self.anchor.unwrap_or(row), row, ctrl);
+        } else if ctrl {
+            if !self.selected.remove(&id) {
+                self.selected.insert(id);
+            }
+            self.anchor = Some(row);
+        } else {
+            self.selected = HashSet::from([id]);
+            self.anchor = Some(row);
+        }
+        self.focus = Some(row);
+    }
+
+    /// The rows from `from` to `to` selected (added to the selection with `keep`).
+    fn select_range(&mut self, from: usize, to: usize, keep: bool) {
+        if !keep {
+            self.selected.clear();
+        }
+        for row in from.min(to)..=from.max(to) {
+            if let Some(id) = self.id_at(row) {
+                self.selected.insert(id);
+            }
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.selected = self.visible.iter().map(|&i| self.shown[i].track.id).collect();
+    }
+
+    /// ↑/↓ (`extend`: with Shift).
+    pub fn move_focus(&mut self, delta: isize, extend: bool) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let last = self.visible.len() as isize - 1;
+        let row = match self.focus {
+            Some(focus) => (focus as isize + delta).clamp(0, last) as usize,
+            None if delta < 0 => last as usize,
+            None => 0,
+        };
+        if extend {
+            self.select_range(self.anchor.unwrap_or(row), row, false);
+        } else {
+            self.selected = self.id_at(row).into_iter().collect();
+            self.anchor = Some(row);
+        }
+        self.focus = Some(row);
+    }
+
+    pub fn is_selected(&self, row: usize) -> bool {
+        self.id_at(row).is_some_and(|id| self.selected.contains(&id))
+    }
+
+    pub fn selected_ids(&self) -> Vec<TrackId> {
+        self.visible.iter().map(|&i| self.shown[i].track.id).filter(|id| self.selected.contains(id)).collect()
+    }
+
+    pub fn focus(&self) -> Option<usize> {
+        self.focus
+    }
+
+    /// Playing visible row `row`: the list as shown, and where in it to start.
+    pub fn play_request(&self, row: usize) -> (Vec<TrackId>, usize) {
+        (self.visible.iter().map(|&i| self.shown[i].track.id).collect(), row)
+    }
+
+    /// Whether a search hides songs.
+    fn filtered(&self) -> bool {
+        !normalize_query(&self.query).is_empty()
+    }
+
+    /// The status line on the Songs tab (main.js renderStatus).
+    pub fn status(&self) -> String {
+        if self.scanning {
+            return match self.scan {
+                Some((done, total)) if total > 0 => format!("Scanning {} of {}", format_number(done), format_number(total)),
+                _ => "Scanning…".into(),
+            };
+        }
+        if !self.loaded {
+            return String::new();
+        }
+        let total = format_count(self.shown.len(), "track", "tracks");
+        if self.filtered() { format!("{} of {total}", format_number(self.visible.len())) } else { total }
+    }
+
+    /// What the Songs list says instead of rows, if anything (main.js renderEmpty).
+    pub fn empty(&self) -> Option<Empty> {
+        const FORMATS: &str = "MP3, FLAC, WAV, OGG and M4A";
+        let empty = |title: &str, text: String, action: Option<&str>| Some(Empty { title: title.into(), text, action: action.map(Into::into) });
+        if !self.loaded {
+            None
+        } else if self.scanning && self.shown.is_empty() {
+            empty("Scanning your music", "This can take a minute the first time.".into(), None)
+        } else if self.root.is_none() {
+            empty("Choose your music folder", format!("Music Player plays {FORMATS} files from a folder on this computer."), Some("Choose folder"))
+        } else if self.shown.is_empty() {
+            let folder = self.root_name.as_deref().unwrap_or_default();
+            empty("No music in this folder", format!("Music Player looks for {FORMATS} files in {folder} and its subfolders."), Some("Choose another folder"))
+        } else if self.visible.is_empty() && self.filtered() {
+            empty("No matches", format!("Nothing in your library matches “{}”.", self.query.trim()), Some("Clear search"))
+        } else {
+            None
+        }
+    }
+
+    /// The player bar's words for `current` (the playing song), or the reason nothing can play.
+    pub fn player_line(&self, current: Option<TrackId>, audio_error: Option<&str>) -> PlayerLine {
+        let song = current.and_then(|id| self.shown.iter().find(|t| t.track.id == id));
+        PlayerLine {
+            title: song.map(|t| t.title.clone()).unwrap_or_default(),
+            artist: song.and_then(|t| t.artist.clone()).unwrap_or_default(),
+            error: audio_error.map(Into::into),
+        }
+    }
+
+    /// A song as shown, by its id.
+    pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
+        self.shown.iter().find(|t| t.track.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music_backend::backend::TrackDto;
+
+    fn track(id: TrackId, title: &str, artist: Option<&str>) -> TrackDto {
+        TrackDto {
+            id,
+            title: title.into(),
+            artist: artist.map(Into::into),
+            album: None,
+            album_artist: None,
+            track_no: None,
+            disc_no: None,
+            duration_ms: Some(1000 * (id as u64 + 1)),
+            genre: None,
+            file: format!("{title}.flac"),
+            folder: String::new(),
+        }
+    }
+
+    fn library(tracks: Vec<TrackDto>) -> LibraryDto {
+        LibraryDto { root: Some("/music".into()), root_name: Some("music".into()), scanning: false, generation: 1, audio_error: None, tracks }
+    }
+
+    fn model(tracks: Vec<TrackDto>) -> Model {
+        let mut m = Model::new();
+        m.set_library(library(tracks));
+        m
+    }
+
+    fn three() -> Model {
+        model(vec![track(0, "Rain", Some("Yorushika")), track(1, "Lemon", Some("Kenshi Yonezu")), track(2, "Ame", None)])
+    }
+
+    fn ids(m: &Model) -> Vec<TrackId> {
+        m.visible().iter().map(|&i| m.shown()[i].track.id).collect()
+    }
+
+    #[test]
+    fn sorting_cycles_ascending_descending_off() {
+        let mut m = three();
+        m.click_header(SortKey::Title);
+        assert_eq!((m.sort(), ids(&m)), (Some((SortKey::Title, true)), vec![2, 1, 0]));
+        m.click_header(SortKey::Title);
+        assert_eq!((m.sort(), ids(&m)), (Some((SortKey::Title, false)), vec![0, 1, 2]));
+        m.click_header(SortKey::Title);
+        assert_eq!((m.sort(), ids(&m)), (None, vec![0, 1, 2]), "library order again");
+        m.click_header(SortKey::Artist);
+        assert_eq!(ids(&m), vec![1, 0, 2], "a song without an artist last");
+    }
+
+    #[test]
+    fn search_and_sort_compose() {
+        let mut m = three();
+        m.set_query("  M ");
+        m.click_header(SortKey::Title);
+        assert_eq!(ids(&m), vec![2, 1], "Ame and Lemon have an m (Rain doesn't, nor its file name)");
+    }
+
+    #[test]
+    fn shift_click_selects_a_range_and_ctrl_click_toggles() {
+        let mut m = three();
+        m.click_row(0, false, false);
+        m.click_row(2, false, true);
+        assert_eq!(m.selected_ids(), vec![0, 1, 2]);
+        m.click_row(1, true, false);
+        assert_eq!(m.selected_ids(), vec![0, 2]);
+        m.click_row(1, false, false);
+        assert_eq!(m.selected_ids(), vec![1]);
+        m.select_all();
+        assert_eq!(m.selected_ids(), vec![0, 1, 2]);
+        m.click_row(0, false, false);
+        m.move_focus(1, true);
+        assert_eq!((m.focus(), m.selected_ids()), (Some(1), vec![0, 1]));
+        m.move_focus(5, false);
+        assert_eq!((m.focus(), m.selected_ids()), (Some(2), vec![2]), "stops at the last row");
+    }
+
+    #[test]
+    fn a_new_query_keeps_only_visible_selected_songs() {
+        let mut m = three();
+        m.select_all();
+        m.set_query("lemon");
+        assert_eq!(m.selected_ids(), vec![1]);
+        m.set_query("");
+        assert_eq!(m.selected_ids(), vec![1], "hidden songs left the selection");
+    }
+
+    #[test]
+    fn play_request_is_the_list_as_shown() {
+        let mut m = three();
+        m.click_header(SortKey::Title);
+        assert_eq!(m.play_request(1), (vec![2, 1, 0], 1));
+    }
+
+    #[test]
+    fn status_reads_as_in_the_web_ui() {
+        let mut m = three();
+        assert_eq!(m.status(), "3 tracks");
+        m.set_query("lemon");
+        assert_eq!(m.status(), "1 of 3 tracks");
+        let mut scanning = Model::new();
+        scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
+        assert_eq!(scanning.status(), "Scanning…");
+        scanning.set_scan(3, 10);
+        assert_eq!(scanning.status(), "Scanning 3 of 10");
+        assert_eq!(Model::new().status(), "", "nothing before the library arrives");
+        let big = model((0..1200).map(|i| track(i, "x", None)).collect());
+        assert_eq!(big.status(), "1,200 tracks");
+    }
+
+    #[test]
+    fn empty_states_for_no_folder_an_empty_folder_and_no_matches() {
+        let formats = "MP3, FLAC, WAV, OGG and M4A";
+        let mut none = Model::new();
+        assert_eq!(none.empty(), None, "nothing before the library arrives");
+        none.set_library(LibraryDto { root: None, root_name: None, ..library(vec![]) });
+        assert_eq!(
+            none.empty(),
+            Some(Empty { title: "Choose your music folder".into(), text: format!("Music Player plays {formats} files from a folder on this computer."), action: Some("Choose folder".into()) })
+        );
+        let empty = model(vec![]);
+        assert_eq!(
+            empty.empty(),
+            Some(Empty { title: "No music in this folder".into(), text: format!("Music Player looks for {formats} files in music and its subfolders."), action: Some("Choose another folder".into()) })
+        );
+        let mut scanning = Model::new();
+        scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
+        assert_eq!(scanning.empty().unwrap().title, "Scanning your music");
+        let mut m = three();
+        m.set_query("zzz");
+        assert_eq!(m.empty(), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
+        m.set_query("rain");
+        assert_eq!(m.empty(), None);
+    }
+
+    #[test]
+    fn placeholders_match_the_web_ui() {
+        assert_eq!(placeholder(Tab::Songs), "Search songs, artists, albums");
+        assert_eq!(placeholder(Tab::Albums), "Search albums");
+        assert_eq!(placeholder(Tab::Artists), "Search artists");
+        assert_eq!(placeholder(Tab::Genres), "Search genres");
+        assert_eq!(placeholder(Tab::Playlists), "Search playlists");
+    }
+
+    #[test]
+    fn player_state_without_an_engine_shows_the_audio_error() {
+        let m = three();
+        let line = m.player_line(None, Some("No sound device"));
+        assert_eq!(line.error.as_deref(), Some("No sound device"));
+        let playing = m.player_line(Some(0), None);
+        assert_eq!((playing.title.as_str(), playing.artist.as_str(), playing.error), ("Rain", "Yorushika", None));
+        assert_eq!(m.player_line(None, None), PlayerLine { title: String::new(), artist: String::new(), error: None });
+    }
+}
