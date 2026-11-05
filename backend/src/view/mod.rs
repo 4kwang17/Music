@@ -4,4 +4,5 @@
 //! (`desktop/ui/js/`) for the egui app.
 
 pub mod groups;
+pub mod naming;
 pub mod text;
