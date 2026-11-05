@@ -16,7 +16,7 @@ pub fn show(ui: &mut egui::Ui, empty: &Empty, t: &Tokens) -> bool {
         if let Some(action) = &empty.action {
             ui.add_space(14.0);
             let button = egui::Button::new(egui::RichText::new(action).color(t.on_accent)).fill(t.accent).corner_radius(t.pill());
-            clicked = ui.add(button).clicked();
+            clicked = crate::looks::neon::glowing_round(ui, t, t.pill(), |ui| ui.add(button)).clicked();
         }
     });
     clicked

@@ -344,7 +344,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let close = egui::Button::new(RichText::new("Close").color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-            if ui.add(close).clicked() {
+            if crate::looks::neon::glowing(ui, t, |ui| ui.add(close)).clicked() {
                 changes.push(Change::Close);
             }
         });

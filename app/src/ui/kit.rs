@@ -63,7 +63,7 @@ pub fn field(ui: &mut egui::Ui, t: &Tokens, label: &str, text: &mut String, plac
 
 pub fn primary(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(label).color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-    ui.add_enabled(enabled, button)
+    crate::looks::neon::glowing(ui, t, |ui| ui.add_enabled(enabled, button))
 }
 
 pub fn secondary(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {

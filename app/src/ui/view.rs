@@ -47,13 +47,19 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     if let Some(r) = &room {
         crate::looks::vinyl::paint_walnut(ui.painter(), area, r);
     }
-    match backdrop.filter(|_| !prompter && room.is_none()) {
+    // Neon on a wide window: the view stands on the wall, its lines on a lit glass (neon.css
+    // .lyrics-view, min-width 980px).
+    let club = crate::looks::neon::in_club(t, ui.ctx()).then(|| crate::looks::neon::colors(t.dark, t.accent));
+    if club.is_some() {
+        crate::looks::neon::paint_wall(ui, area, t.dark);
+    }
+    match backdrop.filter(|_| !prompter && room.is_none() && club.is_none()) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
             ui.painter().rect_filled(area, 0.0, t.bg.gamma_multiply(0.55));
         }
-        None if room.is_some() => {}
+        None if room.is_some() || club.is_some() => {}
         None => {
             ui.painter().rect_filled(area, 0.0, t.bg);
         }
@@ -103,11 +109,14 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         let shadow = egui::epaint::Shadow { offset: [0, 24], blur: 60, spread: 0, color: egui::Color32::from_black_alpha(115) };
         ui.painter().add(shadow.as_shape(pane, 3.0));
         ui.painter().rect_filled(pane, 3.0, r.paper);
+    } else if let Some(c) = &club {
+        crate::looks::neon::paint_glass(ui.painter(), pane, t, c);
     } else {
         ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
     }
     let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(28.0)));
     let size = match (prompter, room.is_some(), vinyl) {
+        _ if club.is_some() => &crate::looks::neon::CLUB_LYRICS,
         (true, _, _) => &lyrics::PROMPTER,
         (_, true, _) => &crate::looks::vinyl::ROOM_LYRICS,
         (_, _, true) => &crate::looks::vinyl::VIEW_LYRICS,

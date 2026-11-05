@@ -83,6 +83,10 @@ pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
     };
     t.look = a.look;
     t.dark = dark;
+    // Neon's songs are jukebox title strips (neon.css .tl-scroll --row-height: 64px).
+    if a.look == Look::Neon {
+        t.row_height = crate::looks::neon::ROW;
+    }
     t.radius_dialog = match a.look {
         Look::Material => 28.0,
         Look::Glass => 16.0,

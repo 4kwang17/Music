@@ -107,7 +107,7 @@ fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool, focus_can
     ui.add_space(16.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let primary = egui::Button::new(RichText::new(action).color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-        if ui.add_enabled(enabled, primary).clicked() {
+        if crate::looks::neon::glowing(ui, t, |ui| ui.add_enabled(enabled, primary)).clicked() {
             answer = Answer::Done;
         }
         let cancel = ui.add(egui::Button::new("Cancel").fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0)));

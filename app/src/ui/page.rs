@@ -64,7 +64,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(info).layout(egui::Layout::bottom_up(egui::Align::Min)));
     child.horizontal(|ui| {
         let play = egui::Button::new(RichText::new("Play").color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-        out.play = ui.add(play).clicked();
+        out.play = crate::looks::neon::glowing(ui, t, |ui| ui.add(play)).clicked();
         let shuffle = egui::Button::new("Shuffle").fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
         out.shuffle = ui.add(shuffle).clicked();
         let (more, response) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
