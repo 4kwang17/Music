@@ -23,6 +23,10 @@ pub struct NameDialog {
     pub problem: Option<String>,
     /// The text `problem` was found for.
     checked: Option<String>,
+    /// The name was changed since the dialog opened.
+    edited: bool,
+    /// Its first frame: the field takes the focus with the name selected.
+    fresh: bool,
 }
 
 impl NameDialog {
@@ -31,7 +35,7 @@ impl NameDialog {
             NameFor::New { .. } => ("New playlist", "Create", String::new()),
             NameFor::Rename(name) => ("Rename playlist", "Save", name.clone()),
         };
-        NameDialog { title, action, text, what, problem: None, checked: None }
+        NameDialog { title, action, text, what, problem: None, checked: None, edited: false, fresh: true }
     }
 
     /// The playlist being renamed.
@@ -47,8 +51,15 @@ impl NameDialog {
         if self.checked.as_deref() == Some(self.text.as_str()) {
             return;
         }
+        // The first check is the name it opened with; any later one follows typing.
+        self.edited |= self.checked.is_some();
         self.problem = check(&self.text, self.renaming()).err();
         self.checked = Some(self.text.clone());
+    }
+
+    /// The message under the field: once something was typed (dialogs.js validates on input).
+    pub fn shown_problem(&self) -> Option<&str> {
+        self.problem.as_deref().filter(|_| self.edited)
     }
 
     /// The name to use, once it's been checked and is good.
@@ -116,13 +127,17 @@ pub fn name(ctx: &egui::Context, t: &Tokens, dialog: &mut NameDialog) -> Answer 
         ui.label(RichText::new(dialog.title).size(18.0).strong().color(t.text));
         ui.add_space(12.0);
         ui.label(RichText::new("Name").size(12.5).color(t.muted));
-        let field = ui.add(egui::TextEdit::singleline(&mut dialog.text).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)));
-        if !field.has_focus() && !field.lost_focus() {
+        let shown = egui::TextEdit::singleline(&mut dialog.text).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)).show(ui);
+        let field = shown.response;
+        if std::mem::take(&mut dialog.fresh) {
+            // It opens with the focus in the field and a rename's name selected (dialogs.js input.select()).
             field.request_focus();
+            let mut state = shown.state;
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(dialog.text.chars().count()));
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), field.id);
         }
-        // The message waits until something was typed (or a rename's name changed), as dialogs.js.
-        let typed = dialog.renaming().map_or(!dialog.text.is_empty(), |old| dialog.text != old);
-        if let Some(problem) = dialog.problem.as_deref().filter(|_| typed) {
+        if let Some(problem) = dialog.shown_problem() {
             ui.add_space(6.0);
             ui.label(RichText::new(problem).size(12.5).color(t.muted));
         }
@@ -197,6 +212,19 @@ mod tests {
         let enter = || vec![key(egui::Key::Enter)];
         assert_eq!(run(&mut ConfirmDialog::delete("Road Trip"), vec![vec![], vec![], enter(), vec![]]), Answer::Cancel, "it opens on Cancel");
         assert_eq!(run(&mut ConfirmDialog::delete("Road Trip"), vec![vec![], vec![], vec![key(egui::Key::Tab)], vec![], enter(), vec![]]), Answer::Done, "Tab to Delete, then Enter");
+    }
+
+    #[test]
+    fn the_message_waits_for_typing_then_stays() {
+        let mut dialog = NameDialog::new(NameFor::New { ids: vec![], generation: 1 });
+        dialog.check(checker);
+        assert_eq!(dialog.shown_problem(), None, "nothing typed yet");
+        dialog.text = "a/b".into();
+        dialog.check(checker);
+        assert_eq!(dialog.shown_problem(), Some("A name can't have / in it"));
+        dialog.text = String::new();
+        dialog.check(checker);
+        assert_eq!(dialog.shown_problem(), Some("Type a name"), "emptied again: says so (dialogs.js)");
     }
 
     #[test]

@@ -46,6 +46,8 @@ pub struct MusicApp {
     jobs: crate::jobs::Jobs,
     /// The open name dialog (a new playlist, a rename) or confirm dialog (a delete).
     name_dialog: Option<crate::ui::dialogs::NameDialog>,
+    /// The browse entry whose menu is open, as it was when right-clicked.
+    menu_group: Option<(usize, crate::model::PageGroup)>,
     /// Where the open page's picture was drawn (a dropped image lands there).
     picture_rect: Option<egui::Rect>,
     confirm: Option<crate::ui::dialogs::ConfirmDialog>,
@@ -143,7 +145,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -194,7 +196,8 @@ impl MusicApp {
 
     /// Search for `text` where the person is; a new search starts at the top of the list (tracklist.js setQuery).
     fn search(&mut self, text: &str) {
-        if self.model.search(self.tab, text) {
+        // Only a song list scrolls to a row (a browse tab's groups don't take it).
+        if self.model.search(self.tab, text) && (self.tab == Tab::Songs || self.model.page_open()) {
             self.scroll_to = Some(0);
         }
     }
@@ -416,10 +419,13 @@ impl MusicApp {
         let album = matches!(group, crate::model::PageGroup::Album(_));
         let target = self.model.photo_target(group, self.model.generation(), None);
         let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
+        let notify = self.jobs.notifier(ctx);
         self.jobs.run_free(ctx, move |b| {
             let picked = path.or_else(|| rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file());
             let Some(path) = picked else { return crate::jobs::Done::default() };
-            let _ = songs; // named in the album toast below
+            if album {
+                notify.send(crate::jobs::Done::toast(format!("Saving the photo into {songs}…")));
+            }
             match b.set_photo(target, path.display().to_string()) {
                 Err(error) => crate::jobs::Done::toast(error),
                 Ok(report) if album => crate::jobs::Done::toast(album_photo_message(&report, "Saved the photo in")),
@@ -763,13 +769,15 @@ impl MusicApp {
             Tab::Genres => self.views.genres,
             _ => self.views.playlists,
         };
-        let entries = self.model.entries(tab, view == View::List);
+        let entries = self.model.entries(tab);
         let empty = self.model.group_empty(tab);
         let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind: photo_kind(tab), version: self.model.photos().1 };
         let model = &self.model;
+        // The group as it was when right-clicked: a scan meanwhile may put another at its place.
+        let held = self.menu_group.clone();
         let mut chosen = None;
         let mut menu = |ui: &mut egui::Ui, index: usize| {
-            let Some(group) = model.group_at(tab, index) else { return };
+            let Some(group) = held.clone().filter(|(i, _)| *i == index).map(|(_, g)| g).or_else(|| model.group_at(tab, index)) else { return };
             if let Some(choice) = crate::ui::menu::group(ui, &model.group_menu(&group)) {
                 chosen = Some((choice, group));
             }
@@ -778,6 +786,9 @@ impl MusicApp {
         if let Some(index) = out.open {
             self.model.open_page(tab, index);
             self.scroll_to = Some(0);
+        }
+        if let Some(index) = out.right_clicked {
+            self.menu_group = self.model.group_at(tab, index).map(|g| (index, g));
         }
         if out.new_playlist {
             let generation = self.model.generation();
@@ -804,7 +815,7 @@ impl MusicApp {
         let over = |rect: Option<egui::Rect>| rect.zip(pointer).is_some_and(|(r, p)| r.contains(p));
         let header = crate::ui::page::Header { title: &title, subtitle: subtitle.as_deref(), meta: &meta, picture: &picture, drop_target: dragging && over(self.picture_rect) };
         let mut source = Source { covers: &mut self.covers, photos: &mut self.photos, kind, version: self.model.photos().1 };
-        let group_menu = self.model.group_menu(&group);
+        let group_menu = crate::ui::menu::GroupMenu { page: true, ..self.model.group_menu(&group) };
         let mut chosen = None;
         let mut menu = |ui: &mut egui::Ui| {
             if let Some(choice) = crate::ui::menu::group(ui, &group_menu) {

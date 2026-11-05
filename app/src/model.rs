@@ -50,13 +50,33 @@ impl Tab {
 /// One group as a browse tab shows it: its name, the line under it and its picture.
 pub struct Entry {
     pub title: String,
+    /// The line under a card's name.
     pub details: String,
+    /// The line under a row's name (an album's says its songs too).
+    pub list_details: String,
     pub picture: music_backend::view::pictures::Picture,
 }
 
+/// What a browse tab's entries were made from: they're made again only when it changes.
+type EntriesKey = (Tab, u64, String);
+
 impl Model {
-    /// `tab`'s groups after its search, as cards or rows (`list`) show them (browse.js entry, details).
-    pub fn entries(&self, tab: Tab, list: bool) -> Vec<Entry> {
+    /// `tab`'s groups after its search, as cards and rows show them (browse.js entry, details);
+    /// made once, then reused until the groups, the photos or the search change.
+    pub fn entries(&self, tab: Tab) -> std::rc::Rc<Vec<Entry>> {
+        let key: EntriesKey = (tab, self.groups_version, normalize_query(&self.group_query));
+        let mut cache = self.entries_cache.borrow_mut();
+        if let Some((cached, entries)) = &*cache
+            && *cached == key
+        {
+            return std::rc::Rc::clone(entries);
+        }
+        let entries = std::rc::Rc::new(self.make_entries(tab));
+        *cache = Some((key, std::rc::Rc::clone(&entries)));
+        entries
+    }
+
+    fn make_entries(&self, tab: Tab) -> Vec<Entry> {
         use music_backend::view::pictures::picture_of;
         let songs = |n: usize| format_count(n, "song", "songs");
         let photos = &self.photos;
@@ -65,7 +85,8 @@ impl Model {
                 .into_iter()
                 .map(|g| Entry {
                     title: g.title.clone(),
-                    details: if list { format!("{}, {}", g.artist, songs(g.track_ids.len())) } else { g.artist.clone() },
+                    details: g.artist.clone(),
+                    list_details: format!("{}, {}", g.artist, songs(g.track_ids.len())),
                     picture: picture_of(g, photos),
                 })
                 .collect(),
@@ -76,13 +97,16 @@ impl Model {
                     if g.album_count > 0 {
                         details = format!("{details}, {}", format_count(g.album_count, "album", "albums"));
                     }
-                    Entry { title: g.name.clone(), details, picture: picture_of(g, photos) }
+                    Entry { title: g.name.clone(), list_details: details.clone(), details, picture: picture_of(g, photos) }
                 })
                 .collect(),
-            GroupsView::Genres(groups) => groups.into_iter().map(|g| Entry { title: g.name.clone(), details: songs(g.track_ids.len()), picture: picture_of(g, photos) }).collect(),
+            GroupsView::Genres(groups) => groups.into_iter().map(|g| Entry { title: g.name.clone(), details: songs(g.track_ids.len()), list_details: songs(g.track_ids.len()), picture: picture_of(g, photos) }).collect(),
             GroupsView::Playlists(groups) => groups
                 .into_iter()
-                .map(|g| Entry { title: g.name.clone(), details: format!("{}, {}", songs(g.song_count), format_duration(g.duration_ms)), picture: picture_of(g, photos) })
+                .map(|g| {
+                    let details = format!("{}, {}", songs(g.song_count), format_duration(g.duration_ms));
+                    Entry { title: g.name.clone(), list_details: details.clone(), details, picture: picture_of(g, photos) }
+                })
                 .collect(),
         }
     }
@@ -185,6 +209,7 @@ pub struct Model {
     unreadable_shown: std::collections::HashSet<String>,
     /// Counts changes to the groups and photos (the browse tab's cached entries).
     groups_version: u64,
+    entries_cache: std::cell::RefCell<Option<(EntriesKey, std::rc::Rc<Vec<Entry>>)>>,
 }
 
 /// An open page: its group (to find it again after the library changes) and its songs.
@@ -287,6 +312,7 @@ impl Model {
             renaming: None,
             unreadable_shown: std::collections::HashSet::new(),
             groups_version: 0,
+            entries_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -305,6 +331,7 @@ impl Model {
         let keys = |names: Vec<String>| names.into_iter().map(|n| name_key(&n)).collect();
         self.photos = PhotoKeys { artists: keys(dto.artists), genres: keys(dto.genres), playlists: keys(dto.playlists) };
         self.photo_version = dto.version;
+        self.groups_version += 1;
     }
 
     pub fn photos(&self) -> (&PhotoKeys, u64) {
@@ -342,13 +369,7 @@ impl Model {
             Tab::Genres => self.genres.len(),
             Tab::Playlists | Tab::Songs => self.playlists.len(),
         };
-        let shown = match self.groups(tab) {
-            GroupsView::Albums(g) => g.len(),
-            GroupsView::Artists(g) => g.len(),
-            GroupsView::Genres(g) => g.len(),
-            GroupsView::Playlists(g) => g.len(),
-        };
-        (shown, total)
+        (self.entries(tab).len(), total)
     }
 
     /// The status line on a browse tab ("12 albums", "3 of 12 albums").
@@ -534,7 +555,7 @@ impl Model {
             PageGroup::Playlist(g) => picture_of(g, &self.photos).photo.is_some(),
         };
         let playlists = self.add_to_playlist_items().into_iter().skip(1).collect();
-        crate::ui::menu::GroupMenu { empty: group.track_ids().is_empty(), own_photo, playlist: matches!(group, PageGroup::Playlist(_)), playlists }
+        crate::ui::menu::GroupMenu { empty: group.track_ids().is_empty(), own_photo, playlist: matches!(group, PageGroup::Playlist(_)), playlists, page: false }
     }
 
     /// Whose photo, for set_photo and remove_photo (main.js photoTarget): an album's songs as of
@@ -1161,13 +1182,33 @@ mod tests {
     #[test]
     fn card_lines_read_as_in_the_web_ui() {
         let m = albums_library();
-        let details = |tab, list| m.entries(tab, list).into_iter().map(|e| (e.title, e.details)).collect::<Vec<_>>();
+        let details = |tab, list: bool| m.entries(tab).iter().map(|e| (e.title.clone(), if list { e.list_details.clone() } else { e.details.clone() })).collect::<Vec<_>>();
         assert_eq!(details(Tab::Albums, false)[1], ("Elma".into(), "Yorushika".into()));
         assert_eq!(details(Tab::Albums, true)[1], ("Elma".into(), "Yorushika, 2 songs".into()));
         assert_eq!(details(Tab::Artists, false)[1], ("Yorushika".into(), "2 songs, 1 album".into()));
         assert_eq!(details(Tab::Genres, false)[1], ("No genre".into(), "2 songs".into()));
-        let artist = &m.entries(Tab::Artists, false)[1];
+        let artist = &m.entries(Tab::Artists)[1];
         assert!(artist.picture.round, "artists are round");
+    }
+
+    #[test]
+    fn browse_entries_are_made_once_until_something_changes() {
+        use std::rc::Rc;
+        let mut m = albums_library();
+        let first = m.entries(Tab::Albums);
+        assert!(Rc::ptr_eq(&first, &m.entries(Tab::Albums)), "the next frame reuses them");
+        m.set_group_query("elma");
+        let searched = m.entries(Tab::Albums);
+        assert_eq!(searched.len(), 1);
+        m.set_group_query("");
+        assert_eq!(m.entries(Tab::Artists).len(), 2);
+        m.set_photos(PhotosDto { version: 7, artists: vec!["yorushika".into()], genres: vec![], playlists: vec![] });
+        let artists = m.entries(Tab::Artists);
+        let yorushika = artists.iter().find(|e| e.title == "Yorushika").expect("listed");
+        assert_eq!(yorushika.picture.photo.as_deref(), Some("yorushika"), "a new photo shows");
+        assert_eq!(m.entries(Tab::Playlists).len(), 0);
+        m.set_playlists(road_trip(1, &[0]));
+        assert_eq!(m.entries(Tab::Playlists).len(), 1, "a new playlist shows");
     }
 
     #[test]

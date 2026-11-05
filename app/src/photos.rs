@@ -1,6 +1,6 @@
 //! Artists', genres' and playlists' photos as textures, read off the UI
 //! thread; the photos' version is part of the key, so a changed photo is read
-//! again.
+//! again, the older one shown until then (no flash of the note).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -38,6 +38,8 @@ impl Photos {
     pub fn get(&mut self, ctx: &egui::Context, kind: PhotoKind, key: &str, version: u64) -> Option<egui::TextureHandle> {
         for (key, image) in self.rx.try_iter().collect::<Vec<_>>() {
             self.pending.remove(&key);
+            // This photo's older versions go once the new one is here.
+            self.textures.retain(|k, _| !(k.0 == key.0 && k.1 == key.1 && k.2 < key.2));
             let texture = image.map(|image| ctx.load_texture(format!("photo-{}-{}", key.0, key.1), image, egui::TextureOptions::LINEAR));
             self.textures.insert(key, texture);
         }
@@ -45,9 +47,9 @@ impl Photos {
         if let Some(texture) = self.textures.get(&wanted) {
             return texture.clone();
         }
+        // Meanwhile: the version shown before, if any.
+        let older = self.textures.iter().filter(|(k, _)| k.0 == wanted.0 && k.1 == wanted.1).max_by_key(|(k, _)| k.2).and_then(|(_, t)| t.clone());
         if self.pending.insert(wanted.clone()) {
-            // Older versions of photos go when a new version is asked for.
-            self.textures.retain(|k, _| k.2 == version);
             let (backend, tx, ctx) = (Arc::clone(&self.backend), self.tx.clone(), ctx.clone());
             let key = key.to_string();
             std::thread::spawn(move || {
@@ -56,6 +58,6 @@ impl Photos {
                 ctx.request_repaint();
             });
         }
-        None
+        older
     }
 }

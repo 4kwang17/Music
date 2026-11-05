@@ -39,6 +39,19 @@ impl Done {
     }
 }
 
+/// Sends a word from a running job (see [`Jobs::notifier`]).
+pub struct Notify {
+    tx: Sender<(bool, Done)>,
+    ctx: egui::Context,
+}
+
+impl Notify {
+    pub fn send(&self, done: Done) {
+        let _ = self.tx.send((false, done));
+        self.ctx.request_repaint();
+    }
+}
+
 pub struct Jobs {
     backend: Arc<Backend>,
     /// Each answer says whether it ends the one change that runs at a time.
@@ -73,6 +86,11 @@ impl Jobs {
             let _ = tx.send((gated, job(&backend)));
             ctx.request_repaint();
         });
+    }
+
+    /// A way for a running job to say something before it ends (an album photo's "Saving…").
+    pub fn notifier(&self, ctx: &egui::Context) -> Notify {
+        Notify { tx: self.tx.clone(), ctx: ctx.clone() }
     }
 
     /// The changes finished since the last call.

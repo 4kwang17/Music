@@ -38,6 +38,8 @@ pub struct GroupMenu {
     pub own_photo: bool,
     pub playlist: bool,
     pub playlists: Vec<String>,
+    /// A page's ⋯: only the photo and playlist items (main.js detail-more).
+    pub page: bool,
 }
 
 fn item(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
@@ -99,11 +101,13 @@ pub fn songs(ui: &mut egui::Ui, menu: &SongMenu, found: bool) -> Option<Choice> 
 /// An album's, artist's, genre's or playlist's menu.
 pub fn group(ui: &mut egui::Ui, menu: &GroupMenu) -> Option<Choice> {
     let mut chosen = None;
-    if item(ui, "Play", !menu.empty) {
-        chosen = Some(Choice::Play);
+    if !menu.page {
+        if item(ui, "Play", !menu.empty) {
+            chosen = Some(Choice::Play);
+        }
+        chosen = add_to(ui, &menu.playlists, !menu.empty).or(chosen);
+        ui.separator();
     }
-    chosen = add_to(ui, &menu.playlists, !menu.empty).or(chosen);
-    ui.separator();
     if item(ui, "Change photo…", true) {
         chosen = Some(Choice::ChangePhoto);
     }

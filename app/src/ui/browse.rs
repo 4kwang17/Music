@@ -15,6 +15,8 @@ pub struct Output {
     /// Open this entry's page (its place among those shown).
     pub open: Option<usize>,
     pub new_playlist: bool,
+    /// This entry was right-clicked (its menu opens).
+    pub right_clicked: Option<usize>,
 }
 
 /// Where a picture's textures come from: a song's cover, or a group's photo (by its key).
@@ -73,6 +75,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
         if response.clicked() {
             out.open = Some(i);
         }
+        if response.secondary_clicked() {
+            out.right_clicked = Some(i);
+        }
         response.context_menu(|ui| menu(ui, i));
     };
     if list {
@@ -89,7 +94,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 let width = rect.right() - text_at.x - 12.0;
                 let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(egui::pos2(text_at.x, rect.top()), egui::vec2(width, rect.height())));
                 painter.text(text_at - egui::vec2(0.0, 9.0), egui::Align2::LEFT_CENTER, &entry.title, egui::FontId::proportional(14.0), t.text);
-                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.details, egui::FontId::proportional(12.5), t.muted);
+                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, egui::FontId::proportional(12.5), t.muted);
                 clicked(response, i);
             }
         });
