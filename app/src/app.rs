@@ -44,6 +44,10 @@ pub struct MusicApp {
     photos: crate::photos::Photos,
     /// Playlist and photo changes, run off the UI thread.
     jobs: crate::jobs::Jobs,
+    /// The backend's events' sending end (Settings' counts wake the window while it's open).
+    channel: Arc<crate::events::ChannelEvents>,
+    /// The open Settings dialog.
+    settings: Option<crate::prefs::Prefs>,
     /// The open name dialog (a new playlist, a rename) or confirm dialog (a delete).
     name_dialog: Option<crate::ui::dialogs::NameDialog>,
     /// The browse entry whose menu is open, as it was when right-clicked.
@@ -100,6 +104,7 @@ impl MusicApp {
         crate::fonts::install(ctx);
         let paths = paths(&args);
         let (events_tx, events) = events::channel(ctx);
+        let channel = Arc::clone(&events_tx);
         let (queue, main) = MainQueue::new(ctx);
         let backend = backend::start(paths, events_tx, args.folder.clone());
         if let Some(seconds) = args.seconds {
@@ -145,7 +150,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0 };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -207,7 +212,7 @@ impl MusicApp {
         use crate::keys::{Action, action};
         // A dialog or an open menu has the keyboard (main.js; menu.js stops the keys it handles):
         // Esc closes the menu, the arrows move in it, not in the list behind it.
-        if !crate::keys::keys_free(ctx, self.name_dialog.is_some() || self.confirm.is_some()) {
+        if !crate::keys::keys_free(ctx, self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some()) {
             return;
         }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
@@ -434,6 +439,110 @@ impl MusicApp {
         });
     }
 
+    /// Open Settings, showing what's saved now (main.js openSettings).
+    fn open_settings(&mut self) {
+        let Ok(settings) = self.backend.get_settings() else { return };
+        let aliases = self.backend.get_aliases().len();
+        self.settings = Some(crate::prefs::Prefs { settings, aliases, genres_missing: self.model.songs_without_genre(), busy: self.model.scanning(), look_again: None });
+        self.channel.set_settings_open(true);
+    }
+
+    /// The Settings dialog, and its choices applied at once and saved (main.js choose*).
+    fn settings_dialog(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
+        use crate::ui::settings::Change;
+        use crate::jobs::Done;
+        let Some(prefs) = &mut self.settings else { return };
+        // Find genres waits for a scan (settings.js keeps the row current while open).
+        (prefs.genres_missing, prefs.busy) = (self.model.songs_without_genre(), self.model.scanning());
+        let dark = self.theme.is_some_and(|(_, dark)| dark);
+        let own = crate::theme::tokens(prefs.settings.appearance.look, dark, music_backend::settings::Accent::Own);
+        let changes = crate::ui::settings::show(ctx, t, prefs, dark, (own.accent, own.on_accent));
+        for change in changes {
+            let Some(prefs) = &mut self.settings else { return };
+            match change {
+                Change::Close => {
+                    self.settings = None;
+                    self.channel.set_settings_open(false);
+                }
+                Change::Appearance(appearance) => {
+                    // Shown at once, then saved.
+                    prefs.settings.appearance = appearance;
+                    self.appearance = appearance;
+                    self.jobs.run_free(ctx, move |b| match b.save_appearance(appearance) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done::toast("Couldn't save the appearance"),
+                    });
+                }
+                Change::Language(language) => {
+                    let before = prefs.settings.language;
+                    prefs.settings.language = language;
+                    self.model.set_language(resolve_language(language, &system_languages()));
+                    // A failed save puts the language back (main.js chooseLanguage).
+                    self.jobs.run_free(ctx, move |b| match b.set_language(language) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done { language_back: Some(before), ..Done::toast("Couldn't save the Language setting") },
+                    });
+                }
+                Change::View(tab, view) => {
+                    match tab {
+                        "albums" => self.views.albums = view,
+                        "artists" => self.views.artists = view,
+                        "genres" => self.views.genres = view,
+                        _ => self.views.playlists = view,
+                    }
+                    prefs.settings.views = self.views.clone();
+                    self.jobs.run_free(ctx, move |b| match b.set_view(tab.to_string(), view) {
+                        Ok(_) => Done::default(),
+                        Err(error) => Done::toast(error),
+                    });
+                }
+                Change::Lossless(on) => {
+                    prefs.settings.lossless = on;
+                    self.jobs.run_free(ctx, move |b| match b.set_lossless(on) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done::toast("Couldn't save the Lossless setting"),
+                    });
+                }
+                Change::LyricsOnline(on) => {
+                    prefs.settings.lyrics_online = on;
+                    if !on {
+                        prefs.look_again = None;
+                    }
+                    self.jobs.run_free(ctx, move |b| match b.set_lyrics_online(on) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done::toast("Couldn't save the Lyrics setting"),
+                    });
+                    // Turned on: the playing song's lyrics are looked up now.
+                    if on {
+                        self.lyrics_for = None;
+                    }
+                }
+                Change::LyricsNetease(on) => {
+                    prefs.settings.lyrics_netease = on;
+                    self.jobs.run_free(ctx, move |b| match b.set_lyrics_netease(on) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done::toast("Couldn't save the Lyrics setting"),
+                    });
+                }
+                Change::LyricsFiles(on) => {
+                    prefs.settings.lyrics_files = on;
+                    self.jobs.run_free(ctx, move |b| match b.set_lyrics_files(on) {
+                        Ok(_) => Done::default(),
+                        Err(_) => Done::toast("Couldn't save the Lyrics setting"),
+                    });
+                }
+                Change::LookAgain => {
+                    self.jobs.run_free(ctx, move |b| Done { look_again: Some(b.look_again_lyrics()), ..Done::default() });
+                }
+                Change::EditAliases | Change::FindGenres => {
+                    self.settings = None;
+                    self.channel.set_settings_open(false);
+                    self.show_toast(ctx, "Coming in a later version");
+                }
+            }
+        }
+    }
+
     /// The open dialogs, and what their answers do.
     fn dialogs(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
         use crate::ui::dialogs::{Answer, NameFor};
@@ -534,6 +643,15 @@ impl MusicApp {
                 // The moved songs stay selected, at their new places, and in view.
                 self.scroll_to = self.model.select_in_playlist(&name, &keys).or(self.scroll_to);
             }
+            if let Some(before) = done.language_back {
+                self.model.set_language(resolve_language(before, &system_languages()));
+                if let Some(prefs) = &mut self.settings {
+                    prefs.settings.language = before;
+                }
+            }
+            if let (Some(count), Some(prefs)) = (done.look_again, &mut self.settings) {
+                prefs.look_again = Some(crate::prefs::look_again_text(Some(count)));
+            }
             if let Some(text) = done.toast {
                 self.show_toast(ctx, &text);
             }
@@ -565,7 +683,10 @@ impl MusicApp {
         if out.retry {
             self.lyrics_for = None;
         }
-        if out.find || out.settings {
+        if out.settings {
+            self.open_settings();
+        }
+        if out.find {
             self.show_toast(ctx, "Coming in a later version");
         }
     }
@@ -664,6 +785,16 @@ impl MusicApp {
                     }
                 }
                 Event::LibraryScan(p) => self.model.set_scan(p.done, p.total),
+                Event::LyricsProgress(p) => {
+                    if let Some(prefs) = &mut self.settings {
+                        (prefs.settings.lyrics_checked, prefs.settings.lyrics_total) = (p.checked, p.total);
+                    }
+                }
+                Event::LyricsFiles(p) => {
+                    if let Some(prefs) = &mut self.settings {
+                        (prefs.settings.lyrics_files_saved, prefs.settings.lyrics_files_failed) = (p.saved, p.failed);
+                    }
+                }
                 Event::PlaylistsChanged => {
                     if let Ok(playlists) = self.backend.get_playlists() {
                         self.set_playlists(ctx, playlists);
@@ -706,6 +837,9 @@ impl MusicApp {
         if let Some(tab) = bar.tab {
             self.tab = tab;
             self.model.close_page();
+        }
+        if bar.settings {
+            self.open_settings();
         }
         if let Some(query) = bar.query {
             self.search(&query);
@@ -1017,12 +1151,13 @@ impl eframe::App for MusicApp {
             let first = self.model.add_to_playlist_items().into_iter().nth(1);
             let generation = self.model.generation();
             match (which.as_str(), first) {
+                ("settings", _) => self.open_settings(),
                 ("new", _) => self.name_dialog = Some(NameDialog::new(NameFor::New { ids: Vec::new(), generation })),
                 ("rename", Some(name)) => self.name_dialog = Some(NameDialog::new(NameFor::Rename(name))),
                 ("delete", Some(name)) => self.confirm = Some(ConfirmDialog::delete(&name)),
                 _ => {}
             }
-            if self.name_dialog.is_some() || self.confirm.is_some() || which == "new" {
+            if self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || which == "new" {
                 self.args.dialog = None;
             }
         }
@@ -1113,6 +1248,7 @@ impl eframe::App for MusicApp {
         }
         self.wake_for_next_line(ui.ctx());
         self.dialogs(ui.ctx(), &tokens);
+        self.settings_dialog(ui.ctx(), &tokens);
         self.draw_overlays(ui, &tokens);
     }
 

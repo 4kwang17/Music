@@ -23,6 +23,10 @@ pub struct Done {
     pub close: Option<String>,
     /// A rename's answer (it worked or not).
     pub renamed: bool,
+    /// Look again started for this many songs (Settings shows it).
+    pub look_again: Option<usize>,
+    /// The language couldn't be saved: show names in this one again.
+    pub language_back: Option<music_backend::settings::Language>,
 }
 
 impl Done {

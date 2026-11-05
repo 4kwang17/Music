@@ -9,6 +9,7 @@ pub mod menu;
 pub mod page;
 pub mod panel;
 pub mod player;
+pub mod settings;
 pub mod songs;
 pub mod topbar;
 pub mod upnext;

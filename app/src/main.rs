@@ -1,7 +1,7 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
-//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete])
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -53,7 +53,7 @@ pub struct Args {
     pub tab: Option<String>,
     /// Open the page of this group on that tab, counted from 0 (checking how it looks).
     pub page: Option<usize>,
-    /// Open a dialog: "new", or "rename"/"delete" for the first playlist (checking how it looks).
+    /// Open a dialog: "new", or "rename"/"delete" for the first playlist, or "settings" (checking how it looks).
     pub dialog: Option<String>,
 }
 

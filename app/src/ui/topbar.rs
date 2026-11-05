@@ -13,6 +13,7 @@ pub struct Output {
     pub tab: Option<Tab>,
     /// The search field's text changed to this.
     pub query: Option<String>,
+    pub settings: bool,
 }
 
 /// Draw the bar. `focus_search` puts the cursor in the search field (Ctrl/⌘+F).
@@ -68,8 +69,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             out.query = Some(text);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Settings opens in a later phase; the button keeps its place.
-            icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings (coming in a later version)");
+            out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
             ui.label(RichText::new(status).color(t.muted).size(12.5));
         });
     });
