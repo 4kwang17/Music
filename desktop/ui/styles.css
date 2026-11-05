@@ -1411,13 +1411,34 @@ img:not([hidden]) + .cover-placeholder {
     var(--bg);
 }
 
-.has-cover .lv-backdrop::before {
-  content: "";
+/* The cover, blurred and strengthened once into a small image (lyrics.js soften) that the GPU
+   stretches and turns: a CSS blur of the big cover would be redone every frame. */
+.lv-soft {
+  display: none;
   position: absolute;
-  inset: -30%;
-  background: var(--lv-cover) center / cover no-repeat;
-  filter: blur(72px) saturate(1.7);
+  top: -30%;
+  left: -30%;
+  width: 160%;
+  height: 160%;
+  object-fit: cover;
   animation: lv-drift 60s linear infinite;
+}
+
+.has-cover .lv-soft {
+  display: block;
+}
+
+/* The panel's colour over the background as the view grows out of it (lyrics.js morph) */
+.lv-tint {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  opacity: 0;
+}
+
+/* While the view grows or shrinks, only its zooming background shows behind the parts. */
+.lyrics-view.morphing {
+  background: transparent;
 }
 
 .lv-backdrop::after {
@@ -1539,7 +1560,6 @@ img:not([hidden]) + .cover-placeholder {
     inset 0 1px 0 rgb(255 255 255 / 0.32),
     inset 0 -1px 0 rgb(255 255 255 / 0.06),
     0 28px 80px -28px rgb(0 0 0 / 0.45);
-  backdrop-filter: blur(28px) saturate(1.6);
 }
 
 .lv-glass::before {
@@ -1646,7 +1666,7 @@ img:not([hidden]) + .cover-placeholder {
     transition: none;
   }
 
-  .has-cover .lv-backdrop::before {
+  .lv-soft {
     animation: none;
   }
 }
