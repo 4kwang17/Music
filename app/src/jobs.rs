@@ -45,6 +45,8 @@ pub enum Reply {
     Lyrics { opened: u64, answer: crate::findlyrics::Answer },
     /// Find genres run `run`'s answer for row `index`.
     Genre { run: u64, index: usize, answer: Result<Option<music_backend::genres::GenreFound>, String> },
+    /// Edit aliases' save: every alias as saved, or why not.
+    AliasesSaved(Result<Vec<music_backend::aliases::Alias>, String>),
 }
 
 impl Done {

@@ -13,7 +13,7 @@ const RESCANNED: &str = "The library was rescanned. Select the songs again";
 impl MusicApp {
     /// Whether a dialog is open (the app's keys wait).
     pub(super) fn dialog_open(&self) -> bool {
-        self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || self.edit.is_some() || self.report.is_some() || self.find_lyrics.is_some() || self.find_genres.is_some()
+        self.name_dialog.is_some() || self.confirm.is_some() || self.settings.is_some() || self.edit.is_some() || self.report.is_some() || self.find_lyrics.is_some() || self.find_genres.is_some() || self.alias_editor.is_some()
     }
 
     /// Open Edit for `ids`, taken from scan `generation` (main.js editSongs).
@@ -35,6 +35,7 @@ impl MusicApp {
         self.edit_dialog(ctx, t);
         self.find_lyrics_dialog(ctx, t);
         self.find_genres_dialog(ctx, t);
+        self.alias_dialog(ctx, t);
         if let Some(report) = &self.report
             && crate::ui::edit::report(ctx, t, report)
         {
@@ -90,6 +91,15 @@ impl MusicApp {
         match reply {
             Reply::Report { title, lines } => self.report = Some(crate::ui::edit::Report { title, lines }),
             Reply::Lyrics { opened, answer } => self.lyrics_answer(ctx, opened, answer),
+            Reply::AliasesSaved(Ok(rows)) => {
+                self.alias_editor = None;
+                self.model.set_aliases(rows);
+            }
+            Reply::AliasesSaved(Err(error)) => {
+                if let Some(editor) = &mut self.alias_editor {
+                    editor.save_failed(&error);
+                }
+            }
             Reply::Genre { run, index, answer } => {
                 if let Some(find) = &mut self.find_genres {
                     find.answer(run, index, answer);
@@ -367,6 +377,31 @@ impl MusicApp {
                     Done { writing: Some(false), ..done }
                 });
             }
+        }
+    }
+}
+
+impl MusicApp {
+    // Edit aliases
+
+    /// The Edit aliases dialog, at `name`'s row when given (main.js openAliases).
+    pub(super) fn open_aliases(&mut self, name: Option<&str>) {
+        let names = crate::aliasedit::library_names(self.model.tracks());
+        self.alias_editor = Some(crate::aliasedit::AliasEditor::open(&self.backend.get_aliases(), name, names));
+    }
+
+    fn alias_dialog(&mut self, ctx: &egui::Context, t: &crate::theme::Tokens) {
+        use crate::ui::aliases::AliasAnswer;
+        let Some(editor) = &mut self.alias_editor else { return };
+        match crate::ui::aliases::show(ctx, t, editor) {
+            AliasAnswer::Waiting => {}
+            AliasAnswer::Cancel => self.alias_editor = None,
+            AliasAnswer::Save if editor.can_save() => {
+                let rows = editor.values();
+                editor.start_saving();
+                self.jobs.run_free(ctx, move |b| Done::reply(Reply::AliasesSaved(b.save_aliases(rows))));
+            }
+            AliasAnswer::Save => {}
         }
     }
 }

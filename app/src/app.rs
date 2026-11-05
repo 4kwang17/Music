@@ -98,6 +98,8 @@ pub struct MusicApp {
     find_genres: Option<crate::findgenres::FindGenres>,
     /// The Find genres run whose lookups go on (0: none); its thread stops when it changes.
     genre_run: Arc<std::sync::atomic::AtomicU64>,
+    /// The open Edit aliases dialog.
+    alias_editor: Option<crate::aliasedit::AliasEditor>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -169,7 +171,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default() };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -566,7 +568,7 @@ impl MusicApp {
                 Change::EditAliases => {
                     self.settings = None;
                     self.channel.set_settings_open(false);
-                    self.show_toast(ctx, "Coming in a later version");
+                    self.open_aliases(None);
                 }
                 Change::FindGenres => {
                     self.settings = None;
@@ -1226,6 +1228,7 @@ impl eframe::App for MusicApp {
                         }
                     }
                 }
+                ("aliases", _) => self.open_aliases(None),
                 ("genres", _) if !self.model.visible().is_empty() => self.open_find_genres(ctx),
                 ("edit" | "edit2", _) if !self.model.visible().is_empty() => {
                     let count = if which == "edit2" { 2 } else { 1 };

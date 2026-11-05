@@ -1,5 +1,6 @@
 //! The window's parts.
 
+pub mod aliases;
 pub mod browse;
 pub mod dialogs;
 pub mod edit;

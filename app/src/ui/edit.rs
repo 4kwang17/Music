@@ -56,10 +56,13 @@ pub fn edit(ctx: &egui::Context, t: &Tokens, form: &mut EditForm) -> EditOut {
                 kit::muted(ui, t, "The names in other languages, for search and the Language setting. Saved in the app, not the files.", 12.5);
                 ui.add_space(4.0);
                 for (line, problem) in form.aliases.iter_mut().zip(&form.alias_problems) {
-                    ui.separator();
+                    let y = ui.cursor().top();
+                    ui.painter().hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, t.line));
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
+                        let gap = ui.spacing().item_spacing.x;
                         // 48px | the name (1fr) | EN, KR, JP (1.2fr each, with their 20px labels).
-                        let unit = ((ui.available_width() - 48.0 - 8.0 * 4.0 - 3.0 * 26.0) / 4.6).max(30.0);
+                        let unit = ((ui.available_width() - 48.0 - 3.0 * 20.0 - 7.0 * gap) / 4.6).max(30.0);
                         let field_w = unit * 1.2;
                         kit::boxed_label(ui, egui::vec2(48.0, 30.0), RichText::new(line.label).size(12.0).color(t.muted));
                         kit::boxed_label(ui, egui::vec2(unit, 30.0), RichText::new(&line.name).color(t.text)).on_hover_text(&line.name);
