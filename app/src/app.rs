@@ -190,9 +190,23 @@ impl MusicApp {
 
     /// Draw with the look and colour mode chosen, following the system's light or dark.
     fn keep_theme(&mut self, ctx: &egui::Context) {
-        let a = self.appearance;
+        let mut a = self.appearance;
+        // --look, --character and --dark: checking how a look draws, without saving it.
+        if let Some(name) = &self.args.look
+            && let Some((look, _)) = crate::prefs::LOOKS.iter().find(|(_, n)| n.eq_ignore_ascii_case(name) || n.replace(' ', "").eq_ignore_ascii_case(name))
+        {
+            a.look = *look;
+        }
+        if let Some(name) = &self.args.character
+            && let Some((character, _)) = crate::prefs::CHARACTERS.iter().find(|(_, n)| n.eq_ignore_ascii_case(name))
+        {
+            a.character = *character;
+        }
+        if self.args.dark {
+            a.color_mode = music_backend::settings::ColorMode::Dark;
+        }
         let dark = crate::theme::is_dark(a.color_mode, ctx.system_theme());
-        let tokens = crate::theme::tokens(a.look, dark, a.accent);
+        let tokens = crate::theme::tokens_of(a, dark);
         if self.theme != Some((tokens, dark)) {
             crate::theme::apply(ctx, &tokens, dark);
             self.theme = Some((tokens, dark));
@@ -486,7 +500,7 @@ impl MusicApp {
         // is made again when the library changes).
         prefs.busy = self.model.scanning() || self.writes > 0;
         let dark = self.theme.is_some_and(|(_, dark)| dark);
-        let own = crate::theme::tokens(prefs.settings.appearance.look, dark, music_backend::settings::Accent::Own);
+        let own = crate::theme::tokens_of(music_backend::settings::Appearance { accent: music_backend::settings::Accent::Own, ..prefs.settings.appearance }, dark);
         let changes = crate::ui::settings::show(ctx, t, prefs, dark, (own.accent, own.on_accent));
         for change in changes {
             let Some(prefs) = &mut self.settings else { return };
