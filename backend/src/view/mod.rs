@@ -3,4 +3,5 @@
 //! UI says. Pure functions, ported from the web UI's JavaScript
 //! (`desktop/ui/js/`) for the egui app.
 
+pub mod groups;
 pub mod text;
