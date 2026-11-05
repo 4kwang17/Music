@@ -1,6 +1,6 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
-//!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll]
+//!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -11,6 +11,7 @@ mod fonts;
 mod model;
 mod perf;
 mod theme;
+mod ui;
 
 use std::path::PathBuf;
 
@@ -28,6 +29,8 @@ pub struct Args {
     pub seconds: Option<u64>,
     /// Scroll the Songs list by itself (measuring).
     pub autoscroll: bool,
+    /// Keep settings and caches here instead of the app's folders (measuring and testing).
+    pub data: Option<PathBuf>,
 }
 
 fn args() -> Args {
@@ -37,6 +40,7 @@ fn args() -> Args {
         match arg.as_str() {
             "--seconds" => args.seconds = it.next().and_then(|v| v.parse().ok()),
             "--autoscroll" => args.autoscroll = true,
+            "--data" => args.data = it.next().map(PathBuf::from),
             _ => args.folder = Some(PathBuf::from(arg)),
         }
     }

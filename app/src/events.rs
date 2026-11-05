@@ -16,9 +16,18 @@ pub struct ChannelEvents {
 impl Events for ChannelEvents {
     fn send(&self, event: Event) {
         // The window may be closing: then nobody is listening, and that's fine.
+        let wake = wakes(&event);
         let _ = self.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(event);
-        self.ctx.request_repaint();
+        if wake {
+            self.ctx.request_repaint();
+        }
     }
+}
+
+/// Whether `event` changes what the window shows now; the others wait for the next frame.
+/// (Settings' counts, photos and playlists aren't on screen yet.)
+fn wakes(event: &Event) -> bool {
+    !matches!(event, Event::LyricsProgress(_) | Event::LyricsFiles(_) | Event::PhotosChanged | Event::PlaylistsChanged)
 }
 
 /// The backend's events and the window's end of them.
@@ -75,6 +84,25 @@ mod tests {
         events.send(Event::PhotosChanged);
         let names: Vec<_> = rx.try_iter().map(|e| e.name()).collect();
         assert_eq!(names, ["library-changed", "photos-changed"]);
+    }
+
+    #[test]
+    fn quiet_events_dont_wake_the_window() {
+        let ctx = egui::Context::default();
+        // A new context asks for its first frames; draw them so only later requests count.
+        for _ in 0..5 {
+            if !ctx.has_requested_repaint() {
+                break;
+            }
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        let (events, rx) = channel(&ctx);
+        assert!(!ctx.has_requested_repaint(), "quiet after the first frame");
+        events.send(Event::LyricsProgress(music_backend::events::LyricsProgress { checked: 1, total: 9 }));
+        assert!(!ctx.has_requested_repaint(), "nothing on screen shows lyrics progress yet");
+        assert_eq!(rx.try_iter().count(), 1, "still delivered, at the next frame");
+        events.send(Event::LibraryChanged);
+        assert!(ctx.has_requested_repaint());
     }
 
     #[test]
