@@ -40,19 +40,31 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
             w.weak_bg_fill = t.raised;
         }
     }
-    match backdrop.filter(|_| !prompter) {
+    // Vinyl on a wide window: the booklet opened wide beside the record, on walnut (vinyl.css
+    // .lyrics-view, min-width 980px).
+    let room = crate::looks::vinyl::in_room(t, ui.ctx()).then(|| crate::looks::vinyl::room(t.dark));
+    let vinyl = t.look == music_backend::settings::Look::Vinyl;
+    if let Some(r) = &room {
+        crate::looks::vinyl::paint_walnut(ui.painter(), area, r);
+    }
+    match backdrop.filter(|_| !prompter && room.is_none()) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
             ui.painter().rect_filled(area, 0.0, t.bg.gamma_multiply(0.55));
         }
+        None if room.is_some() => {}
         None => {
             ui.painter().rect_filled(area, 0.0, t.bg);
         }
     }
+    // On the walnut, the names and the close button are in the wood's colours.
+    let wood = room.as_ref().map(|r| crate::looks::vinyl::wood_tokens(t, r));
+    let names_t = wood.as_ref().unwrap_or(t);
     let close = egui::Rect::from_min_size(area.right_top() + egui::vec2(-58.0, 16.0), egui::vec2(40.0, 40.0));
     let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(close));
-    if icons::button(&mut close_ui, Icon::Close, 40.0, t.text, t.surface.gamma_multiply(0.6), "Close (Esc)").clicked() {
+    let close_fill = if room.is_some() { names_t.raised } else { t.surface.gamma_multiply(0.6) };
+    if icons::button(&mut close_ui, Icon::Close, 40.0, names_t.text, close_fill, "Close (Esc)").clicked() {
         out.close = true;
     }
     let inner = area.shrink2(egui::vec2(48.0, 40.0));
@@ -61,31 +73,46 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Center)));
     left_ui.add_space(((inner.height() - side - 80.0) / 2.0).max(0.0));
     let (rect, response) = left_ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-    match song.cover {
-        Some(texture) => {
-            egui::Image::new(texture).corner_radius(t.radius_large).paint_at(&left_ui, rect);
-        }
-        None => {
-            left_ui.painter().rect_filled(rect, t.radius_large, t.raised);
-            let note = egui::Rect::from_center_size(rect.center(), egui::vec2(side * 0.3, side * 0.3));
-            icons::paint(left_ui.painter(), Icon::Note, note, t.muted);
+    if let Some(r) = &room {
+        // The record, standing still, its label the cover (.lv-cover).
+        crate::looks::vinyl::paint_record(&left_ui, rect.center(), side / 2.0, r, t.accent, song.cover, &crate::looks::vinyl::IN_VIEW);
+    } else {
+        match song.cover {
+            Some(texture) => {
+                egui::Image::new(texture).corner_radius(t.radius_large).paint_at(&left_ui, rect);
+            }
+            None => {
+                left_ui.painter().rect_filled(rect, t.radius_large, t.raised);
+                let note = egui::Rect::from_center_size(rect.center(), egui::vec2(side * 0.3, side * 0.3));
+                icons::paint(left_ui.painter(), Icon::Note, note, t.muted);
+            }
         }
     }
     if response.on_hover_text("Close (Esc)").clicked() {
         out.close = true;
     }
     left_ui.add_space(16.0);
-    left_ui.add(egui::Label::new(RichText::new(song.title).color(t.text).size(24.0).family(crate::fonts::record())).truncate());
-    left_ui.add(egui::Label::new(RichText::new(song.artist).color(t.muted).size(15.0)).truncate());
+    left_ui.add(egui::Label::new(RichText::new(song.title).color(names_t.text).size(24.0).family(crate::fonts::record())).truncate());
+    left_ui.add(egui::Label::new(RichText::new(song.artist).color(names_t.muted).size(15.0)).truncate());
     // Clear of the close button above it.
     let pane = egui::Rect::from_min_max(egui::pos2(left.right() + 40.0, close.bottom() + 12.0), inner.max);
     if prompter {
         crate::looks::studio::paint_prompter_glass(ui.painter(), pane);
+    } else if let Some(r) = &room {
+        // The booklet: paper with a deep shadow (.lv-glass).
+        let shadow = egui::epaint::Shadow { offset: [0, 24], blur: 60, spread: 0, color: egui::Color32::from_black_alpha(115) };
+        ui.painter().add(shadow.as_shape(pane, 3.0));
+        ui.painter().rect_filled(pane, 3.0, r.paper);
     } else {
         ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
     }
     let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(28.0)));
-    let size = if prompter { &lyrics::PROMPTER } else { &lyrics::VIEW };
+    let size = match (prompter, room.is_some(), vinyl) {
+        (true, _, _) => &lyrics::PROMPTER,
+        (_, true, _) => &crate::looks::vinyl::ROOM_LYRICS,
+        (_, _, true) => &crate::looks::vinyl::VIEW_LYRICS,
+        _ => &lyrics::VIEW,
+    };
     out.lyrics = lyrics::show(&mut pane_ui, t, shown, position_ms, lines, size, "view-lyrics");
     out
 }

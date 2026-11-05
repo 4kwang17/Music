@@ -42,9 +42,26 @@ pub fn show<R: ListRow>(
     // Studio: each song a lane of the arrangement, its clip and playhead behind the cells.
     let lanes = t.look == music_backend::settings::Look::Studio;
     let desk = crate::looks::studio::on_desk(t, ui.ctx());
+    // Vinyl: each song printed like an LP's back cover (vinyl.css .row): its number on the
+    // record, the title and the artist, a dotted leader to the length.
+    let printed = t.look == music_backend::settings::Look::Vinyl;
+    let saved_spacing = ui.spacing().item_spacing;
+    if printed {
+        // The grid's column gap.
+        ui.spacing_mut().item_spacing.x = 12.0;
+    }
     let spacing = ui.spacing().item_spacing;
     // Where lanes may draw: the list's area under the column heads (a cell clips to itself).
-    let mut list_clip = ui.clip_rect();
+    let list_clip = ui.clip_rect();
+    let headers = [("#", None), ("Title", Some(SortKey::Title)), ("Artist", Some(SortKey::Artist)), ("Album", Some(SortKey::Album)), ("Genre", Some(SortKey::Genre)), ("Time", Some(SortKey::Duration))];
+    let sort = model.sort();
+    let mut clicked_header = None;
+    if printed {
+        clicked_header = printed_heads(ui, t, &headers, sort);
+        // The track listing is printed on paper (.tl-scroll).
+        let paper = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(paper, 0.0, crate::looks::vinyl::room(t.dark).paper);
+    }
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
@@ -52,73 +69,80 @@ pub fn show<R: ListRow>(
         .striped(false)
         .sense(egui::Sense::click())
         .animate_scrolling(false)
-        .cell_layout(Layout::left_to_right(Align::Center))
-        .column(Column::exact(NUMBER));
-    for share in SHARES {
-        table = table.column(Column::exact(text_width * share / total).clip(true));
+        .cell_layout(Layout::left_to_right(Align::Center));
+    if printed {
+        // mark, no, the title to the leader, time (vinyl.css grid-template-columns).
+        table = table.column(Column::exact(22.0)).column(Column::exact(34.0)).column(Column::remainder().clip(true)).column(Column::exact(52.0));
+    } else {
+        table = table.column(Column::exact(NUMBER));
+        for share in SHARES {
+            table = table.column(Column::exact(text_width * share / total).clip(true));
+        }
+        table = table.column(Column::exact(TIME));
     }
-    table = table.column(Column::exact(TIME));
     if let Some(row) = scroll_to {
         table = table.scroll_to_row(row, None);
     }
     if let Some(offset) = offset {
         table = table.vertical_scroll_offset(offset);
     }
-    let headers = [("#", None), ("Title", Some(SortKey::Title)), ("Artist", Some(SortKey::Artist)), ("Album", Some(SortKey::Album)), ("Genre", Some(SortKey::Genre)), ("Time", Some(SortKey::Duration))];
-    let sort = model.sort();
-    let mut clicked_header = None;
     let rows = model.visible().len();
     let mut right_click = None;
     let mut clicks: Vec<(usize, egui::Modifiers, bool)> = Vec::new();
-    table
-        .header(t.row_height, |mut header| {
-            for (label, key) in headers {
-                header.col(|ui| {
-                    list_clip.min.y = list_clip.min.y.max(ui.max_rect().bottom() + spacing.y * 0.5);
-                    let arrow = match (key, sort) {
-                        (Some(k), Some((s, up))) if k == s => if up { " ▲" } else { " ▼" },
-                        _ => "",
-                    };
-                    let text = if desk {
-                        // The desk's column heads: the numbers font, capitals, spaced.
-                        RichText::new(format!("{}{arrow}", label.to_uppercase())).color(t.muted).size(11.5).family(crate::fonts::numbers()).extra_letter_spacing(0.7)
-                    } else {
-                        RichText::new(format!("{label}{arrow}")).color(t.muted).size(12.5)
-                    };
-                    match key {
-                        Some(key) => {
-                            if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() {
-                                clicked_header = Some(key);
-                            }
-                        }
-                        None => {
-                            ui.label(text);
+    let list_clip = std::cell::Cell::new(list_clip);
+    let heads = |mut header: egui_extras::TableRow<'_, '_>| {
+        for (label, key) in headers {
+            header.col(|ui| {
+                list_clip.set(list_clip.get().with_min_y(list_clip.get().min.y.max(ui.max_rect().bottom() + spacing.y * 0.5)));
+                let arrow = match (key, sort) {
+                    (Some(k), Some((s, up))) if k == s => if up { " ▲" } else { " ▼" },
+                    _ => "",
+                };
+                let text = if desk {
+                    // The desk's column heads: the numbers font, capitals, spaced.
+                    RichText::new(format!("{}{arrow}", label.to_uppercase())).color(t.muted).size(11.5).family(crate::fonts::numbers()).extra_letter_spacing(0.7)
+                } else {
+                    RichText::new(format!("{label}{arrow}")).color(t.muted).size(12.5)
+                };
+                match key {
+                    Some(key) => {
+                        if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() {
+                            clicked_header = Some(key);
                         }
                     }
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(t.row_height, rows, |mut row| {
-                let r = row.index();
-                let Some(song) = model.row(r) else { return };
-                let found = song.track_id().is_some();
-                let playing = found && current == song.track_id();
-                let selected = model.is_selected(r) || playing;
-                // Lanes paint their own background under the clip.
-                row.set_selected(selected && !lanes);
-                if lanes {
-                    row.set_hovered(false);
+                    None => {
+                        ui.label(text);
+                    }
                 }
-                let color = if playing { t.accent } else { t.text };
-                let numbers = row_numbers(r, song.track_no());
-                let mut slot = None;
-                let (mut mark, mut time) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+            });
+        }
+    };
+    let body = |body: egui_extras::TableBody<'_>| {
+        body.rows(t.row_height, rows, |mut row| {
+            let r = row.index();
+            let Some(song) = model.row(r) else { return };
+            let found = song.track_id().is_some();
+            let playing = found && current == song.track_id();
+            let selected = model.is_selected(r) || playing;
+            // Lanes paint their own background under the clip.
+            row.set_selected(selected && !lanes);
+            if lanes {
+                row.set_hovered(false);
+            }
+            let color = if playing { t.accent } else { t.text };
+            let numbers = row_numbers(r, song.track_no());
+            let mut slot = None;
+            let (mut mark, mut time) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+            if printed {
+                let text = |key| song.sort_text(key).unwrap_or("");
+                let line = Printed { no: &numbers.no, title: text(SortKey::Title), artist: if found { text(SortKey::Artist) } else { "" }, time: format_time(song.duration_ms()), playing, found };
+                print_row(&mut row, t, &line);
+            } else {
                 row.col(|ui| {
                     mark = ui.max_rect();
                     if lanes {
                         let mut painter = ui.painter().clone();
-                        painter.set_clip_rect(list_clip);
+                        painter.set_clip_rect(list_clip.get());
                         slot = Some((painter, ui.painter().add(egui::Shape::Noop)));
                         // The lane number, or the playing song's bars, standing still.
                         let center = ui.max_rect().center();
@@ -156,37 +180,44 @@ pub fn show<R: ListRow>(
                     time = ui.max_rect();
                     ui.add(egui::Label::new(RichText::new(format_time(song.duration_ms())).family(crate::fonts::still_numbers(t.look)).color(t.muted)).truncate());
                 });
-                let response = row.response();
-                if let Some((painter, index)) = slot {
-                    let background = if selected {
-                        Some(t.select)
-                    } else if response.hovered() {
-                        Some(t.raised)
-                    } else {
-                        None
-                    };
-                    let cue = song.sort_text(SortKey::Genre).filter(|g| found && !g.is_empty()).map(music_backend::view::groups::cue_of);
-                    let lane = crate::looks::studio::Lane {
-                        row: mark.union(time).expand2(spacing * 0.5),
-                        start: mark.right(),
-                        end: time.left() - spacing.x,
-                        length: music_backend::view::songs::lane_length(song.duration_ms()),
-                        cue,
-                        background,
-                        progress: playing.then_some(progress),
-                    };
-                    painter.set(index, crate::looks::studio::lane_shapes(t, &lane));
-                }
-                if response.secondary_clicked() {
-                    right_click = Some(r);
-                }
-                response.context_menu(|ui| menu(ui, r, found));
-                if response.clicked() || response.double_clicked() {
-                    let mods = response.ctx.input(|i| i.modifiers);
-                    clicks.push((r, mods, response.double_clicked()));
-                }
-            });
+            }
+            let response = row.response();
+            if let Some((painter, index)) = slot {
+                let background = if selected {
+                    Some(t.select)
+                } else if response.hovered() {
+                    Some(t.raised)
+                } else {
+                    None
+                };
+                let cue = song.sort_text(SortKey::Genre).filter(|g| found && !g.is_empty()).map(music_backend::view::groups::cue_of);
+                let lane = crate::looks::studio::Lane {
+                    row: mark.union(time).expand2(spacing * 0.5),
+                    start: mark.right(),
+                    end: time.left() - spacing.x,
+                    length: music_backend::view::songs::lane_length(song.duration_ms()),
+                    cue,
+                    background,
+                    progress: playing.then_some(progress),
+                };
+                painter.set(index, crate::looks::studio::lane_shapes(t, &lane));
+            }
+            if response.secondary_clicked() {
+                right_click = Some(r);
+            }
+            response.context_menu(|ui| menu(ui, r, found));
+            if response.clicked() || response.double_clicked() {
+                let mods = response.ctx.input(|i| i.modifiers);
+                clicks.push((r, mods, response.double_clicked()));
+            }
         });
+    };
+    if printed {
+        table.body(body);
+    } else {
+        table.header(t.row_height, heads).body(body);
+    }
+    ui.spacing_mut().item_spacing = saved_spacing;
     if let Some(key) = clicked_header {
         model.click_header(key);
     }
@@ -201,4 +232,100 @@ pub fn show<R: ListRow>(
         }
     }
     out
+}
+
+/// Vinyl's column heads: the sortable ones in a row in small capitals of the record font, the
+/// sorted one and a hovered one in the text colour (vinyl.css .tl-head). Gives the one clicked.
+fn printed_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey>)], sort: Option<(SortKey, bool)>) -> Option<SortKey> {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), t.row_height), egui::Sense::hover());
+    let mut x = rect.left() + 8.0;
+    let mut clicked = None;
+    for &(label, key) in headers {
+        let Some(key) = key else { continue };
+        let arrow = match sort {
+            Some((s, up)) if s == key => if up { " ▲" } else { " ▼" },
+            _ => "",
+        };
+        let mut job = crate::looks::vinyl::small_caps(label, 12.5, crate::fonts::record_text(), egui::Color32::PLACEHOLDER, 0.5);
+        job.append(arrow, 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.0), egui::Color32::PLACEHOLDER));
+        let galley = ui.painter().layout_job(job);
+        let at = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley.size());
+        let response = ui.interact(at.expand2(egui::vec2(2.0, 4.0)), ui.scope_id().with(("printed-head", label)), egui::Sense::click());
+        let lit = response.hovered() || !arrow.is_empty();
+        ui.painter().galley(at.min, galley, if lit { t.text } else { t.muted });
+        if response.clicked() {
+            clicked = Some(key);
+        }
+        x = at.right() + 14.0;
+    }
+    clicked
+}
+
+/// A printed row's words.
+struct Printed<'a> {
+    /// The track number on its record (empty when not known).
+    no: &'a str,
+    title: &'a str,
+    artist: &'a str,
+    time: String,
+    playing: bool,
+    found: bool,
+}
+
+/// One song printed like an LP's back cover (vinyl.css .row): the playing one's bars, the track
+/// number, the title, "— the artist" in italics, a dotted leader and the length; the playing
+/// title underlined in red pencil.
+fn print_row(row: &mut egui_extras::TableRow<'_, '_>, t: &Tokens, line: &Printed) {
+    use crate::looks::vinyl;
+    row.col(|ui| {
+        if line.playing {
+            crate::looks::studio::paint_bars(ui.painter(), ui.max_rect().center(), t.accent);
+        }
+    });
+    row.col(|ui| {
+        let at = ui.max_rect().right_center();
+        ui.painter().text(at, egui::Align2::RIGHT_CENTER, line.no, egui::FontId::new(14.0, crate::fonts::record_text()), t.muted);
+    });
+    row.col(|ui| {
+        let cell = ui.max_rect();
+        let painter = ui.painter();
+        let ink = if line.found { t.text } else { t.muted };
+        let format = |size: f32, family: egui::FontFamily, italics: bool| egui::TextFormat { font_id: egui::FontId::new(size, family), color: egui::Color32::PLACEHOLDER, italics, ..Default::default() };
+        let lay = |text: &str, format: egui::TextFormat, width: f32| {
+            let mut job = egui::text::LayoutJob::single_section(text.to_string(), format);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+            painter.layout_job(job)
+        };
+        // The playing title is bolder (.row.current .title, 600).
+        let title_format = format(15.0, if line.playing { crate::fonts::record() } else { crate::fonts::record_text() }, !line.found);
+        let artist_format = format(14.0, egui::FontFamily::Proportional, true);
+        let artist = if line.artist.is_empty() { String::new() } else { format!("— {}", line.artist) };
+        let natural = |text: &str, format: egui::TextFormat| if text.is_empty() { 0.0 } else { lay(text, format, f32::INFINITY).size().x };
+        // Title | artist | a leader at least 24 wide, 12 apart.
+        let room = cell.width() - 24.0 - 24.0;
+        let (title_w, artist_w) = vinyl::fit_two(natural(line.title, title_format.clone()), natural(&artist, artist_format.clone()), room);
+        let title = lay(line.title, title_format, title_w);
+        let middle = cell.center().y;
+        let title_rect = egui::Rect::from_min_size(egui::pos2(cell.left(), middle - title.size().y / 2.0), title.size());
+        painter.galley(title_rect.min, title, ink);
+        if line.playing {
+            // The pencil's 6-point tile under the title's 3-point padding.
+            vinyl::paint_pencil(painter, title_rect.left(), title_rect.right(), title_rect.bottom() + 1.0, 40.0, 1.25);
+        }
+        let mut lead = cell.left() + title_w + 12.0;
+        if !artist.is_empty() {
+            let galley = lay(&artist, artist_format, artist_w);
+            painter.galley(egui::pos2(lead, middle - galley.size().y / 2.0), galley, t.muted);
+        }
+        lead += artist_w + 12.0;
+        // The album cell is the dotted leader to the length, on the line the words stand on.
+        let dots = middle + 5.0;
+        for x in vinyl::leader(lead, cell.right()) {
+            painter.circle_filled(egui::pos2(x, dots), 0.9, t.muted);
+        }
+    });
+    row.col(|ui| {
+        let at = ui.max_rect().right_center();
+        ui.painter().text(at, egui::Align2::RIGHT_CENTER, &line.time, egui::FontId::new(14.0, crate::fonts::record_text()), t.muted);
+    });
 }

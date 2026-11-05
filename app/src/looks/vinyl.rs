@@ -180,7 +180,8 @@ pub fn arm_point(arm: Rect, degrees: f32, p: Pos2) -> Pos2 {
 }
 
 /// The tonearm's headshell, in its drawing.
-pub const HEADSHELL: Pos2 = pos2(35.0, 200.0);
+#[cfg(test)]
+const HEADSHELL: Pos2 = pos2(35.0, 200.0);
 
 /// The playing record's label: the middle 36 % (.np-spin::before, inset 32 %).
 pub fn label_radius(radius: f32) -> f32 {
@@ -369,6 +370,279 @@ pub fn small_caps(text: &str, size: f32, family: egui::FontFamily, color: Color3
     }
     job
 }
+
+/// The tokens on the wood (vinyl.css .np, .player): light text, faint lines.
+pub fn wood_tokens(t: &Tokens, r: &Room) -> Tokens {
+    Tokens { text: r.on_wood, muted: r.on_wood_muted, line: rgba(255, 240, 220, 0.25), raised: rgba(255, 240, 220, 0.12), ..*t }
+}
+
+fn shadow(painter: &egui::Painter, rect: Rect, radius: f32, offset: [i8; 2], blur: u8, color: Color32) {
+    let shadow = egui::epaint::Shadow { offset, blur, spread: 0, color };
+    painter.add(shadow.as_shape(rect, radius.min(255.0)));
+}
+
+/// Walnut: its gradient and its grain, standing still.
+pub fn paint_walnut(painter: &egui::Painter, rect: Rect, r: &Room) {
+    crate::looks::studio::gradient(painter, rect, &[(0.0, r.walnut[0]), (1.0, r.walnut[1])], true);
+    let mut mesh = egui::Mesh::default();
+    for s in [Some(r.grain_dark), r.grain_light].into_iter().flatten() {
+        for quad in stripes(rect, &s) {
+            let n = mesh.vertices.len() as u32;
+            for p in quad {
+                mesh.colored_vertex(p, s.color);
+            }
+            mesh.add_triangle(n, n + 1, n + 2);
+            mesh.add_triangle(n, n + 2, n + 3);
+        }
+    }
+    painter.with_clip_rect(rect.intersect(painter.clip_rect())).add(mesh);
+}
+
+/// The paper's grain: a faint dot every 3 points, from one small texture made once and repeated.
+pub fn paint_grain(ui: &egui::Ui, rect: Rect, r: &Room) {
+    let id = egui::Id::unique("vinyl-grain");
+    let ctx = ui.ctx();
+    let texture = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        // 3 points at 4 pixels a point: a dot of 1 point, fading out by 1.2 (radial-gradient).
+        let size = 12;
+        let pixels = (0..size * size)
+            .map(|i| {
+                let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
+                let d = ((x - 6.0).powi(2) + (y - 6.0).powi(2)).sqrt() / 4.0;
+                Color32::from_white_alpha((((1.2 - d) / 0.2).clamp(0.0, 1.0) * 255.0) as u8)
+            })
+            .collect();
+        let image = egui::ColorImage::new([size, size], pixels);
+        let texture = ctx.load_texture("vinyl-grain", image, egui::TextureOptions::LINEAR_REPEAT);
+        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+        texture
+    });
+    let uv = Rect::from_min_max((rect.min.to_vec2() / 3.0).to_pos2(), (rect.max.to_vec2() / 3.0).to_pos2());
+    ui.painter().image(texture.id(), rect, uv, r.grain);
+}
+
+/// The shop sign: the top bar's paper-and-cardboard gradient over a 4-point walnut edge.
+pub fn paint_sign(painter: &egui::Painter, top: Rect, r: &Room) {
+    let face = Rect::from_min_max(top.min, pos2(top.right(), top.bottom() - 4.0));
+    crate::looks::studio::gradient(painter, face, &[(0.0, r.sign[0]), (1.0, r.sign[1])], true);
+    painter.rect_filled(Rect::from_min_max(pos2(top.left(), face.bottom()), top.max), 0.0, SIGN_EDGE);
+}
+
+/// The booklet's page (.upnext on the plinth): paper with its top corners rounded, a shadow above.
+pub fn paint_booklet(painter: &egui::Painter, rect: Rect, r: &Room) {
+    shadow(painter, rect, 2.0, [0, -2], 12, Color32::from_black_alpha(77));
+    painter.rect_filled(rect, egui::CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, r.paper);
+}
+
+/// How a record lies: the platter's ring around it, and its shadow (down, blur, alpha).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lying {
+    pub ring: f32,
+    pub ring_color: Color32,
+    pub drop: (i8, u8, u8),
+}
+
+/// The turntable's record (.np-cover: a 10-point platter ring, 0 18 34 at 0.45).
+pub const ON_PLINTH: Lying = Lying { ring: 10.0, ring_color: Color32::from_rgba_premultiplied(11, 7, 3, 140), drop: (18, 34, 115) };
+/// The lyrics view's (.lv-cover: a 12-point ring, 0 30 60 at 0.5).
+pub const IN_VIEW: Lying = Lying { ring: 12.0, ring_color: Color32::from_rgba_premultiplied(11, 7, 3, 140), drop: (30, 60, 128) };
+
+/// The playing record, still: grooves, a faint ring, the label (the cover, round, or the accent
+/// with a note), the spindle and the light caught on the grooves.
+pub fn paint_record(ui: &egui::Ui, center: Pos2, radius: f32, r: &Room, accent: Color32, cover: Option<&egui::TextureHandle>, lying: &Lying) {
+    let painter = ui.painter();
+    let disc = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    let (down, blur, alpha) = lying.drop;
+    shadow(painter, disc, radius, [0, down], blur, Color32::from_black_alpha(alpha));
+    painter.circle_filled(center, radius + lying.ring, lying.ring_color);
+    if let Some(rim) = r.disc_rim {
+        painter.circle_stroke(center, radius + 0.5, egui::Stroke::new(1.0, rim));
+    }
+    painter.circle_filled(center, radius, hex(0x1e1e1e));
+    let label = label_radius(radius);
+    for groove in grooves(label, radius - 0.7, 2.8) {
+        painter.circle_stroke(center, groove, egui::Stroke::new(1.4, hex(0x121212)));
+    }
+    let faint = 0.3475 * std::f32::consts::SQRT_2 * radius;
+    painter.circle_stroke(center, faint, egui::Stroke::new(0.005 * std::f32::consts::SQRT_2 * radius, Color32::from_white_alpha(13)));
+    painter.circle_filled(center, label, accent);
+    let face = Rect::from_center_size(center, vec2(2.0 * label, 2.0 * label));
+    match cover {
+        Some(texture) => egui::Image::new(texture).corner_radius(label.min(255.0)).paint_at(ui, face),
+        None => crate::ui::icons::paint(painter, crate::ui::icons::Icon::Note, Rect::from_center_size(center, vec2(28.0, 28.0)), hex(0xfff3e3)),
+    }
+    painter.circle_filled(center, 3.0, hex(0xd9d9d9));
+    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, Color32::from_black_alpha(102)));
+    // The light on the grooves: two wedges, standing still.
+    let mut mesh = egui::Mesh::default();
+    let rim = |deg: f32| {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        center + vec2(sin, -cos) * radius
+    };
+    for (from, to) in [(48.0, 86.0), (228.0, 266.0)] {
+        let mut deg = from;
+        while deg < to {
+            let next = deg + 2.0;
+            let (a, b) = (Color32::from_white_alpha((sheen(deg) * 255.0) as u8), Color32::from_white_alpha((sheen(next) * 255.0) as u8));
+            let n = mesh.vertices.len() as u32;
+            mesh.colored_vertex(center, a.lerp_to_gamma(b, 0.5));
+            mesh.colored_vertex(rim(deg), a);
+            mesh.colored_vertex(rim(next), b);
+            mesh.add_triangle(n, n + 1, n + 2);
+            deg = next;
+        }
+    }
+    painter.add(mesh);
+}
+
+/// The tonearm (vinyl.css --tonearm) in its box `arm`, turned `degrees`, with its shadow.
+pub fn paint_tonearm(painter: &egui::Painter, arm: Rect, degrees: f32) {
+    let scale = (arm.width() / 100.0).min(arm.height() / 220.0);
+    let at = |x: f32, y: f32| arm_point(arm, degrees, pos2(x, y));
+    // The headshell, turned 19° about (35, 200) in the drawing.
+    let shell: Vec<Pos2> = [(26.0, 186.0), (44.0, 186.0), (44.0, 214.0), (26.0, 214.0)]
+        .iter()
+        .map(|&(x, y)| {
+            let p = pos2(35.0, 200.0) + egui::emath::Rot2::from_angle(19f32.to_radians()) * vec2(x - 35.0, y - 200.0);
+            at(p.x, p.y)
+        })
+        .collect();
+    let base: Vec<Pos2> = [(72.0, 0.0), (88.0, 0.0), (88.0, 11.0), (72.0, 11.0)].iter().map(|&(x, y)| at(x, y)).collect();
+    let path = [at(80.0, 22.0), at(80.0, 64.0), at(36.0, 192.0)];
+    let pivot = at(80.0, 22.0);
+    let tube = 5.0 * scale;
+    // drop-shadow(0 6px 6px rgba(0, 0, 0, 0.4)): the same shapes, 6 down, soft.
+    for (grow, alpha) in [(3.0, 30u8), (1.0, 50)] {
+        let shift = |p: &Pos2| *p + vec2(0.0, 6.0);
+        let color = Color32::from_black_alpha(alpha);
+        painter.add(egui::Shape::convex_polygon(base.iter().map(shift).collect(), color, egui::Stroke::new(grow, color)));
+        painter.circle_filled(shift(&pivot), 15.0 * scale + grow / 2.0, color);
+        painter.add(egui::Shape::line(path.iter().map(shift).collect(), egui::Stroke::new(tube + grow, color)));
+        painter.add(egui::Shape::convex_polygon(shell.iter().map(shift).collect(), color, egui::Stroke::new(grow, color)));
+    }
+    painter.add(egui::Shape::convex_polygon(base, hex(0x474747), egui::Stroke::NONE));
+    painter.circle(pivot, 14.0 * scale, hex(0x8a8a8a), egui::Stroke::new(2.0 * scale, hex(0x525252)));
+    painter.circle_filled(pivot, 5.0 * scale, hex(0xd9d9d9));
+    let tube_color = hex(0xdcdcdc);
+    painter.add(egui::Shape::line(path.to_vec(), egui::Stroke::new(tube, tube_color)));
+    for p in path {
+        painter.circle_filled(p, tube / 2.0, tube_color);
+    }
+    painter.add(egui::Shape::convex_polygon(shell, hex(0x2f2f2f), egui::Stroke::NONE));
+}
+
+/// The record behind a sleeve, as much as shows outside the cover (radii beyond `hidden` are
+/// under it): grooves, and the label and its black ring if they show.
+pub fn paint_sleeve_disc(painter: &egui::Painter, center: Pos2, radius: f32, hidden: f32, accent: Color32, r: &Room) {
+    let disc = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    shadow(painter, disc, radius, [0, 4], 12, Color32::from_black_alpha(64));
+    if let Some(rim) = r.disc_rim {
+        painter.circle_stroke(center, radius + 0.5, egui::Stroke::new(1.0, rim));
+    }
+    painter.circle_filled(center, radius, hex(0x1f1f1f));
+    let [hole, label, ring] = sleeve_rings(radius);
+    for groove in grooves(hidden.max(ring), radius - 0.75, 3.0) {
+        painter.circle_stroke(center, groove, egui::Stroke::new(1.5, hex(0x131313)));
+    }
+    if ring > hidden {
+        painter.circle_filled(center, ring, hex(0x0c0c0c));
+        painter.circle_filled(center, label, accent);
+        painter.circle_filled(center, hole, hex(0x1a1410));
+    }
+}
+
+/// A picture's soft shadow (.card-picture, .page-cover: 0 2px 6px at 0.18).
+pub fn paint_picture_shadow(painter: &egui::Painter, rect: Rect, radius: f32) {
+    shadow(painter, rect, radius, [0, 2], 6, Color32::from_rgba_unmultiplied(40, 26, 14, 46));
+}
+
+/// A cardboard divider with its label (`galley`, laid out with a placeholder colour).
+pub fn paint_divider(painter: &egui::Painter, rect: Rect, r: &Room, selected: bool, galley: std::sync::Arc<egui::Galley>) {
+    let corners = egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 };
+    if selected {
+        shadow(painter, rect, 10.0, [0, -2], 6, Color32::from_black_alpha(46));
+        painter.rect_filled(rect, corners, r.cardboard_front);
+    } else {
+        painter.rect_filled(rect, corners, r.cardboard);
+        // inset 0 -6px 8px -6px: the divider darkens towards its foot.
+        let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 6.0), rect.max);
+        crate::looks::studio::gradient(painter, foot, &[(0.0, Color32::TRANSPARENT), (1.0, Color32::from_black_alpha(60))], true);
+    }
+    painter.galley(rect.center() - galley.size() / 2.0, galley, r.divider_text);
+}
+
+/// The start/stop button: square and red, standing on its darker edge; pressed, it sinks.
+pub fn play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let pressed = response.is_pointer_button_down_on();
+    let face = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
+    let painter = ui.painter();
+    if !pressed {
+        shadow(painter, face.translate(vec2(0.0, 3.0)), 6.0, [0, 2], 10, Color32::from_black_alpha(89));
+    }
+    painter.rect_filled(face.translate(vec2(0.0, if pressed { 1.0 } else { 3.0 })), 6.0, PLAY[2]);
+    painter.rect_filled(face, 6.0, if response.hovered() { PLAY[1] } else { PLAY[0] });
+    let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
+    crate::ui::icons::paint(painter, icon, Rect::from_center_size(face.center(), vec2(22.0, 22.0)), Color32::WHITE);
+    response.on_hover_text(if playing { "Pause" } else { "Play" })
+}
+
+/// The playback line as a brushed strip: the played part from gold to the accent, the rest
+/// darkened; the thumb on hover. `share`: how far (`None`: nothing to play, a thin line).
+pub fn paint_strip(ui: &egui::Ui, response: &egui::Response, t: &Tokens, r: &Room, share: Option<f32>) {
+    let rect = response.rect;
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    let strip = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
+    let inner = strip.shrink2(vec2(3.0, 0.0));
+    crate::looks::studio::gradient(painter, inner, &[(0.0, r.horizon), (1.0, t.accent)], false);
+    painter.circle_filled(pos2(strip.left() + 3.0, strip.center().y), 3.0, r.horizon);
+    painter.circle_filled(pos2(strip.right() - 3.0, strip.center().y), 3.0, t.accent);
+    let x = strip.left() + strip.width() * share.clamp(0.0, 1.0);
+    let rest = Rect::from_min_max(pos2(x, strip.top()), strip.max);
+    painter.rect_filled(rest, egui::CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 }, Color32::from_rgba_unmultiplied(30, 20, 12, 89));
+    if response.hovered() || response.dragged() {
+        let at = pos2(strip.left() + 6.5 + (strip.width() - 13.0) * share.clamp(0.0, 1.0), strip.center().y);
+        painter.circle_filled(at, 9.5, t.accent.gamma_multiply(0.35));
+        painter.circle_filled(at, 6.5, r.thumb);
+    }
+}
+
+/// The volume as a pitch fader: tick marks every 10 behind a thin track and a round thumb.
+pub fn paint_fader(ui: &egui::Ui, rect: Rect, t: &Tokens, value: f32, enabled: bool) {
+    let painter = ui.painter();
+    let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
+    let tick = egui::Stroke::new(1.0, dim(rgba(255, 240, 220, 0.4)));
+    let mut x = rect.left();
+    while x < rect.right() {
+        painter.vline(x + 0.5, rect.center().y - 3.0..=rect.center().y + 3.0, tick);
+        x += 10.0;
+    }
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
+    let at = track.left() + 6.0 + (track.width() - 12.0) * value.clamp(0.0, 1.0);
+    painter.rect_filled(track, 2.0, dim(t.line));
+    painter.rect_filled(Rect::from_min_max(track.min, pos2(at, track.bottom())), 2.0, dim(t.muted));
+    painter.circle_filled(pos2(at, track.center().y), 6.0, dim(t.text));
+}
+
+/// A wavy red pencil line under text from `from` to `to`, its middle at `y`.
+pub fn paint_pencil(painter: &egui::Painter, from: f32, to: f32, y: f32, period: f32, amplitude: f32) {
+    if to - from < 1.0 {
+        return;
+    }
+    painter.add(egui::Shape::line(wave(from, to, y, period, amplitude), egui::Stroke::new(2.0, PENCIL)));
+}
+
+/// The panel's lyrics in the booklet (every width: the sung line in pencil; the record font).
+pub const PANEL_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { pencil: true, face: crate::ui::lyrics::Face::RecordText, ..crate::ui::lyrics::PANEL };
+/// The lyrics view's on a narrow window: the shared lines, the sung one in pencil.
+pub const VIEW_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { pencil: true, ..crate::ui::lyrics::VIEW };
+/// The lyrics view's on the plinth (.lv-lines .lyric: 600 26px record, 45 %).
+pub const ROOM_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 26.0, gap: 9.0, rest: 0.45, after: 0.45, sung: None, pencil: true, face: crate::ui::lyrics::Face::Record };
+
 
 #[cfg(test)]
 mod tests {

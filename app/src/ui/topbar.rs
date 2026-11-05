@@ -40,7 +40,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(26.0); // the folder icon's place
         let folder_label = folder.unwrap_or("Choose folder");
-        let folder_button = egui::Button::new(RichText::new(folder_label).size(19.0).family(crate::fonts::record()).color(t.text))
+        // The shop sign's name: bigger, in italics (vinyl.css .folder-name, wide).
+        let sign = crate::looks::vinyl::in_room(t, ui.ctx());
+        let name = RichText::new(folder_label).size(if sign { 22.0 } else { 19.0 }).family(crate::fonts::record()).color(t.text);
+        let folder_button = egui::Button::new(if sign { name.italics() } else { name })
             .fill(egui::Color32::TRANSPARENT)
             .corner_radius(t.radius)
             .min_size(egui::vec2(0.0, 36.0));

@@ -25,6 +25,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) ->
     let patches = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
     // A song row's patch number: its place among the song rows (one count through both sections).
     let is_song = |row: &UpNextRow| matches!(row, UpNextRow::Queue { .. } | UpNextRow::Context { .. });
+    // Vinyl's booklet is printed in the record font (vinyl.css .upnext).
+    let family = if crate::looks::vinyl::in_room(t, ui.ctx()) { crate::fonts::record_text() } else { egui::FontFamily::Proportional };
     egui::ScrollArea::vertical().id_salt("upnext").auto_shrink([false, false]).show_rows(ui, ROW, rows.len(), |ui, range| {
         // The song rows before the first one shown (the section and empty rows are a handful).
         let mut songs_before = if patches.is_some() { range.start - rows[..range.start].iter().filter(|r| !is_song(r)).count() } else { 0 };
@@ -33,7 +35,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) ->
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
             match row {
                 UpNextRow::Section { label, clear } => {
-                    child.label(RichText::new(label).color(t.muted).size(12.5).strong());
+                    child.label(RichText::new(label).color(t.muted).size(12.5).strong().family(family.clone()));
                     if *clear {
                         child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(egui::Button::new(RichText::new("Clear").color(t.accent)).frame(false)).clicked() {
@@ -60,8 +62,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) ->
                     let artist = song.and_then(|s| s.artist.clone()).unwrap_or_else(|| "Unknown artist".into());
                     child.vertical(|ui| {
                         ui.add_space(3.0);
-                        ui.add(egui::Label::new(RichText::new(title).color(t.text)).truncate());
-                        ui.add(egui::Label::new(RichText::new(artist).color(t.muted).size(12.5)).truncate());
+                        ui.add(egui::Label::new(RichText::new(title).color(t.text).family(family.clone())).truncate());
+                        ui.add(egui::Label::new(RichText::new(artist).color(t.muted).size(12.5).family(family.clone())).truncate());
                     });
                     if let UpNextRow::Queue { index, .. } = row {
                         child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
