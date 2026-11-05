@@ -7,7 +7,19 @@ use music_backend::backend::LibraryDto;
 use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
 use music_backend::view::songs::SortKey;
 
+use std::collections::HashMap;
+
 use crate::songlist::SongList;
+use music_backend::view::groups::{GroupKind, find_group, group_albums, group_artists, group_genres};
+use music_backend::view::naming::AliasNaming;
+use music_backend::view::playlists::playlist_groups;
+use music_backend::view::songs::{group_matches, normalize_query};
+use music_backend::view::text::{format_duration, name_key};
+use music_backend::photos::PhotosDto;
+use music_backend::playlists::PlaylistsDto;
+use music_backend::view::groups::{AlbumGroup, ArtistGroup, GenreGroup};
+use music_backend::view::pictures::PhotoKeys;
+use music_backend::view::playlists::{PlaylistGroup, PlaylistRow};
 use music_backend::view::text::{format_count, format_number};
 use music_core::TrackId;
 
@@ -31,6 +43,17 @@ impl Tab {
             Tab::Genres => "Genres",
             Tab::Playlists => "Playlists",
         }
+    }
+}
+
+/// A tab's noun, one and many (main.js NOUNS).
+fn nouns(tab: Tab) -> (&'static str, &'static str) {
+    match tab {
+        Tab::Albums => ("album", "albums"),
+        Tab::Artists => ("artist", "artists"),
+        Tab::Genres => ("genre", "genres"),
+        Tab::Playlists => ("playlist", "playlists"),
+        Tab::Songs => ("track", "tracks"),
     }
 }
 
@@ -81,6 +104,69 @@ pub struct Model {
     /// The library's scan generation: ids name other songs after a new one.
     generation: u64,
     loaded: bool,
+    albums: Vec<AlbumGroup>,
+    artists: Vec<ArtistGroup>,
+    genres: Vec<GenreGroup>,
+    playlists: Vec<PlaylistGroup>,
+    playlists_dto: Option<PlaylistsDto>,
+    photos: PhotoKeys,
+    photo_version: u64,
+    /// The groups tab's search (the Songs tab's is the song list's own).
+    group_query: String,
+    page: Option<OpenPage>,
+}
+
+/// An open page: its group (to find it again after the library changes) and its songs.
+pub struct OpenPage {
+    pub group: PageGroup,
+    pub songs: PageSongs,
+}
+
+/// The group a page shows.
+#[derive(Clone, Debug)]
+pub enum PageGroup {
+    Album(AlbumGroup),
+    Artist(ArtistGroup),
+    Genre(GenreGroup),
+    Playlist(PlaylistGroup),
+}
+
+/// A page's songs: an album's, artist's or genre's, or a playlist's entries (songs not found too).
+pub enum PageSongs {
+    Songs(SongList<ShownTrack>),
+    Playlist(SongList<PlaylistRow>),
+}
+
+impl PageSongs {
+    pub fn set_query(&mut self, text: &str) -> bool {
+        match self {
+            PageSongs::Songs(list) => list.set_query(text),
+            PageSongs::Playlist(list) => list.set_query(text),
+        }
+    }
+
+    pub fn query(&self) -> &str {
+        match self {
+            PageSongs::Songs(list) => list.query(),
+            PageSongs::Playlist(list) => list.query(),
+        }
+    }
+
+    /// (shown, total) rows.
+    pub fn counts(&self) -> (usize, usize) {
+        match self {
+            PageSongs::Songs(list) => (list.visible().len(), list.rows().len()),
+            PageSongs::Playlist(list) => (list.visible().len(), list.rows().len()),
+        }
+    }
+}
+
+/// The groups a browse tab shows (after its search).
+pub enum GroupsView<'a> {
+    Albums(Vec<&'a AlbumGroup>),
+    Artists(Vec<&'a ArtistGroup>),
+    Genres(Vec<&'a GenreGroup>),
+    Playlists(Vec<&'a PlaylistGroup>),
 }
 
 impl Model {
@@ -97,7 +183,196 @@ impl Model {
             by_id: std::collections::HashMap::new(),
             generation: 0,
             loaded: false,
+            albums: Vec::new(),
+            artists: Vec::new(),
+            genres: Vec::new(),
+            playlists: Vec::new(),
+            playlists_dto: None,
+            photos: PhotoKeys::default(),
+            photo_version: 0,
+            group_query: String::new(),
+            page: None,
         }
+    }
+
+    /// The playlists in the music folder (`playlists-changed`).
+    pub fn set_playlists(&mut self, dto: PlaylistsDto) {
+        self.playlists_dto = Some(dto);
+        self.regroup(false);
+    }
+
+    /// Which photos exist (`photos-changed`).
+    pub fn set_photos(&mut self, dto: PhotosDto) {
+        let keys = |names: Vec<String>| names.into_iter().map(|n| name_key(&n)).collect();
+        self.photos = PhotoKeys { artists: keys(dto.artists), genres: keys(dto.genres), playlists: keys(dto.playlists) };
+        self.photo_version = dto.version;
+    }
+
+    pub fn photos(&self) -> (&PhotoKeys, u64) {
+        (&self.photos, self.photo_version)
+    }
+
+    /// The groups tab's search; true when it changed the search.
+    pub fn set_group_query(&mut self, text: &str) -> bool {
+        let changed = normalize_query(text) != normalize_query(&self.group_query);
+        self.group_query = text.to_string();
+        changed
+    }
+
+    /// Whether a group shows under the groups tab's search: by its shown names, its spellings and their aliases.
+    fn group_shown(&self, shown: &[&str], names: &[String]) -> bool {
+        let words: Vec<&str> = shown.iter().copied().chain(names.iter().map(String::as_str)).collect();
+        group_matches(&self.index, &words, &self.group_query)
+    }
+
+    pub fn group_query(&self) -> &str {
+        &self.group_query
+    }
+
+    /// `tab`'s groups after its search (Songs: none).
+    pub fn groups(&self, tab: Tab) -> GroupsView<'_> {
+        match tab {
+            Tab::Albums => GroupsView::Albums(self.albums.iter().filter(|g| self.group_shown(&[&g.title, &g.artist], &g.names)).collect()),
+            Tab::Artists => GroupsView::Artists(self.artists.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
+            Tab::Genres => GroupsView::Genres(self.genres.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
+            Tab::Playlists | Tab::Songs => GroupsView::Playlists(self.playlists.iter().filter(|g| self.group_shown(&[&g.name], &[])).collect()),
+        }
+    }
+
+    /// (shown, total) groups on `tab`.
+    fn group_counts(&self, tab: Tab) -> (usize, usize) {
+        let total = match tab {
+            Tab::Albums => self.albums.len(),
+            Tab::Artists => self.artists.len(),
+            Tab::Genres => self.genres.len(),
+            Tab::Playlists | Tab::Songs => self.playlists.len(),
+        };
+        let shown = match self.groups(tab) {
+            GroupsView::Albums(g) => g.len(),
+            GroupsView::Artists(g) => g.len(),
+            GroupsView::Genres(g) => g.len(),
+            GroupsView::Playlists(g) => g.len(),
+        };
+        (shown, total)
+    }
+
+    /// The status line on a browse tab ("12 albums", "3 of 12 albums").
+    pub fn group_status(&self, tab: Tab) -> String {
+        if self.scanning || !self.loaded {
+            return self.status();
+        }
+        let (one, many) = nouns(tab);
+        let (shown, total) = self.group_counts(tab);
+        let all = format_count(total, one, many);
+        if normalize_query(&self.group_query).is_empty() { all } else { format!("{} of {all}", format_number(shown)) }
+    }
+
+    /// What a browse tab says when it has no groups to show (main.js renderBrowse).
+    pub fn group_empty(&self, tab: Tab) -> String {
+        if !normalize_query(&self.group_query).is_empty() {
+            format!("Nothing matches “{}”.", self.group_query.trim())
+        } else if tab == Tab::Playlists {
+            "No playlists yet. Right-click songs and choose Add to playlist.".into()
+        } else {
+            format!("No {} yet. They appear here once your music folder has songs.", nouns(tab).1)
+        }
+    }
+
+    /// Open the page of `tab`'s group at `index` among those shown.
+    pub fn open_page(&mut self, tab: Tab, index: usize) {
+        let group = match self.groups(tab) {
+            GroupsView::Albums(g) => g.get(index).map(|g| PageGroup::Album((*g).clone())),
+            GroupsView::Artists(g) => g.get(index).map(|g| PageGroup::Artist((*g).clone())),
+            GroupsView::Genres(g) => g.get(index).map(|g| PageGroup::Genre((*g).clone())),
+            GroupsView::Playlists(g) => g.get(index).map(|g| PageGroup::Playlist((*g).clone())),
+        };
+        let Some(group) = group else { return };
+        // A page opens unsearched, and leaves the tab's search behind (main.js openPage).
+        self.group_query.clear();
+        let songs = match &group {
+            PageGroup::Playlist(g) => {
+                let mut list = SongList::new();
+                list.set_rows(g.rows.clone(), true, false);
+                PageSongs::Playlist(list)
+            }
+            _ => {
+                let mut list = SongList::new();
+                list.set_rows(self.songs_of(&group), false, false);
+                PageSongs::Songs(list)
+            }
+        };
+        self.page = Some(OpenPage { group, songs });
+    }
+
+    /// An album's, artist's or genre's songs as shown.
+    fn songs_of(&self, group: &PageGroup) -> Vec<ShownTrack> {
+        let ids: &[TrackId] = match group {
+            PageGroup::Album(g) => &g.track_ids,
+            PageGroup::Artist(g) => &g.track_ids,
+            PageGroup::Genre(g) => &g.track_ids,
+            PageGroup::Playlist(g) => &g.track_ids,
+        };
+        ids.iter().filter_map(|&id| self.track(id).cloned()).collect()
+    }
+
+    pub fn close_page(&mut self) {
+        self.page = None;
+    }
+
+    pub fn page(&mut self) -> Option<&mut OpenPage> {
+        self.page.as_mut()
+    }
+
+    pub fn page_open(&self) -> bool {
+        self.page.is_some()
+    }
+
+    /// The page's title, the line under it (an album's artist) and its counts ("12 songs, 52 min").
+    pub fn page_lines(&self) -> Option<(String, Option<String>, String)> {
+        let page = self.page.as_ref()?;
+        let (count, duration): (usize, u64) = match &page.songs {
+            PageSongs::Songs(list) => (list.rows().len(), list.rows().iter().map(|t| t.track.duration_ms.unwrap_or(0)).sum()),
+            PageSongs::Playlist(list) => (list.rows().len(), list.rows().iter().map(|r| r.duration_ms.unwrap_or(0)).sum()),
+        };
+        let (title, subtitle, counts) = match &page.group {
+            PageGroup::Album(g) => (g.title.clone(), Some(g.artist.clone()), format_count(count, "song", "songs")),
+            PageGroup::Artist(g) => {
+                let mut counts = format_count(count, "song", "songs");
+                if g.album_count > 0 {
+                    counts = format!("{counts}, {}", format_count(g.album_count, "album", "albums"));
+                }
+                (g.name.clone(), None, counts)
+            }
+            PageGroup::Genre(g) => (g.name.clone(), None, format_count(count, "song", "songs")),
+            PageGroup::Playlist(g) => (g.name.clone(), None, format_count(count, "song", "songs")),
+        };
+        Some((title, subtitle, format!("{counts}, {}", format_duration(duration))))
+    }
+
+    /// Build the groups again (the songs, aliases, language or playlists changed), and keep the
+    /// open page on its group, or close it when the group is gone (main.js refreshPage).
+    fn regroup(&mut self, renumbered: bool) {
+        let naming = AliasNaming { index: &self.index, lang: self.lang };
+        self.albums = group_albums(&self.tracks, &naming);
+        self.artists = group_artists(&self.tracks, &naming);
+        self.genres = group_genres(&self.tracks, &naming);
+        let shown: HashMap<TrackId, ShownTrack> = self.songs.rows().iter().map(|t| (t.track.id, t.clone())).collect();
+        self.playlists = self.playlists_dto.as_ref().map(|dto| playlist_groups(dto, &shown)).unwrap_or_default();
+        let Some(page) = self.page.take() else { return };
+        let found = match &page.group {
+            PageGroup::Album(g) => find_group(GroupKind::Albums, g, &self.albums).map(|i| PageGroup::Album(self.albums[i].clone())),
+            PageGroup::Artist(g) => find_group(GroupKind::Artists, g, &self.artists).map(|i| PageGroup::Artist(self.artists[i].clone())),
+            PageGroup::Genre(g) => find_group(GroupKind::Genres, g, &self.genres).map(|i| PageGroup::Genre(self.genres[i].clone())),
+            PageGroup::Playlist(g) => find_group(GroupKind::Playlists, g, &self.playlists).map(|i| PageGroup::Playlist(self.playlists[i].clone())),
+        };
+        let Some(group) = found else { return };
+        let mut songs = page.songs;
+        match (&mut songs, &group) {
+            (PageSongs::Playlist(list), PageGroup::Playlist(g)) => list.set_rows(g.rows.clone(), true, false),
+            (PageSongs::Songs(list), _) => list.set_rows(self.songs_of(&group), false, renumbered),
+            _ => return,
+        }
+        self.page = Some(OpenPage { group, songs });
     }
 
     pub fn set_library(&mut self, lib: LibraryDto) {
@@ -136,6 +411,7 @@ impl Model {
         let shown: Vec<ShownTrack> = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
         self.by_id = shown.iter().enumerate().map(|(i, t)| (t.track.id, i)).collect();
         self.songs.set_rows(shown, false, renumbered);
+        self.regroup(renumbered);
     }
 
     /// The scan generation the ids come from.
@@ -495,5 +771,84 @@ mod tests {
         assert!(m.set_query("rain"));
         assert!(!m.set_query("  RAIN "), "the same search, written differently");
         assert!(m.set_query(""));
+    }
+
+    fn albums_library() -> Model {
+        let mut tracks = vec![
+            TrackDto { album: Some("Elma".into()), duration_ms: Some(120_000), ..track(0, "Rain", Some("Yorushika")) },
+            TrackDto { album: Some("Elma".into()), duration_ms: Some(180_000), ..track(1, "Ame", Some("Yorushika")) },
+            TrackDto { album: Some("Bootleg".into()), ..track(2, "Lemon", Some("Kenshi Yonezu")) },
+        ];
+        tracks[2].genre = Some("J-Pop".into());
+        model(tracks)
+    }
+
+    fn names(view: GroupsView) -> Vec<String> {
+        match view {
+            GroupsView::Albums(g) => g.iter().map(|a| a.title.clone()).collect(),
+            GroupsView::Artists(g) => g.iter().map(|a| a.name.clone()).collect(),
+            GroupsView::Genres(g) => g.iter().map(|a| a.name.clone()).collect(),
+            GroupsView::Playlists(g) => g.iter().map(|a| a.name.clone()).collect(),
+        }
+    }
+
+    #[test]
+    fn groups_follow_the_search() {
+        let mut m = albums_library();
+        assert_eq!(names(m.groups(Tab::Albums)), ["Bootleg", "Elma"], "by artist: Kenshi Yonezu before Yorushika");
+        assert_eq!(names(m.groups(Tab::Artists)), ["Kenshi Yonezu", "Yorushika"]);
+        assert_eq!(names(m.groups(Tab::Genres)), ["J-Pop", "No genre"]);
+        assert!(m.set_group_query("yoru"));
+        assert_eq!(names(m.groups(Tab::Albums)), ["Elma"], "an album by its artist");
+        assert_eq!(names(m.groups(Tab::Artists)), ["Yorushika"]);
+    }
+
+    #[test]
+    fn the_status_counts_groups() {
+        let mut m = albums_library();
+        assert_eq!(m.group_status(Tab::Albums), "2 albums");
+        assert_eq!(m.group_status(Tab::Genres), "2 genres");
+        m.set_group_query("elma");
+        assert_eq!(m.group_status(Tab::Albums), "1 of 2 albums");
+        assert_eq!(m.group_empty(Tab::Artists), "Nothing matches “elma”.");
+        m.set_group_query("");
+        assert_eq!(m.group_empty(Tab::Playlists), "No playlists yet. Right-click songs and choose Add to playlist.");
+        assert_eq!(Model::new().group_empty(Tab::Albums), "No albums yet. They appear here once your music folder has songs.");
+    }
+
+    #[test]
+    fn page_lines_read_as_in_the_web_ui() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1);
+        assert_eq!(m.page_lines(), Some(("Elma".into(), Some("Yorushika".into()), "2 songs, 5 min".into())));
+        m.open_page(Tab::Artists, 1);
+        assert_eq!(m.page_lines(), Some(("Yorushika".into(), None, "2 songs, 1 album, 5 min".into())));
+    }
+
+    #[test]
+    fn an_open_page_follows_its_group_after_a_rescan() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 1); // Elma
+        // A rescan adds a song first: every id moves on by one.
+        let renumbered = vec![
+            track(0, "New", None),
+            TrackDto { album: Some("Elma".into()), ..track(1, "Rain", Some("Yorushika")) },
+            TrackDto { album: Some("Elma".into()), ..track(2, "Ame", Some("Yorushika")) },
+            TrackDto { album: Some("Bootleg".into()), ..track(3, "Lemon", Some("Kenshi Yonezu")) },
+        ];
+        m.set_library(LibraryDto { generation: 2, ..library(renumbered) });
+        let page = m.page().expect("still open");
+        let PageSongs::Songs(list) = &page.songs else { panic!("an album's songs") };
+        let ids: Vec<u32> = list.visible().iter().map(|&i| list.rows()[i].track.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|&id| id == 1 || id == 2), "Elma's songs under their new ids: {ids:?}");
+    }
+
+    #[test]
+    fn a_page_whose_group_is_gone_closes() {
+        let mut m = albums_library();
+        m.open_page(Tab::Albums, 0); // Bootleg
+        m.set_library(LibraryDto { generation: 2, ..library(vec![track(0, "Rain", Some("Yorushika"))]) });
+        assert!(!m.page_open());
     }
 }

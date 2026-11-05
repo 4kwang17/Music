@@ -94,14 +94,14 @@ impl Playlists {
     }
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistsDto {
     pub playlists: Vec<PlaylistDto>,
     pub unreadable: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistDto {
     pub name: String,
@@ -110,7 +110,7 @@ pub struct PlaylistDto {
 }
 
 /// A playlist entry: its song, or for a song not found, a label and length.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryDto {
     pub track_id: Option<TrackId>,
