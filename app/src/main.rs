@@ -10,6 +10,7 @@ mod app;
 mod covers;
 mod edit;
 mod events;
+mod findlyrics;
 mod fonts;
 mod frost;
 mod instance;
