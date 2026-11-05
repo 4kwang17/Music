@@ -11,6 +11,12 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: 
     let width = (ctx.content_rect().width() - 32.0).min(width) - 48.0;
     let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
         ui.set_width(width);
+        // Fields and boxes in a dialog have the look's corners, not the window's pills.
+        let corners = egui::CornerRadius::same(t.radius.min(255.0) as u8);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+            w.corner_radius = corners;
+        }
         content(ui)
     });
     let close = shown.should_close();
@@ -53,15 +59,6 @@ pub fn field(ui: &mut egui::Ui, t: &Tokens, label: &str, text: &mut String, plac
     let out = text_field(ui, t, text, placeholder, enabled, f32::INFINITY);
     ui.add_space(10.0);
     out
-}
-
-/// Select all of a field's text and put the keyboard in it.
-pub fn focus_all(ui: &egui::Ui, out: &egui::text_edit::TextEditOutput, text: &str) {
-    out.response.request_focus();
-    let mut state = out.state.clone();
-    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-    state.cursor.set_char_range(Some(all));
-    state.store(ui.ctx(), out.response.id);
 }
 
 pub fn primary(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {

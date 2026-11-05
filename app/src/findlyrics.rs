@@ -41,8 +41,9 @@ pub struct FindLyrics {
     pub opened: u64,
     /// NetEase results whose first lines are being fetched.
     previewing: Vec<(&'static str, u64)>,
-    /// Put the keyboard in the title field (on opening, and back from the own lyrics or sync).
-    pub focus_title: bool,
+    /// Put the keyboard in the shown part's field: the title, or the own lyrics' text (on
+    /// opening, and when the part changes).
+    pub focus_field: bool,
     /// Bring the selected result, or the next line to tap, into view.
     pub reveal: bool,
 }
@@ -76,7 +77,7 @@ impl FindLyrics {
             searching: 0,
             opened: OPENED.fetch_add(1, Ordering::Relaxed) + 1,
             previewing: Vec::new(),
-            focus_title: true,
+            focus_field: true,
             reveal: false,
         }
     }
@@ -216,7 +217,7 @@ impl FindLyrics {
     pub fn show_own(&mut self, on: bool) {
         self.own = on;
         self.status.clear();
-        self.focus_title = !on;
+        self.focus_field = true;
     }
 
     /// The text of an opened .lrc file.
@@ -246,7 +247,7 @@ impl FindLyrics {
     pub fn leave_sync(&mut self) {
         self.syncing = false;
         self.status.clear();
-        self.focus_title = !self.own;
+        self.focus_field = true;
     }
 
     pub fn sync(&self) -> Option<&Sync> {
@@ -276,6 +277,19 @@ impl FindLyrics {
         let length = self.duration_ms.map(|ms| format!(" / {}", format_time(Some(ms)))).unwrap_or_default();
         format!("{}{length}", format_time(Some(position_ms)))
     }
+}
+
+/// An answer for Find lyrics, with the opening it was asked in.
+pub enum Answer {
+    Searched { ticket: u64, answer: Result<Vec<FoundDto>, String> },
+    Previewed { key: (&'static str, u64), lines: Option<Vec<String>> },
+    Also(Vec<QueryDto>),
+    SongLines(Vec<SyncLine>),
+    /// Lyrics were kept (a result, none, own or synced ones), or why not (`chose`: a result or none).
+    Kept { answer: Result<music_backend::api::lyrics::LyricsDto, String>, chose: bool },
+    /// An opened .lrc file's text (None: nothing picked), or why it couldn't be read.
+    File(Result<Option<String>, String>),
+    Failed(String),
 }
 
 #[cfg(test)]

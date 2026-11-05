@@ -3,6 +3,7 @@
 pub mod browse;
 pub mod dialogs;
 pub mod edit;
+pub mod findlyrics;
 pub mod empty;
 pub mod icons;
 pub mod kit;

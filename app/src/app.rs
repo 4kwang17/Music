@@ -92,6 +92,8 @@ pub struct MusicApp {
     edit: Option<crate::edit::EditForm>,
     /// The open report dialog.
     report: Option<crate::ui::edit::Report>,
+    /// The open Find lyrics dialog.
+    find_lyrics: Option<crate::findlyrics::FindLyrics>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -163,7 +165,7 @@ impl MusicApp {
             }),
         };
         music_backend::media::init(&backend, window_handle(cc), ui);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -725,7 +727,7 @@ impl MusicApp {
             self.open_settings();
         }
         if out.find {
-            self.show_toast(ctx, "Coming in a later version");
+            self.open_find_lyrics(ctx);
         }
     }
 
@@ -1199,6 +1201,22 @@ impl eframe::App for MusicApp {
                 ("new", _) => self.name_dialog = Some(NameDialog::new(NameFor::New { ids: Vec::new(), generation })),
                 ("rename", Some(name)) => self.name_dialog = Some(NameDialog::new(NameFor::Rename(name))),
                 ("delete", Some(name)) => self.confirm = Some(ConfirmDialog::delete(&name)),
+                ("lyrics" | "lyrics-own" | "lyrics-sync", _) if self.player.as_ref().is_some_and(|p| p.current.is_some()) => {
+                    self.open_find_lyrics(ctx);
+                    if let Some(find) = &mut self.find_lyrics
+                        && which != "lyrics"
+                    {
+                        find.show_own(true);
+                        find.file_read("[ar:Ada Lin]\n[00:01.20]Morning comes over the field\n[00:04.50]and the birds\nwake up one by one\n\nI stay a while".into());
+                        if which == "lyrics-sync" {
+                            find.open_sync();
+                            if let Some(sync) = find.sync_mut() {
+                                sync.tap(1200);
+                                sync.tap(4500);
+                            }
+                        }
+                    }
+                }
                 ("edit" | "edit2", _) if !self.model.visible().is_empty() => {
                     let count = if which == "edit2" { 2 } else { 1 };
                     let ids = self.model.tracks().iter().take(count).map(|t| t.id).collect();

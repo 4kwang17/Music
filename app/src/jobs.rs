@@ -41,6 +41,8 @@ pub enum Reply {
     Edited { aliases: Option<Vec<music_backend::aliases::Alias>>, result: Result<Option<music_backend::backend::EditReport>, String> },
     /// What couldn't be done, for the report dialog: a title, a summary and a line per problem.
     Report { title: String, lines: Vec<String> },
+    /// For Find lyrics opening `opened`.
+    Lyrics { opened: u64, answer: crate::findlyrics::Answer },
 }
 
 impl Done {
