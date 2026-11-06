@@ -9,7 +9,7 @@ music-core = { path = "../core" }
 music-backend = { path = "../backend" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "accesskit"] }
 egui_extras = { version = "0.37", default-features = false }
-# The system language: names sort and show in it
+# The system language: names sort in it
 sys-locale = "0.3"
 # File and folder pickers: the system's own (Windows, macOS; on Linux the XDG desktop portal, which
 # the desktop answers with its own dialog). They're opened off the UI thread: the portal call blocks.

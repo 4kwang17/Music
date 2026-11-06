@@ -2,7 +2,6 @@
 //! photos. A UI starts it with
 //! [`start`], calls its methods (api/) and listens to its [`Event`]s.
 
-pub mod aliases;
 pub mod api;
 pub mod backend;
 pub mod events;

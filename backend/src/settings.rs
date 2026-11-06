@@ -29,9 +29,6 @@ pub struct Settings {
     /// Save lyrics as `.lrc` files beside the songs.
     #[serde(deserialize_with = "or_true")]
     pub lyrics_files: bool,
-    /// The language names show in, through aliases (System follows Windows).
-    #[serde(deserialize_with = "or_default")]
-    pub language: Language,
     /// The window's size and place, as the app left it.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
@@ -56,7 +53,6 @@ impl Default for Settings {
             lyrics_online: true,
             lyrics_netease: true,
             lyrics_files: true,
-            language: Language::System,
             window: None,
             panel_tab: PanelTab::UpNext,
             library_tab: LibraryTab::Songs,
@@ -97,17 +93,6 @@ pub enum LibraryTab {
     Artists,
     Genres,
     Playlists,
-}
-
-/// The language names show in: Windows' own, or one chosen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    #[default]
-    System,
-    En,
-    Kr,
-    Jp,
 }
 
 /// How a grouped tab shows its albums, artists, genres or playlists.
@@ -370,21 +355,25 @@ mod tests {
     }
 
     #[test]
-    fn language_defaults_to_system_and_round_trips() {
-        assert_eq!(Settings::default().language, Language::System);
-        let missing: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(missing.language, Language::System);
-        let kr = Settings { language: Language::Kr, ..Settings::default() };
-        let text = serde_json::to_string(&kr).unwrap();
-        assert!(text.contains("\"language\":\"kr\""), "{text}");
-        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap().language, Language::Kr);
-    }
-
-    #[test]
-    fn an_unknown_language_reads_as_system() {
-        let s: Settings = serde_json::from_str(r#"{"language":"fr","volume":0.4}"#).unwrap();
-        assert_eq!(s.language, Language::System);
-        assert_eq!(s.volume, 0.4);
+    fn a_file_with_the_old_language_setting_loads_and_saving_drops_it() {
+        // The Language setting went with the aliases (2026-11-06); older files still have it.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let old = r#"{"volume":0.4,"shuffle":true,"language":"kr","appearance":{"look":"vinyl"},"lyricsOnline":false,"libraryTab":"artists"}"#;
+        fs::write(&file, old).unwrap();
+        let settings = load(&file);
+        let want = Settings {
+            volume: 0.4,
+            shuffle: true,
+            appearance: Appearance { look: Look::Vinyl, ..Appearance::default() },
+            lyrics_online: false,
+            library_tab: LibraryTab::Artists,
+            ..Settings::default()
+        };
+        assert_eq!(settings, want, "its other values are kept");
+        save(&file, &settings).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("language"));
+        assert_eq!(load(&file), want);
     }
 
     #[test]
@@ -502,7 +491,6 @@ mod tests {
             lyrics_online: false,
             lyrics_netease: false,
             lyrics_files: false,
-            language: Language::Jp,
             window: Some(WindowPlace { width: 1000.0, height: 640.0, x: Some(5.0), y: None, maximized: true }),
             panel_tab: PanelTab::Lyrics,
             library_tab: LibraryTab::Genres,

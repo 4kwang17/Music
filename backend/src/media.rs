@@ -12,12 +12,13 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use music_core::{Engine, PlayerState, TrackId, find_cover};
+use music_core::{Engine, PlayerState, TrackId, TrackMeta, find_cover};
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
 use crate::backend::{self, Backend, lock};
+use crate::view::groups::shown_credit;
 
 /// How far the OS's plain "seek forward/backward" buttons jump.
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -26,56 +27,39 @@ thread_local! {
     static CONTROLS: RefCell<Option<MediaControls>> = const { RefCell::new(None) };
 }
 
-/// The track the OS was last told about, so metadata is only sent on changes.
+/// A song's title, artist and album as the OS is told them.
+type Names = (String, Option<String>, Option<String>);
+
+/// The song (and its names) the OS was last told about, so metadata is only sent on changes.
 #[derive(Default)]
 pub struct MediaState {
-    shown_track: Mutex<Option<Option<TrackId>>>,
-    /// The names the interface shows for a song (its aliases in the chosen language).
-    shown_names: Mutex<Option<ShownNames>>,
+    shown: Mutex<Option<(Option<TrackId>, Option<Names>)>>,
     /// The window's part, once [`init`] made the controls.
     ui: OnceLock<MediaUi>,
 }
 
-/// A song's names as the interface shows them; `None` keeps the tag.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ShownNames {
-    pub track_id: TrackId,
-    pub title: String,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-}
-
-/// The title, artist and album to tell the OS for song `id`: the shown names
-/// when they're for that song, else its tags.
-pub fn names_for(
-    id: TrackId,
-    title: String,
-    artist: Option<String>,
-    album: Option<String>,
-    shown: Option<&ShownNames>,
-) -> (String, Option<String>, Option<String>) {
-    match shown.filter(|s| s.track_id == id) {
-        Some(s) => (s.title.clone(), s.artist.clone().or(artist), s.album.clone().or(album)),
-        None => (title, artist, album),
-    }
-}
-
-/// The interface shows song `track_id` with these names: tell the OS them.
-pub fn set_shown_names(backend: &Backend, names: ShownNames) {
-    *lock(&backend.media.shown_names) = Some(names);
-    backend.media.refresh();
-    backend::emit_state(backend);
+/// The title, artist and album to tell the OS for a song: its tags, the
+/// artists listed as the window lists them ("Tak feat. Ui" → "Tak, Ui").
+pub fn names_for(meta: &TrackMeta) -> Names {
+    (meta.title.clone(), meta.artist.as_deref().map(shown_credit), meta.album.clone())
 }
 
 impl MediaState {
-    /// Whether `current` isn't the song the OS was last told about; remembers it.
-    fn track_changed(&self, current: Option<TrackId>) -> bool {
-        lock(&self.shown_track).replace(current) != Some(current)
+    /// Whether `current` with `names` isn't what the OS was last told about (another song, or the
+    /// same one renamed by Edit or a rescan); remembers it.
+    fn changed(&self, current: Option<TrackId>, names: Option<Names>) -> bool {
+        let now = Some((current, names));
+        let mut shown = lock(&self.shown);
+        if *shown == now {
+            return false;
+        }
+        *shown = now;
+        true
     }
 
     /// Make the next update tell the OS about the playing song again.
     fn refresh(&self) {
-        *lock(&self.shown_track) = None;
+        *lock(&self.shown) = None;
     }
 }
 
@@ -177,9 +161,11 @@ pub fn update(backend: &Backend, state: &PlayerState) {
     let Some(ui) = media.ui.get() else {
         return; // no controls yet
     };
-    let track_changed = media.track_changed(state.current);
+    // The names as the library has them now: an edit keeps the song's id but not its names.
+    let names = state.current.and_then(|id| backend::loaded_library(backend).get(id).map(|t| names_for(&t.meta)));
+    let changed = media.changed(state.current, names);
     let now_playing = match state.current {
-        Some(id) if track_changed => now_playing(backend, id),
+        Some(id) if changed => now_playing(backend, id),
         _ => None,
     };
 
@@ -226,9 +212,7 @@ fn now_playing(backend: &Backend, id: TrackId) -> Option<NowPlaying> {
         fs::write(&path, &cover.data).ok()?;
         Some(cover_file_url(&path))
     });
-    let shown = lock(&backend.media.shown_names).clone();
-    let (title, artist, album) =
-        names_for(id, track.meta.title.clone(), track.meta.artist.clone(), track.meta.album.clone(), shown.as_ref());
+    let (title, artist, album) = names_for(&track.meta);
     Some(NowPlaying {
         title,
         artist,
@@ -267,25 +251,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shown_names_are_used_only_for_their_song() {
-        let shown = ShownNames { track_id: 7, title: "잊어주세요".into(), artist: Some("요루시카".into()), album: None };
-        let tags = ("忘れてください".to_string(), Some("Yorushika".to_string()), Some("LIVE".to_string()));
-        assert_eq!(
-            names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)),
-            ("잊어주세요".into(), Some("요루시카".into()), Some("LIVE".into()))
-        );
-        assert_eq!(names_for(8, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)), tags);
-        assert_eq!(names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), None), tags);
+    fn the_os_is_told_the_songs_tags_with_its_artists_listed() {
+        let meta = TrackMeta { title: "忘れてください".into(), artist: Some("Yorushika feat. n-buna".into()), album: Some("LIVE".into()), ..TrackMeta::default() };
+        assert_eq!(names_for(&meta), ("忘れてください".into(), Some("Yorushika, n-buna".into()), Some("LIVE".into())));
+        assert_eq!(names_for(&TrackMeta { title: "Rain".into(), ..TrackMeta::default() }), ("Rain".into(), None, None));
     }
 
     #[test]
     fn a_refresh_tells_the_os_about_the_playing_song_again() {
         // After a new album photo, the media controls need the new cover.
         let media = MediaState::default();
-        assert!(media.track_changed(Some(3)));
-        assert!(!media.track_changed(Some(3)));
+        let names = Some(("Rain".to_string(), None, None));
+        assert!(media.changed(Some(3), names.clone()));
+        assert!(!media.changed(Some(3), names.clone()));
         media.refresh();
-        assert!(media.track_changed(Some(3)));
+        assert!(media.changed(Some(3), names));
     }
 
     #[test]
@@ -303,5 +283,17 @@ mod tests {
             cover_file_url(Path::new(r"C:\Users\PC\now-playing.png")),
             r"file://C:\Users\PC\now-playing.png"
         );
+    }
+
+    #[test]
+    fn new_names_for_the_same_song_are_told_to_the_os() {
+        // Edit renames the playing song (its id stays): the media controls hear the new title.
+        let media = MediaState::default();
+        let names = |title: &str| Some((title.to_string(), Some("Ada Lin".to_string()), None));
+        assert!(media.changed(Some(3), names("Rain")));
+        assert!(!media.changed(Some(3), names("Rain")), "nothing new");
+        assert!(media.changed(Some(3), names("Rain (Live)")), "renamed");
+        assert!(media.changed(Some(4), names("Rain (Live)")), "another song");
+        assert!(media.changed(None, None), "stopped");
     }
 }

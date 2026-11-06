@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use music_backend::view::naming::ShownTrack;
+use music_backend::view::songs::ShownTrack;
 use music_backend::view::playlists::PlaylistRow;
 use music_backend::view::songs::{SongRow, SongSearch, SortKey, compare_songs, normalize_query};
 use music_core::TrackId;
@@ -353,7 +353,6 @@ impl<R: ListRow> ActiveList for SongList<R> {
 #[cfg(test)]
 mod tests {
     use music_backend::backend::TrackDto;
-    use music_backend::view::naming::{AliasIndex, Lang, shown_track};
 
     use super::*;
 
@@ -371,7 +370,7 @@ mod tests {
             file: format!("{title}.flac"),
             folder: String::new(),
         };
-        shown_track(&AliasIndex::new(&[]), Lang::En, &dto)
+        ShownTrack::of(&dto)
     }
 
     fn entry(key: usize, found: Option<ShownTrack>, label: &str) -> PlaylistRow {

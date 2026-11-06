@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use music_backend::api::lyrics::{LineDto, LyricsDto};
 use music_backend::backend::{Backend, TrackDto};
-use music_backend::media::ShownNames;
-use music_backend::view::naming::ShownTrack;
 use music_core::TrackId;
 
 /// A hand scroll stops the lines following the song for this long (lyrics.js FOLLOW_PAUSE_MS).
@@ -152,15 +150,6 @@ pub fn lyrics_wanted(asked: &Option<Option<LyricsKey>>, current: Option<TrackId>
     }
 }
 
-/// The playing song's names as shown (aliases and the language applied) to tell the OS media
-/// controls, when they aren't what it was told last (main.js sendShownNames); nothing while the
-/// song isn't in the library.
-pub fn shown_names_to_send(last: Option<&ShownNames>, id: TrackId, song: Option<&ShownTrack>) -> Option<ShownNames> {
-    let song = song?;
-    let told = last.is_some_and(|n| n.track_id == id && n.title == song.title && n.artist == song.artist && n.album == song.album);
-    (!told).then(|| ShownNames { track_id: id, title: song.title.clone(), artist: song.artist.clone(), album: song.album.clone() })
-}
-
 /// When the next line after `ms` starts, so the window can wake for it (and only then).
 pub fn next_line_at(lines: &[LineDto], ms: u64) -> Option<u64> {
     let next = lines.partition_point(|line| line.at_ms <= ms);
@@ -270,25 +259,6 @@ mod tests {
         assert!(lyrics_wanted(&asked, Some(1), None), "the song left the library");
         assert!(!lyrics_wanted(&Some(None), None, None), "still nothing playing");
         assert_eq!(LyricsKey::of(1, Some(&rain)).track(), 1);
-    }
-
-    fn shown(id: TrackId, title: &str, artist: Option<&str>) -> ShownTrack {
-        let track = tagged(id, "雨", Some("ヨルシカ"), Some("エルマ"));
-        ShownTrack { track, title: title.into(), artist: artist.map(Into::into), album: Some("Elma".into()), album_artist: None, genre: None, alias_terms: String::new() }
-    }
-
-    #[test]
-    fn the_os_is_told_the_shown_names_when_they_change() {
-        let rain = shown(1, "Rain", Some("Yorushika"));
-        let first = shown_names_to_send(None, 1, Some(&rain)).expect("first time");
-        assert_eq!(first, ShownNames { track_id: 1, title: "Rain".into(), artist: Some("Yorushika".into()), album: Some("Elma".into()) });
-        assert_eq!(shown_names_to_send(Some(&first), 1, Some(&rain)), None, "nothing new: not sent again");
-        let japanese = shown(1, "雨", Some("ヨルシカ"));
-        assert_eq!(shown_names_to_send(Some(&first), 1, Some(&japanese)).map(|n| n.title), Some("雨".into()), "another language");
-        let no_artist = shown(1, "Rain", None);
-        assert_eq!(shown_names_to_send(Some(&first), 1, Some(&no_artist)).map(|n| n.artist), Some(None));
-        assert!(shown_names_to_send(Some(&first), 2, Some(&shown(2, "Rain", Some("Yorushika")))).is_some(), "another song, the same names");
-        assert_eq!(shown_names_to_send(Some(&first), 3, None), None, "not in the library: nothing to tell");
     }
 
     #[test]

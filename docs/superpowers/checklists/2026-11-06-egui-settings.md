@@ -5,6 +5,9 @@ Every choice applies at once and is saved. The looks other than Material Grey an
 a later phase: choosing one saves it, and the window stays Material Grey until then. Edit aliases…
 and Find genres… say "Coming in a later version". Phase 2's, 3's and 4a's lists still apply.
 
+The Language setting and Edit aliases… were removed with the aliases on 2026-11-06; their rows are
+struck.
+
 ```
 git switch main
 cargo run --release -p music-app
@@ -20,8 +23,8 @@ cargo run --release -p music-app
 | 2 | Color | "Match Windows" (Windows) / "Match system" (macOS, Linux), Light, Dark: the window changes at once and stays so after a restart | ✓ (look) | | |
 | 3 | Accent | Eleven swatches; the first is the look's own, half and half; picking one recolours buttons and the selection at once | ✓ (look) | | |
 | 4 | Looks | Nine tiles, each in its look's colours, light and dark; Glass switches the window to Glass; Konosuba shows the Character row | ✓ | | |
-| 5 | Language | System, English, 한국어, 日本語: names with an alias in that language change at once | | | |
-| 6 | Aliases | "No aliases yet. …" or "3 aliases. …"; Edit aliases… closes Settings with a toast for now | ✓ (look) | | |
+| 5 | ~~Language~~ | ~~System, English, 한국어, 日本語: names with an alias in that language change at once~~ (removed 2026-11-06) | — | — | — |
+| 6 | ~~Aliases~~ | ~~"No aliases yet. …" or "3 aliases. …"; Edit aliases… closes Settings with a toast for now~~ (removed 2026-11-06) | — | — | — |
 | 7 | Lossless | Windows only: the Sound section and its switch | | | |
 | 8 | Lyrics | Turning lookups off turns NetEase and Look again off; "Lyrics checked for 812 of 5,031 songs" counts up while Settings is open; .lrc files: "Saved lyrics for 386 songs" | | | |
 | 9 | Look again | Says "Looking again for 3 songs" or "No songs without lyrics" | | | |

@@ -1,12 +1,11 @@
 //! Music Player's egui app: the same window on Windows, macOS and Linux.
 //!
 //!   cargo run --release -p music-app -- [music folder] [--seconds N] [--autoscroll] [--data DIR]
-//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres|aliases] [--look NAME] [--character NAME] [--dark] [--size WxH])
+//!   (checking: [--shot FILE] [--play] [--view] [--tab albums] [--page N] [--dialog new|rename|delete|settings|edit|edit2|lyrics|lyrics-own|lyrics-sync|genres] [--look NAME] [--character NAME] [--dark] [--size WxH])
 
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod aliasedit;
 mod app;
 mod covers;
 mod edit;

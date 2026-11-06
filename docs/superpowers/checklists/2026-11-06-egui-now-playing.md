@@ -36,5 +36,5 @@ Set the look to Glass in the Tauri app's Settings (the egui app has no Settings 
 | 16 | Badge tooltip | Windows, Lossless on, a song that fell back to Shared: hovering the badge says why | — | | — |
 | 17 | Album's cover in the view | A song with no cover of its own whose album has one: the lyrics view shows (and blurs) the album's | ✓ | | |
 | 18 | Lyrics after an edit | Edit the playing song's title: its lyrics are looked up again | | | |
-| 19 | Media controls' names | With an alias and the Language set to it, the system's media controls show the playing song's names as the window does | | | |
+| 19 | ~~Media controls' names~~ | ~~With an alias and the Language set to it, the system's media controls show the playing song's names as the window does~~ (removed 2026-11-06: the controls show the song's tags) | — | — | — |
 | 20 | Player errors | A playing song's file deleted, or the sound device unplugged: a toast says what went wrong | | | |

@@ -3,16 +3,15 @@
 //! windows; Esc, Close or a click outside closes it.
 
 use eframe::egui::{self, Color32, RichText};
-use music_backend::settings::{Appearance, ColorMode, Language, Look, View, Views};
+use music_backend::settings::{Appearance, ColorMode, Look, View, Views};
 
-use crate::prefs::{ACCENTS, CHARACTERS, Horizon, LOOKS, Prefs, Preview, aliases_text, genres_text, lyrics_files_text, lyrics_progress_text, match_system_label, preview, swatch};
+use crate::prefs::{ACCENTS, CHARACTERS, Horizon, LOOKS, Prefs, Preview, genres_text, lyrics_files_text, lyrics_progress_text, match_system_label, preview, swatch};
 use crate::theme::Tokens;
 
 /// A choice made in the dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Appearance(Appearance),
-    Language(Language),
     /// A browse tab ("albums", …) shown as cards or a list.
     View(&'static str, View),
     Lossless(bool),
@@ -20,7 +19,6 @@ pub enum Change {
     LyricsNetease(bool),
     LyricsFiles(bool),
     LookAgain,
-    EditAliases,
     FindGenres,
     Close,
 }
@@ -84,7 +82,7 @@ fn switch(ui: &mut egui::Ui, t: &Tokens, label: &str, on: bool, enabled: bool, h
     changed
 }
 
-/// A row with a button on the right (Edit aliases…, Look again…, Find genres…).
+/// A row with a button on the right (Look again…, Find genres…).
 fn button_row(ui: &mut egui::Ui, t: &Tokens, label: &str, button: &str, enabled: bool, helps: &[&str]) -> bool {
     rule(ui, t);
     let mut clicked = false;
@@ -241,8 +239,6 @@ fn look_tiles(ui: &mut egui::Ui, t: &Tokens, current: Look, dark: bool) -> Optio
     chosen
 }
 
-const LANGUAGES: [(Language, &str); 4] = [(Language::System, "System"), (Language::En, "English"), (Language::Kr, "한국어"), (Language::Jp, "日本語")];
-
 /// Draw the dialog; `own` is the look's own accent and the colour on it (the first swatch).
 pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Color32, Color32)) -> Vec<Change> {
     let mut changes = Vec::new();
@@ -283,27 +279,6 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
                 && let Some(character) = choices(ui, t, "Character", &CHARACTERS, a.character)
             {
                 changes.push(Change::Appearance(Appearance { character, ..a }));
-            }
-
-            heading(ui, t, "Language & aliases");
-            rule(ui, t);
-            ui.horizontal(|ui| {
-                ui.label("Language");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let name = LANGUAGES.iter().find(|l| l.0 == s.language).map_or("System", |l| l.1);
-                    egui::ComboBox::from_id_salt("language").selected_text(name).show_ui(ui, |ui| {
-                        for (language, label) in LANGUAGES {
-                            if ui.selectable_label(s.language == language, label).clicked() && s.language != language {
-                                changes.push(Change::Language(language));
-                            }
-                        }
-                    });
-                });
-            });
-            help(ui, t, "Names that have an alias in this language show in it.");
-            ui.add_space(4.0);
-            if button_row(ui, t, "Aliases", "Edit aliases…", true, &[&aliases_text(prefs.aliases)]) {
-                changes.push(Change::EditAliases);
             }
 
             if s.lossless_available {

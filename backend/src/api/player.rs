@@ -1,4 +1,4 @@
-//! Playback: what plays, the queue, and the names the OS media controls show.
+//! Playback: what plays and the queue.
 
 use std::time::Duration;
 
@@ -6,7 +6,6 @@ use music_core::{Jump, PlayerState, Repeat, TrackId};
 
 use super::update_settings;
 use crate::backend::{self, Backend, lock, with_engine};
-use crate::media;
 
 impl Backend {
     pub fn get_state(&self) -> Result<PlayerState, String> {
@@ -85,11 +84,6 @@ impl Backend {
 
     pub fn jump_to_context(&self, order_index: usize) -> Result<(), String> {
         with_engine(self, |e| e.jump(Jump::Context(order_index)))
-    }
-
-    /// The names the interface shows for song `track_id`, for the OS media controls.
-    pub fn set_shown_names(&self, track_id: TrackId, title: String, artist: Option<String>, album: Option<String>) {
-        media::set_shown_names(self, media::ShownNames { track_id, title, artist, album });
     }
 }
 

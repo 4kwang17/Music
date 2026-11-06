@@ -1,5 +1,5 @@
-//! The Settings dialog's state and words (settings.js, appearance.js,
-//! aliases.js `aliasesText`): drawn by `ui::settings`, changed by the app.
+//! The Settings dialog's state and words (settings.js, appearance.js): drawn
+//! by `ui::settings`, changed by the app.
 
 use eframe::egui::Color32;
 use music_backend::api::settings::SettingsDto;
@@ -69,14 +69,6 @@ pub fn look_again_text(count: Option<usize>) -> String {
 /// The Advanced row: how many songs have no genre.
 pub fn genres_text(missing: usize) -> String {
     if missing == 0 { "Every song has a genre".into() } else { format!("{} no genre", format_count(missing, "song has", "songs have")) }
-}
-
-/// The Aliases row's line (aliases.js aliasesText).
-pub fn aliases_text(count: usize) -> String {
-    if count == 0 {
-        return "No aliases yet. Add other-language names so search finds them.".into();
-    }
-    format!("{} {}. Search finds a name in any of its languages.", format_number(count), if count == 1 { "alias" } else { "aliases" })
 }
 
 /// The color mode's first choice: the system's name for it (settings.js).
@@ -201,7 +193,6 @@ pub fn swatch(accent: Accent, dark: bool) -> Option<Color32> {
 /// What the dialog shows: the saved settings, and the counts around them.
 pub struct Prefs {
     pub settings: SettingsDto,
-    pub aliases: usize,
     /// Songs without a genre, and whether a scan or a save is on (Find genres waits).
     pub genres_missing: usize,
     pub busy: bool,
@@ -229,9 +220,6 @@ mod tests {
         assert_eq!(genres_text(0), "Every song has a genre");
         assert_eq!(genres_text(1), "1 song has no genre");
         assert_eq!(genres_text(1200), "1,200 songs have no genre");
-        assert_eq!(aliases_text(0), "No aliases yet. Add other-language names so search finds them.");
-        assert_eq!(aliases_text(1), "1 alias. Search finds a name in any of its languages.");
-        assert_eq!(aliases_text(1500), "1,500 aliases. Search finds a name in any of its languages.");
     }
 
     fn hex(rgb: u32) -> Color32 {

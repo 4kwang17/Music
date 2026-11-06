@@ -1,11 +1,11 @@
 //! A song's ways of being named for a lyrics lookup: its title without
-//! decorations, each credited artist, the names its aliases give, the
-//! searches those make, and how close a found entry's names are.
+//! decorations, each credited artist, the searches those make, and how close a
+//! found entry's names are.
 
 use std::collections::HashSet;
 
-use crate::aliases::{Alias, AliasBook, name_key};
 use crate::textmatch::{nfkc_lower, similarity, words_only};
+use crate::view::text::name_key;
 
 /// One LRCLIB search: by title and artist, or by free text.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,8 +14,6 @@ pub enum Query {
     Text(String),
 }
 
-/// Alias languages in the order lookups try them.
-const LANGUAGES: [&str; 3] = ["jp", "kr", "en"];
 const CLOSERS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('【', '】'), ('（', '）')];
 /// Credited artists are separated by these (as `splitArtists` in ui/js/groups.js).
 const SEPARATORS: [&str; 5] = [", ", " & ", " feat. ", " ft. ", " featuring "];
@@ -194,40 +192,31 @@ fn best_similarity(found: &[String], mine: &[String]) -> f64 {
 pub struct Names {
     title: String,
     cleaned: String,
-    title_row: Option<Alias>,
     /// The artist tag as written (none when blank).
     artist: Option<String>,
     artists: Vec<String>,
     first: Option<String>,
-    artist_row: Option<Alias>,
 }
 
 impl Names {
-    pub fn of(title: &str, artist: Option<&str>, book: &AliasBook) -> Names {
-        let cleaned = clean_title(title);
+    pub fn of(title: &str, artist: Option<&str>) -> Names {
         let artist = artist.map(str::trim).filter(|a| !a.is_empty());
-        let first = artist.map(first_artist).filter(|a| !a.is_empty());
         Names {
             title: title.trim().to_string(),
-            title_row: book.row(&cleaned).or_else(|| book.row(title)).cloned(),
-            cleaned,
+            cleaned: clean_title(title),
             artist: artist.map(str::to_string),
             artists: artist.map(credited_artists).unwrap_or_default(),
-            artist_row: first.as_deref().and_then(|f| book.row(f)).cloned(),
-            first,
+            first: artist.map(first_artist).filter(|a| !a.is_empty()),
         }
     }
 
-    /// The searches to try, in order, each once: as tagged, cleaned, through
-    /// the aliases, and as free text.
+    /// The searches to try, in order, each once: as tagged, cleaned (first
+    /// artist only), and as free text.
     pub fn searches(&self) -> Vec<Query> {
         let mut out = vec![Query::Fields { title: self.title.clone(), artist: self.artist.clone() }];
         let cleaned = Query::Fields { title: self.cleaned.clone(), artist: self.first.clone() };
         if !out.contains(&cleaned) {
             out.push(cleaned);
-        }
-        if let Some(aliased) = self.aliased().into_iter().find(|q| !out.contains(q)) {
-            out.push(aliased);
         }
         out.push(Query::Text(self.text_query()));
         out
@@ -258,62 +247,24 @@ impl Names {
         }
     }
 
-    /// The best aliased search as free text ("artist title"), if the song has aliases.
-    pub fn aliased_text(&self) -> Option<String> {
-        self.aliased().into_iter().next().map(|query| match query {
-            Query::Fields { title, artist: Some(artist) } => format!("{artist} {title}"),
-            Query::Fields { title, artist: None } => title,
-            Query::Text(text) => text,
-        })
-    }
-
-    /// Searches through the aliases, best language first: one where both the
-    /// title and the artist have a name, then the title's, then the artist's.
-    fn aliased(&self) -> Vec<Query> {
-        let in_lang = |row: &Option<Alias>, lang: &str| row.as_ref().and_then(|r| r.get(lang)).map(str::to_string);
-        let both = LANGUAGES.iter().filter(|l| in_lang(&self.title_row, l).is_some() && in_lang(&self.artist_row, l).is_some());
-        let title_only = LANGUAGES.iter().filter(|l| in_lang(&self.title_row, l).is_some());
-        let artist_only = LANGUAGES.iter().filter(|l| in_lang(&self.artist_row, l).is_some());
-        both.chain(title_only)
-            .chain(artist_only)
-            .map(|lang| Query::Fields {
-                title: in_lang(&self.title_row, lang).unwrap_or_else(|| self.cleaned.clone()),
-                artist: in_lang(&self.artist_row, lang).or_else(|| self.first.clone()),
-            })
-            .collect()
-    }
-
-    /// 0–1: how close a found title is to any of the song's titles.
+    /// 0–1: how close a found title is to either of the song's titles (as tagged, cleaned).
     pub fn title_match(&self, found_title: &str) -> f64 {
         let found = [compare_text(found_title), compare_text(&clean_title(found_title))];
-        let row = self.title_row.iter().flat_map(Alias::names);
-        let mine: Vec<String> = [&self.title, &self.cleaned].into_iter().chain(row).map(|t| compare_text(t)).collect();
+        let mine: Vec<String> = [&self.title, &self.cleaned].into_iter().map(|t| compare_text(t)).collect();
         best_similarity(&found, &mine)
     }
 
     /// 0–1: how close a found artist is to any of the song's artists.
     pub fn artist_match(&self, found_artist: &str) -> f64 {
         let found: Vec<String> = credited_artists(found_artist).iter().map(|a| compare_text(a)).collect();
-        let row = self.artist_row.iter().flat_map(Alias::names);
-        let mine: Vec<String> = self.artists.iter().chain(self.first.iter()).chain(row).map(|a| compare_text(a)).collect();
+        let mine: Vec<String> = self.artists.iter().chain(self.first.iter()).map(|a| compare_text(a)).collect();
         best_similarity(&found, &mine)
     }
 }
 
-/// Whether the song's title, cleaned title or a credited artist is one of
-/// `keys` (as `name_key` gives them).
-pub fn uses_names(title: &str, artist: Option<&str>, keys: &HashSet<String>) -> bool {
-    let titles = [name_key(title.trim()), name_key(&clean_title(title))];
-    let artists = artist.map(credited_artists).unwrap_or_default();
-    titles.iter().any(|t| keys.contains(t)) || artists.iter().any(|a| keys.contains(&name_key(a)))
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
-    use crate::aliases::{Alias, AliasBook};
 
     #[test]
     fn titles_lose_numbers_brackets_and_suffixes() {
@@ -378,73 +329,54 @@ mod tests {
         }
     }
 
-    fn book() -> AliasBook {
-        let row = |en: &str, kr: &str, jp: &str| Alias { en: Some(en.into()), kr: Some(kr.into()), jp: Some(jp.into()) };
-        AliasBook::new(&[row("Yorushika", "요루시카", "ヨルシカ"), row("Snow Country", "설국", "雪国")])
-    }
-
     fn fields(title: &str, artist: Option<&str>) -> Query {
         Query::Fields { title: title.into(), artist: artist.map(Into::into) }
     }
 
     #[test]
     fn queries_in_order_without_repeats() {
-        let names = Names::of("10. 설국", Some("Yorushika"), &book());
+        // As tagged, cleaned, then free text; no other-language names (雪国, ヨルシカ) are tried.
+        let names = Names::of("10. 설국", Some("Yorushika"));
         assert_eq!(
             names.searches(),
-            [
-                fields("10. 설국", Some("Yorushika")),
-                fields("설국", Some("Yorushika")),
-                fields("雪国", Some("ヨルシカ")),
-                Query::Text("Yorushika 설국".into()),
-            ]
+            [fields("10. 설국", Some("Yorushika")), fields("설국", Some("Yorushika")), Query::Text("Yorushika 설국".into())]
         );
-        // Nothing to clean and no aliases: the as-tagged search, then free text.
-        let plain = Names::of("Song", Some("Artist"), &AliasBook::default());
+        // Nothing to clean: the as-tagged search, then free text.
+        let plain = Names::of("Song", Some("Artist"));
         assert_eq!(plain.searches(), [fields("Song", Some("Artist")), Query::Text("Artist Song".into())]);
+        // Several artists: the cleaned search has the first.
+        let duet = Names::of("Ghost Dance", Some("Aqu3ra, Hatsune Miku"));
+        assert_eq!(duet.searches()[1], fields("Ghost Dance", Some("Aqu3ra")));
     }
 
     #[test]
     fn queries_without_an_artist() {
-        let names = Names::of("Song (Live)", None, &AliasBook::default());
+        let names = Names::of("Song (Live)", None);
         assert_eq!(names.searches(), [fields("Song (Live)", None), fields("Song", None), Query::Text("Song".into())]);
     }
 
     #[test]
-    fn an_artist_alias_alone_gives_one_aliased_query() {
-        let names = Names::of("Ghost Dance", Some("Yorushika"), &book());
-        assert_eq!(names.searches()[1], fields("Ghost Dance", Some("ヨルシカ")));
-        assert_eq!(names.searches().len(), 3);
-    }
-
-    #[test]
     fn names_score_against_every_spelling() {
-        let ui = Names::of("UIKOUSEN", Some("Shigure Ui"), &AliasBook::default());
+        let ui = Names::of("UIKOUSEN", Some("Shigure Ui"));
         assert!(ui.title_match("UIKOUSEN") >= 0.8);
         assert!(ui.artist_match("Ui Shigure") >= 0.5);
-        let war = Names::of("Love is War", Some("Supercell"), &AliasBook::default());
+        let war = Names::of("Love is War", Some("Supercell"));
         assert!(war.title_match("恋は戦争 (Love is War)") >= 0.5);
-        let snow = Names::of("10. 설국", Some("Yorushika"), &book());
-        assert_eq!(snow.title_match("雪国"), 1.0, "through the title's alias");
-        assert_eq!(snow.artist_match("ヨルシカ"), 1.0, "through the artist's alias");
+        let snow = Names::of("10. 설국", Some("Yorushika"));
+        assert_eq!(snow.title_match("설국"), 1.0, "the cleaned title");
+        assert!(snow.title_match("雪国") < 0.5, "another language's name is another name");
+        assert!(snow.artist_match("ヨルシカ") < 0.5);
         assert!(snow.artist_match("Aimer") < 0.5);
-        assert_eq!(Names::of("Song", None, &AliasBook::default()).artist_match("Anyone"), 0.0);
-    }
-
-    #[test]
-    fn songs_using_names() {
-        let keys: HashSet<String> = ["설국".to_string(), "hatsune miku".to_string()].into();
-        assert!(uses_names("10. 설국", Some("Yorushika"), &keys));
-        assert!(uses_names("Ghost Dance", Some("Aqu3ra, Hatsune Miku"), &keys));
-        assert!(!uses_names("Ghost Dance", Some("Aqu3ra"), &keys));
+        assert_eq!(Names::of("Song", None).artist_match("Anyone"), 0.0);
     }
 
     #[test]
     fn queries_for_the_dialog() {
-        let names = Names::of("10. 설국", Some("Yorushika"), &book());
+        let names = Names::of("10. 설국", Some("Yorushika"));
         let pair = |t: &str, a: &str| (t.to_string(), Some(a.to_string()));
         // The free-text query shows as the cleaned title and first artist: the same as the cleaned one.
-        assert_eq!(names.other_names(), [pair("설국", "Yorushika"), pair("雪国", "ヨルシカ")]);
-        assert!(Names::of("Song", Some("Artist"), &AliasBook::default()).other_names().is_empty());
+        assert_eq!(names.other_names(), [pair("설국", "Yorushika")]);
+        assert_eq!(Names::of("Song (feat. X)", Some("Artist, X")).other_names(), [pair("Song", "Artist")]);
+        assert!(Names::of("Song", Some("Artist")).other_names().is_empty());
     }
 }

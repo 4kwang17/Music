@@ -7,7 +7,6 @@ use eframe::egui;
 use music_backend::backend::{self, Backend, Paths};
 use music_backend::Event;
 use music_backend::settings::Appearance;
-use music_backend::view::naming::resolve_language;
 use music_core::PlayerState;
 
 use crate::model::{Model, Tab};
@@ -53,8 +52,6 @@ pub struct MusicApp {
     settings: Option<crate::prefs::Prefs>,
     /// Lossless (exclusive) output is on: the volume is full and locked.
     lossless: bool,
-    /// The Language setting as last chosen.
-    language: music_backend::settings::Language,
     /// The open name dialog (a new playlist, a rename) or confirm dialog (a delete).
     name_dialog: Option<crate::ui::dialogs::NameDialog>,
     /// The browse entry whose menu is open, as it was when right-clicked.
@@ -67,8 +64,6 @@ pub struct MusicApp {
     lyrics: crate::nowplaying::LyricsLoader,
     /// The song (and its tags) whose lyrics were asked for (`None` inside: nothing playing).
     lyrics_for: Option<Option<crate::nowplaying::LyricsKey>>,
-    /// The playing song's names the OS media controls were last told.
-    shown_names: Option<music_backend::media::ShownNames>,
     panel_lines: crate::ui::lyrics::Lines,
     view_lines: crate::ui::lyrics::Lines,
     /// The full-window lyrics view is open.
@@ -104,8 +99,6 @@ pub struct MusicApp {
     find_genres: Option<crate::findgenres::FindGenres>,
     /// The Find genres run whose lookups go on (0: none); its thread stops when it changes.
     genre_run: Arc<std::sync::atomic::AtomicU64>,
-    /// The open Edit aliases dialog.
-    alias_editor: Option<crate::aliasedit::AliasEditor>,
     /// The look whose fonts are installed.
     fonts_for: Option<music_backend::settings::Look>,
     /// What the window's title bar was last told to be (light, dark or the system's), and the
@@ -148,14 +141,12 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab, views, lossless, saved_tab, place) = {
+        let (appearance, panel_tab, views, lossless, saved_tab, place) = {
             let settings = backend::lock(&backend.settings);
             // Exclusive output exists only on Windows (SettingsDto lossless_available).
-            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows), settings.library_tab, settings.window)
+            (settings.appearance, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows), settings.library_tab, settings.window)
         };
         let mut model = Model::new();
-        model.set_language(resolve_language(language, &system_languages()));
-        model.set_aliases(backend.get_aliases());
         let mut folder = None;
         if let Ok(library) = backend.get_library() {
             folder = library.root_name.clone();
@@ -188,7 +179,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None, maximize };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), fonts_for: Some(look), title_bar: None, maximize };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -457,13 +448,7 @@ impl MusicApp {
             Choice::ChangePhoto => self.change_photo(ctx, &group, None),
             Choice::RemovePhoto => {
                 let album = matches!(group, PageGroup::Album(_));
-                let targets: Vec<_> = if album {
-                    vec![self.model.photo_target(&group, generation, None)]
-                } else {
-                    // Every spelling's photo goes, so an older one doesn't show up in its place.
-                    let names = self.model.photo_names(&group);
-                    if names.is_empty() { vec![self.model.photo_target(&group, generation, None)] } else { names.iter().map(|n| self.model.photo_target(&group, generation, Some(n))).collect() }
-                };
+                let target = self.model.photo_target(&group, generation);
                 let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
                 // An album's photo is written into its songs: its toast stays until that's done.
                 let lasting = self.toasts.key();
@@ -472,14 +457,10 @@ impl MusicApp {
                     self.writes += 1;
                 }
                 self.jobs.run_free(ctx, move |b| {
-                    let mut last = None;
-                    for target in targets {
-                        last = Some(b.remove_photo(target));
-                    }
-                    let mut done = match last {
-                        Some(Err(error)) => crate::jobs::Done::toast(error),
-                        Some(Ok(report)) if album => album_photo_done(&report, "Removed the photo from"),
-                        _ => crate::jobs::Done::default(),
+                    let mut done = match b.remove_photo(target) {
+                        Err(error) => crate::jobs::Done::toast(error),
+                        Ok(report) if album => album_photo_done(&report, "Removed the photo from"),
+                        Ok(_) => crate::jobs::Done::default(),
                     };
                     if album {
                         done.writing = Some(false);
@@ -517,7 +498,7 @@ impl MusicApp {
     /// Change photo…: pick an image (or use `path`, a dropped file), then save it as the group's photo.
     fn change_photo(&mut self, ctx: &egui::Context, group: &crate::model::PageGroup, path: Option<std::path::PathBuf>) {
         let album = matches!(group, crate::model::PageGroup::Album(_));
-        let target = self.model.photo_target(group, self.model.generation(), None);
+        let target = self.model.photo_target(group, self.model.generation());
         let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
         let notify = self.jobs.notifier(ctx);
         // An album's photo is written into its songs: its toast stays until that's done.
@@ -544,8 +525,7 @@ impl MusicApp {
     /// Open Settings, showing what's saved now (main.js openSettings).
     fn open_settings(&mut self) {
         let Ok(settings) = self.backend.get_settings() else { return };
-        let aliases = self.backend.get_aliases().len();
-        self.settings = Some(crate::prefs::Prefs { settings, aliases, genres_missing: self.model.songs_without_genre(), busy: self.model.scanning() || self.writes > 0, look_again: None });
+        self.settings = Some(crate::prefs::Prefs { settings, genres_missing: self.model.songs_without_genre(), busy: self.model.scanning() || self.writes > 0, look_again: None });
         self.channel.set_settings_open(true);
     }
 
@@ -574,17 +554,6 @@ impl MusicApp {
                     self.jobs.run_free(ctx, move |b| match b.save_appearance(appearance) {
                         Ok(_) => Done::default(),
                         Err(_) => Done::toast("Couldn't save the appearance"),
-                    });
-                }
-                Change::Language(language) => {
-                    let before = prefs.settings.language;
-                    prefs.settings.language = language;
-                    self.language = language;
-                    self.model.set_language(resolve_language(language, &system_languages()));
-                    // A failed save puts the language back (main.js chooseLanguage).
-                    self.jobs.run_free(ctx, move |b| match b.set_language(language) {
-                        Ok(_) => Done::default(),
-                        Err(_) => Done { language_back: Some((language, before)), ..Done::toast("Couldn't save the Language setting") },
                     });
                 }
                 Change::View(tab, view) => {
@@ -636,11 +605,6 @@ impl MusicApp {
                 }
                 Change::LookAgain => {
                     self.jobs.run_free(ctx, move |b| Done { look_again: Some(b.look_again_lyrics()), ..Done::default() });
-                }
-                Change::EditAliases => {
-                    self.settings = None;
-                    self.channel.set_settings_open(false);
-                    self.open_aliases(None);
                 }
                 Change::FindGenres => {
                     self.settings = None;
@@ -778,16 +742,6 @@ impl MusicApp {
                 // The moved songs stay selected, at their new places, and in view.
                 self.scroll_to = self.model.select_in_playlist(&name, &keys).or(self.scroll_to);
             }
-            // Back to the language before, unless another was chosen since (its own save decides).
-            if let Some((failed, before)) = done.language_back
-                && self.language == failed
-            {
-                self.language = before;
-                self.model.set_language(resolve_language(before, &system_languages()));
-                if let Some(prefs) = &mut self.settings {
-                    prefs.settings.language = before;
-                }
-            }
             if done.relookup {
                 self.lyrics_for = None;
             }
@@ -813,9 +767,6 @@ impl MusicApp {
                 self.writes = 0;
                 if let Some(form) = &mut self.edit {
                     form.saving = false;
-                }
-                if let Some(editor) = &mut self.alias_editor {
-                    editor.saving = false;
                 }
             }
             if let Some(text) = done.toast {
@@ -1345,7 +1296,6 @@ impl eframe::App for MusicApp {
                         }
                     }
                 }
-                ("aliases", _) => self.open_aliases(None),
                 ("genres", _) if !self.model.visible().is_empty() => self.open_find_genres(ctx),
                 ("edit" | "edit2", _) if !self.model.visible().is_empty() => {
                     let count = if which == "edit2" { 2 } else { 1 };
@@ -1380,14 +1330,6 @@ impl eframe::App for MusicApp {
             self.lyrics.request(current, &self.backend, ctx);
         }
         self.lyrics.take();
-        // The OS media controls show the song's names as this window does, told when they change
-        // (off the UI thread: telling them waits on the player).
-        if let Some(id) = current
-            && let Some(names) = crate::nowplaying::shown_names_to_send(self.shown_names.as_ref(), id, self.model.track(id))
-        {
-            self.shown_names = Some(names.clone());
-            self.playback.run(move |b| b.set_shown_names(names.track_id, names.title, names.artist, names.album));
-        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

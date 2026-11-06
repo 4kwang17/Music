@@ -201,7 +201,6 @@ impl Backend {
         }
         let client = &state.lyrics.client;
         let flight = state.lyrics.pass.in_flight();
-        let book = state.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let netease = state.lyrics.netease_on.load(std::sync::atomic::Ordering::Relaxed).then(|| Arc::clone(&state.lyrics.netease));
         let lookup = &track;
         let fetched = (|| {
@@ -211,7 +210,7 @@ impl Backend {
                 return Ok(());
             }
             let tried = lock(&state.lyrics.cache).tried(&lookup.path, file_stamp(&lookup.path));
-            let found = lyrics::find(client, netease.as_deref(), lookup, &book, tried);
+            let found = lyrics::find(client, netease.as_deref(), lookup, tried);
             if let Ok((found, source)) = &found {
                 let mut cache = lock(&state.lyrics.cache);
                 cache.record(&lookup.path, found.clone(), source.clone(), SystemClock.now_ms(), false);
@@ -249,11 +248,10 @@ impl Backend {
         Ok(results)
     }
 
-    /// The song's other names to search Find lyrics… with (names.rs).
+    /// The song's other names to search Find lyrics… with: its cleaned title and first artist (names.rs).
     pub fn lyrics_queries(&self, track_id: TrackId) -> Result<Vec<QueryDto>, String> {
         let track = backend::track_info(self, track_id).ok_or(GONE)?;
-        let book = self.lyrics.aliases.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-        let names = Names::of(&track.title, track.artist.as_deref(), &book);
+        let names = Names::of(&track.title, track.artist.as_deref());
         Ok(names.other_names().into_iter().map(|(title, artist)| QueryDto { title, artist }).collect())
     }
 
