@@ -6,17 +6,14 @@ use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use music_core::artwork::{
-    PhotoKind, list_photos, photo_key, photo_path, prepare_photo, read_photo, remove_photo,
+    PhotoKind, list_photos, photo_key, photo_path, prepare_photo, remove_photo,
     save_photo,
 };
 use music_core::{TrackId, write_cover};
-use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
-use http::Response;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 
 use crate::backend::{
-    AppState, Backend, EditFailure, EditReport, loaded_library, lock, path_in, write_track,
+    AppState, EditFailure, EditReport, loaded_library, lock, path_in, write_track,
 };
 
 /// Whose photo: an album (its songs, picked from library `generation`), or an
@@ -161,39 +158,6 @@ fn named_photo(
         updated: usize::from(changed),
         failed: Vec::new(),
     })
-}
-
-pub fn artwork_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
-    let root = music_root(backend);
-    artwork_response(root.as_deref(), request_path)
-}
-
-/// Serve `artwork://localhost/<kind>/<key>` (kind `artist`, `genre` or
-/// `playlist`, key percent-encoded): the photo, or 404. Addresses carry the
-/// photo version, so caching them for long is safe.
-pub fn artwork_response(root: Option<&Path>, request_path: &str) -> Response<Vec<u8>> {
-    let photo = root.and_then(|root| {
-        let path = percent_decode_str(request_path).decode_utf8().ok()?;
-        let (kind, key) = path.trim_start_matches('/').split_once('/')?;
-        let kind = match kind {
-            "artist" => PhotoKind::Artist,
-            "genre" => PhotoKind::Genre,
-            "playlist" => PhotoKind::Playlist,
-            _ => return None,
-        };
-        if key.is_empty() {
-            return None;
-        }
-        read_photo(root, kind, key)
-    });
-    let response = match photo {
-        Some(jpeg) => Response::builder()
-            .header(CONTENT_TYPE, "image/jpeg")
-            .header(CACHE_CONTROL, "max-age=31536000, immutable")
-            .body(jpeg),
-        None => Response::builder().status(404).body(Vec::new()),
-    };
-    response.expect("static response parts are valid")
 }
 
 #[cfg(test)]
@@ -348,26 +312,28 @@ mod tests {
         change_photo(&state, &artist("Yorushika"), Some(&image(dir.path()))).unwrap();
 
         assert_eq!(photos_dto(&state).artists, ["yorushika"]);
-        let response = artwork_response(Some(&music), "/artist/yorushika");
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["content-type"], "image/jpeg");
+        let jpeg = crate::api::photos::photo_image(&state, PhotoKind::Artist, "yorushika").expect("the photo");
+        assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
 
         change_photo(&state, &artist("YORUSHIKA"), None).unwrap();
 
         assert!(photos_dto(&state).artists.is_empty());
-        assert_eq!(artwork_response(Some(&music), "/artist/yorushika").status(), 404);
+        assert_eq!(crate::api::photos::photo_image(&state, PhotoKind::Artist, "yorushika"), None);
     }
 
     #[test]
-    fn artwork_response_only_serves_photos() {
+    fn only_photos_are_read() {
+        // A key is a name, never a path: it can't reach a file outside the photo folder.
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("music");
-        fs::create_dir_all(root.join(".artwork")).unwrap();
-        fs::write(dir.path().join("x"), b"secret").unwrap();
-        for path in ["/unknown/x", "/artist/", "/artist/..%2F..%2F..%2Fx", "/x"] {
-            assert_eq!(artwork_response(Some(&root), path).status(), 404, "{path}");
+        let music = dir.path().join("music");
+        write_wav(&music.join("a.wav"), 0.2, 440.0);
+        fs::create_dir_all(music.join(".artwork").join("artists")).unwrap();
+        fs::write(dir.path().join("x.jpg"), b"secret").unwrap();
+        fs::write(music.join("x.jpg"), b"secret").unwrap();
+        let state = test_state(scan(&music, None, |_, _| {}), 1);
+        for key in ["../../x", "../x", "..", "", "/x"] {
+            assert_eq!(crate::api::photos::photo_image(&state, PhotoKind::Artist, key), None, "{key}");
         }
-        assert_eq!(artwork_response(None, "/artist/x").status(), 404);
     }
 
     #[test]

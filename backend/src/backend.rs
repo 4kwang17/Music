@@ -8,11 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use music_core::{
-    AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, find_cover, write_tags,
+    AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, write_tags,
 };
 use serde::Serialize;
-use http::Response;
-use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
 
 use crate::events::{Event, Events, LyricsChanged, LyricsFiles, LyricsProgress, PlayerError, Position, ScanProgress};
 use crate::genres::{self, GenreFinder};
@@ -656,32 +654,6 @@ pub fn library_dto(state: &AppState) -> LibraryDto {
     }
 }
 
-/// Serve `cover://localhost/<track id>` from the loaded library.
-pub fn cover_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
-    cover_response(&loaded_library(backend), request_path)
-}
-
-/// The cover of the track whose id is the request path (`/<id>`), or 404.
-/// URLs carry the library generation, so caching them for long is safe.
-pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>> {
-    let cover = request_path
-        .trim_start_matches('/')
-        .parse::<TrackId>()
-        .ok()
-        .and_then(|id| library.get(id))
-        .and_then(|track| find_cover(&track.path));
-    let response = match cover {
-        Some(cover) => Response::builder()
-            .header(CONTENT_TYPE, cover.mime)
-            .header(CACHE_CONTROL, "max-age=31536000, immutable")
-            // The full lyrics view reads a small copy's pixels to blur it (lyrics.js).
-            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(cover.data),
-        None => Response::builder().status(404).body(Vec::new()),
-    };
-    response.expect("static response parts are valid")
-}
-
 /// App state for tests: `library` loaded as scan `generation`, from its root,
 /// and no sound output.
 #[cfg(test)]
@@ -1017,29 +989,13 @@ mod tests {
     }
 
     #[test]
-    fn cover_response_codes() {
+    fn a_songs_cover_is_found_by_its_id() {
         let dir = tempfile::tempdir().unwrap();
         write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
         fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
-        let library = scan(dir.path(), None, |_, _| {});
-
-        assert_eq!(cover_response(&library, "/999").status(), 404);
-        assert_eq!(cover_response(&library, "/abc").status(), 404);
-        let response = cover_response(&library, "/0");
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["content-type"], "image/png");
-        assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
-    }
-
-    #[test]
-    fn the_page_may_read_a_covers_pixels() {
-        // The full lyrics view blurs a small copy of the cover itself (lyrics.js),
-        // which a canvas may only read when the cover allows it.
-        let dir = tempfile::tempdir().unwrap();
-        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
-        fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
-        let library = scan(dir.path(), None, |_, _| {});
-        assert_eq!(cover_response(&library, "/0").headers()["access-control-allow-origin"], "*");
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 1);
+        assert_eq!(crate::api::library::cover_image(&state, 0), Some(solid_png(4, [1, 2, 3])));
+        assert_eq!(crate::api::library::cover_image(&state, 999), None);
     }
 
     #[test]
