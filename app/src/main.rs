@@ -120,10 +120,10 @@ fn main() -> eframe::Result {
     if let Some(position) = position {
         viewport = viewport.with_position(position);
     }
-    // Maximized again as it was left (not when a size is asked for).
-    if maximized && args.size.is_none() {
-        viewport = viewport.with_maximized(true);
-    }
+    // Maximized again as it was left (not when a size is asked for): once the window is open at
+    // its normal place and that place is checked against the monitors (app.rs bring_on_screen),
+    // so going back to normal never puts it on a monitor that's gone.
+    let maximize = maximized && args.size.is_none();
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args, listener)))))
+    eframe::run_native("Music Player", options, Box::new(move |cc| Ok(Box::new(app::MusicApp::new(cc, args, listener, maximize)))))
 }

@@ -110,6 +110,8 @@ pub struct MusicApp {
     fonts_for: Option<music_backend::settings::Look>,
     /// What the window's title bar was last told to be: light, dark or the system's.
     title_bar: Option<egui::SystemTheme>,
+    /// Maximize the window once its normal place is checked (it was left maximized).
+    maximize: bool,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -122,7 +124,8 @@ pub fn still_style(ctx: &egui::Context) {
 }
 
 impl MusicApp {
-    pub fn new(cc: &eframe::CreationContext, args: Args, listener: Option<crate::instance::Listener>) -> MusicApp {
+    /// `maximize`: the window was left maximized; it's maximized once its normal place is checked.
+    pub fn new(cc: &eframe::CreationContext, args: Args, listener: Option<crate::instance::Listener>, maximize: bool) -> MusicApp {
         let ctx = &cc.egui_ctx;
         if let Some(listener) = listener {
             let ctx = ctx.clone();
@@ -184,7 +187,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None, maximize };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -240,6 +243,16 @@ impl MusicApp {
     /// Checked against every monitor there is now; Wayland gives no positions, so nothing to check.
     fn bring_on_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.placed = true;
+        self.move_on_screen(ctx, frame);
+        // Maximized as it was left, over a normal place that's on a monitor.
+        if std::mem::take(&mut self.maximize) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+    }
+
+    /// Move the window to the primary monitor's corner when too little of it is on any monitor
+    /// (one unplugged since). Systems that don't say where windows are (Wayland) skip it.
+    fn move_on_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(window) = frame.winit_window() else { return };
         let Ok(position) = window.outer_position() else { return };
         let size = window.outer_size();
