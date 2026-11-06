@@ -776,6 +776,40 @@ mod tests {
         assert_eq!(over(Color32::TRANSPARENT, accent), accent);
     }
 
+    fn click_at(at: Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        vec![vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]]
+    }
+
+    /// Whether a click at `at` (none: just draw) on Deck A opens the view, and Deck A's wheel.
+    fn press_deck(at: Option<Pos2>) -> (bool, Rect) {
+        let t = crate::theme::tokens(Look::Dj, true, Accent::Own);
+        let hw = hardware(true);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx, Look::Dj);
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(820.0, 176.0));
+        let mut clicked = false;
+        for events in at.map_or(vec![vec![]], click_at) {
+            let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let song = Playing { title: "A song", artist: "Someone", album: "", loaded: true, cover: None };
+                clicked |= paint_deck_a(ui, &plate_tokens(&t, &hw, 0.12), &hw, rect, &song);
+            })
+            .textures_delta
+            .clear();
+        }
+        (clicked, deck_a(rect).wheel)
+    }
+
+    #[test]
+    fn the_jog_wheel_answers_only_inside_its_circle() {
+        let (_, wheel) = press_deck(None);
+        assert!(press_deck(Some(wheel.center())).0, "the middle opens the view");
+        assert!(press_deck(Some(wheel.center() + vec2(0.0, -66.0))).0, "near the rim, inside the circle");
+        assert!(!press_deck(Some(wheel.min + vec2(4.0, 4.0))).0, "the square's corner is outside the circle");
+        assert!(!press_deck(Some(pos2(400.0, 100.0))).0, "the words don't open it");
+    }
+
     #[test]
     fn dj_rows_are_the_shared_32() {
         assert_eq!(crate::theme::tokens(Look::Dj, false, Accent::Own).row_height, 32.0, "dj.css doesn't change --row-height");
