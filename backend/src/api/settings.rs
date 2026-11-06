@@ -3,7 +3,7 @@
 use super::update_settings;
 use crate::backend::{self, AppState, Backend, lock};
 use crate::genres::{GenreFound, GenreQuery};
-use crate::settings::{self, Appearance, Language, View, Views};
+use crate::settings::{self, Appearance, View, Views};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -20,7 +20,6 @@ pub struct SettingsDto {
     /// Songs whose `.lrc` the last sweep saved, and couldn't.
     pub lyrics_files_saved: usize,
     pub lyrics_files_failed: usize,
-    pub language: Language,
     /// Songs whose lyrics have been looked up, of all songs.
     pub lyrics_checked: usize,
     pub lyrics_total: usize,
@@ -39,7 +38,6 @@ pub fn settings_dto(state: &AppState) -> SettingsDto {
         lyrics_files: settings.lyrics_files,
         lyrics_files_saved: state.lyrics.sidecars.counts().0,
         lyrics_files_failed: state.lyrics.sidecars.counts().1,
-        language: settings.language,
         lyrics_checked: progress.checked,
         lyrics_total: progress.total,
     }
@@ -74,13 +72,6 @@ impl Backend {
         Ok(settings_dto(self))
     }
 
-    /// The language names show in. Saved at once.
-    pub fn set_language(&self, language: Language) -> Result<SettingsDto, String> {
-        update_settings(self, |settings| settings.language = language);
-        backend::save_settings_now(self).map_err(|_| "Couldn't save the Language setting".to_string())?;
-        Ok(settings_dto(self))
-    }
-
     /// Show `tab` ("albums", "artists", "genres" or "playlists") as cards or a list.
     pub fn set_view(&self, tab: String, view: View) -> Result<SettingsDto, String> {
         let mut views = lock(&self.settings).views.clone();
@@ -110,7 +101,7 @@ mod tests {
     fn settings_dto_says_nothing_about_removed_features() {
         let json = serde_json::to_string(&settings_dto(&backend::test_state(music_core::Library::default(), 1))).unwrap();
         let videos = ["videoFeatures", "showVideos", "mpv", "geminiKeySaved"];
-        let extras = ["lyricsRecognize", "lyricsTiming", "lyricsTimed", "pictures", "hostOn", "host"];
+        let extras = ["lyricsRecognize", "lyricsTiming", "lyricsTimed", "pictures", "hostOn", "host", "language"];
         for gone in videos.into_iter().chain(extras) {
             assert!(!json.contains(&format!("\"{gone}\"")), "{gone}");
         }
