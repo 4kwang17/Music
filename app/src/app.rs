@@ -265,6 +265,10 @@ impl MusicApp {
         if !crate::keys::keys_free(ctx, self.dialog_open()) {
             return;
         }
+        // Esc during a drag of rows only cancels it (the list sees it), and nothing else acts.
+        if ctx.dragged_id().is_some() {
+            return;
+        }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
         let focus = crate::keys::key_focus(ctx);
         let typing = focus == crate::keys::KeyFocus::Text;
@@ -668,6 +672,22 @@ impl MusicApp {
         }
         let count = self.model.page().map_or(0, |p| p.songs.counts().1);
         let Some((to, moved)) = crate::model::nudge_plan(&positions, delta, count) else { return };
+        self.jobs.run(ctx, move |b| {
+            let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
+            if done.playlists.is_some() {
+                done.select = Some((name, moved));
+            }
+            done
+        });
+    }
+
+    /// The selected rows dragged into `gap` on a playlist page: they move there and stay selected.
+    fn drop_rows(&mut self, ctx: &egui::Context, gap: usize) {
+        let Some((name, revision, positions, movable)) = self.model.playlist_page() else { return };
+        if !movable {
+            return;
+        }
+        let Some((to, moved)) = crate::model::drop_plan(&positions, gap) else { return };
         self.jobs.run(ctx, move |b| {
             let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
             if done.playlists.is_some() {
@@ -1095,6 +1115,12 @@ impl MusicApp {
         };
         if let Some((ids, start)) = out.play {
             self.play_list(ids, start);
+        }
+        if let Some(row) = out.scroll_to {
+            self.scroll_to = Some(row);
+        }
+        if let Some(gap) = out.drop {
+            self.drop_rows(ui.ctx(), gap);
         }
         if let Some((choice, row)) = chosen {
             self.song_choice(ui.ctx(), choice, row);

@@ -132,6 +132,18 @@ pub fn nudge_plan(positions: &[usize], delta: isize, count: usize) -> Option<(us
     (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
 }
 
+/// Dropping the rows at `positions` (ascending) into `gap`: the `to` of move_in_playlist and the
+/// moved rows' keys at their new places, or None when they'd stay where they are (tracklist.js
+/// onMove: playlists.js moveTarget, keepsOrder).
+pub fn drop_plan(positions: &[usize], gap: usize) -> Option<(usize, Vec<u64>)> {
+    use music_backend::view::playlists::{keeps_order, move_target};
+    if positions.is_empty() {
+        return None;
+    }
+    let to = move_target(positions, gap);
+    (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
+}
+
 /// A tab's noun, one and many (main.js NOUNS).
 fn nouns(tab: Tab) -> (&'static str, &'static str) {
     match tab {
@@ -1326,6 +1338,12 @@ mod tests {
         assert_eq!(nudge_plan(&[1, 2], -1, 5), Some((0, vec![0, 1])));
         assert_eq!(nudge_plan(&[0], -1, 5), None, "the top");
         assert_eq!(nudge_plan(&[3, 4], 1, 5), None, "the bottom");
+        // Dragging (playlists.js moveTarget, keepsOrder): rows 1 and 3 dropped at gap 5.
+        assert_eq!(drop_plan(&[1, 3], 5), Some((3, vec![3, 4])));
+        assert_eq!(drop_plan(&[3, 4], 0), Some((0, vec![0, 1])));
+        assert_eq!(drop_plan(&[1, 2], 2), None, "dropped where they are");
+        assert_eq!(drop_plan(&[1, 2], 3), None, "just under themselves: the same place");
+        assert_eq!(drop_plan(&[], 2), None);
         assert_eq!(nudge_plan(&[], 1, 5), None);
     }
 

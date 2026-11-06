@@ -29,7 +29,7 @@ Cards or a list per tab come from Settings' views: set them in the Tauri app's S
 | 8 | Add to playlist | ▸ lists New playlist…, then the playlists A–Z; adding says "Added 2 songs to Road Trip" or "Road Trip already has this song" | | | |
 | 9 | New playlist | The Playlists tab's New playlist and New playlist… ask for a name; an empty name, a name a playlist has, or "a/b" shows why and Create stays off; Enter creates | ✓ (look) | | |
 | 10 | Rename and delete | A playlist's ⋯ or right-click: Rename… (its page follows the new name), Delete playlist… asks "Delete Road Trip? Its songs stay in your library." | ✓ (look) | | |
-| 11 | Move and remove | On a playlist page, unsorted and unsearched: Alt+↑/↓ moves the selected songs one place (they stay selected; nothing at the ends); sorted or searched, nothing moves; Delete and Remove from playlist take them out | | | |
+| 11 | Move and remove | On a playlist page, unsorted and unsearched: Alt+↑/↓ moves the selected songs one place (they stay selected; nothing at the ends); dragging songs shows a line where they'll go, scrolls when held near the top or bottom, and drops them there (Esc cancels); sorted or searched, nothing moves; Delete and Remove from playlist take them out | | | |
 | 12 | Photos | Change photo… on an artist, genre or playlist picks an image and it shows on the card and the page; Remove photo takes it away (off when there's none); on an album it saves into the songs ("Saved the photo in 4 songs") | | | |
 | 13 | Drop a photo | Drag an image onto a page's picture: a dashed outline, then it's the photo (Windows, macOS, X11; not Wayland) | | | |
 | 14 | Korean and Japanese names | Groups named in Korean or Japanese show and sort by the system's language | ✓ (Korean) | | |
