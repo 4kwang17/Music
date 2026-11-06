@@ -291,6 +291,16 @@ pub fn is_dark(mode: ColorMode, system: Option<egui::Theme>) -> bool {
     }
 }
 
+/// The window's title bar for the Color setting: the system's for System, else light or dark
+/// (webview.rs apply_color_mode).
+pub fn title_bar(mode: ColorMode) -> egui::SystemTheme {
+    match mode {
+        ColorMode::System => egui::SystemTheme::SystemDefault,
+        ColorMode::Light => egui::SystemTheme::Light,
+        ColorMode::Dark => egui::SystemTheme::Dark,
+    }
+}
+
 /// Draw the window with `t`: surfaces told apart by tone, no lines, pill-round corners.
 pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
     // The app decides light or dark itself (Settings → Color), so egui never switches on its own.
@@ -335,6 +345,14 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_bar_follows_the_color_setting() {
+        // As the Tauri app's window did (webview.rs): System follows the system, live.
+        assert_eq!(title_bar(ColorMode::System), egui::SystemTheme::SystemDefault);
+        assert_eq!(title_bar(ColorMode::Light), egui::SystemTheme::Light);
+        assert_eq!(title_bar(ColorMode::Dark), egui::SystemTheme::Dark);
+    }
 
     #[test]
     fn material_tokens_match_the_css() {

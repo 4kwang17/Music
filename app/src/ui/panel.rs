@@ -12,6 +12,8 @@ use crate::ui::icons::{self, Icon};
 pub struct Output {
     pub open_view: bool,
     pub tab: Option<PanelTab>,
+    /// The Lyrics tab's ⋯ → Find lyrics… was chosen.
+    pub find_lyrics: bool,
 }
 
 /// The song's names under the cover; all empty when nothing plays.
@@ -21,8 +23,9 @@ pub struct Names<'a> {
     pub album: &'a str,
 }
 
-/// The cover, the names and the tabs; the caller draws the chosen tab below.
-pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, names: &Names, tab: PanelTab) -> Output {
+/// The cover, the names and the tabs; the caller draws the chosen tab below. `playing`: a song
+/// is loaded (Find lyrics… is on).
+pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, names: &Names, tab: PanelTab, playing: bool) -> Output {
     let mut out = Output::default();
     ui.vertical_centered(|ui| {
         ui.add_space(20.0);
@@ -65,14 +68,16 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         }
         ui.add_space(12.0);
     });
-    let tabs = tabs(ui, t, tab);
+    let tabs = tabs(ui, t, tab, playing);
     out.tab = tabs.tab;
     out.open_view |= tabs.open_view;
+    out.find_lyrics = tabs.find_lyrics;
     out
 }
 
-/// Up next | Lyrics (and, on Lyrics, the button for the full-window lyrics).
-pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
+/// Up next | Lyrics (and, on Lyrics, its tools: ⋯ with Find lyrics…, on while a song is loaded,
+/// and the button for the full-window lyrics; index.html .lyrics-tools).
+pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab, playing: bool) -> Output {
     let mut out = Output::default();
     let deck = crate::looks::dj::in_booth(t, ui.ctx());
     ui.horizontal(|ui| {
@@ -138,8 +143,11 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
                 // Blue Archive's lyrics tools stand on a plate slanted at its left (.lyrics-tools).
                 let plate = crate::looks::bluearchive::is_bluearchive(t).then(|| ui.painter().add(egui::Shape::Noop));
                 let expand = icons::button(ui, Icon::Expand, 30.0, t.muted, egui::Color32::TRANSPARENT, "Full-window lyrics (L)");
+                let more = icons::button(ui, Icon::More, 30.0, t.muted, egui::Color32::TRANSPARENT, "More");
+                crate::ui::menu::popup(&more, t, |ui| out.find_lyrics |= crate::ui::menu::lyrics(ui, playing));
                 if let Some(slot) = plate {
-                    let rect = expand.rect.with_min_x(expand.rect.left() - 8.0);
+                    let tools = more.rect.union(expand.rect);
+                    let rect = tools.with_min_x(tools.left() - 8.0);
                     let pane = crate::looks::bluearchive::colors(t).pane;
                     ui.painter().set(slot, egui::Shape::convex_polygon(crate::looks::bluearchive::slant(rect, 8.0, 0.0).to_vec(), pane, egui::Stroke::NONE));
                 }
@@ -151,4 +159,45 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
     });
     ui.add_space(if deck { 0.0 } else { 6.0 });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::testing;
+    use music_backend::settings::{Accent, Look};
+
+    /// The panel's tabs of `look` (Lyrics chosen), `frames` of input through them; gives what
+    /// they did and the last frame's output.
+    fn run(look: Look, playing: bool, frames: Vec<Vec<egui::Event>>) -> (Output, egui::FullOutput) {
+        let ctx = egui::Context::default();
+        crate::app::still_style(&ctx);
+        let t = crate::theme::tokens(look, false, Accent::Own);
+        let mut out = Output::default();
+        let mut last = None;
+        for events in [vec![vec![]], frames].concat() {
+            last = Some(testing::frame(&ctx, egui::vec2(1180.0, 760.0), events, |ui| {
+                let panel = egui::Panel::right("panel").exact_size(320.0).show(ui, |ui| tabs(ui, &t, PanelTab::Lyrics, playing)).inner;
+                out.find_lyrics |= panel.find_lyrics;
+                out.open_view |= panel.open_view;
+            }));
+        }
+        (out, last.expect("a frame"))
+    }
+
+    #[test]
+    fn the_lyrics_more_menu_finds_lyrics_while_a_song_plays() {
+        // main.js lyrics-more: ⋯ beside the full-window button, its one item Find lyrics…; the
+        // shared tabs, Blue Archive's slanted ones, Konosuba's and DJ's deck.
+        for look in [Look::Material, Look::Bluearchive, Look::Konosuba, Look::Dj] {
+            let (_, drawn) = run(look, true, vec![vec![]]);
+            let more = testing::bounds(&drawn, "More").unwrap_or_else(|| panic!("{look:?}: no ⋯")).center();
+            let (_, open) = run(look, true, testing::click(more));
+            let item = testing::bounds(&open, "Find lyrics…").unwrap_or_else(|| panic!("{look:?}: no Find lyrics…")).center();
+            let both = |playing| run(look, playing, [testing::click(more), testing::click(item)].concat()).0;
+            let chosen = both(true);
+            assert!(chosen.find_lyrics && !chosen.open_view, "{look:?}");
+            assert!(!both(false).find_lyrics, "{look:?}: nothing playing, nothing to find lyrics for");
+        }
+    }
 }

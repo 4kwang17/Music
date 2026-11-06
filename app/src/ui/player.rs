@@ -20,6 +20,31 @@ pub struct Output {
     /// Seek here (the seek bar was let go).
     pub seek: Option<u64>,
     pub volume: Option<f32>,
+    /// The playing song was clicked: show it in the Songs list (player.js player-track).
+    pub reveal: bool,
+}
+
+/// Play/pause's tooltip (player.js).
+pub const PLAY_TIP: &str = "Play or pause (Space)";
+
+/// Previous's and Next's tooltips with their keys: ⌘ on macOS, Ctrl+ elsewhere (player.js).
+pub fn skip_tips(mac: bool) -> (String, String) {
+    let key = if mac { "⌘" } else { "Ctrl+" };
+    (format!("Previous ({key}←)"), format!("Next ({key}→)"))
+}
+
+/// This system's Previous and Next tooltips.
+fn tips() -> (String, String) {
+    skip_tips(cfg!(target_os = "macos"))
+}
+
+/// The song's part of the bar answers a click with "Show in library" while a song is loaded.
+fn track_button(ui: &egui::Ui, rect: egui::Rect, state: Option<&PlayerState>, out: &mut Output) {
+    if state.is_none_or(|s| s.current.is_none()) {
+        return;
+    }
+    let response = ui.interact(rect, ui.scope_id().with("player-track"), egui::Sense::click()).on_hover_text("Show in library");
+    out.reveal |= response.clicked();
 }
 
 /// The seek bar's position while it's dragged, so it doesn't jump back until the seek lands.
@@ -69,9 +94,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     let kono = crate::looks::konosuba::is_konosuba(t);
     let counter = crate::looks::konosuba::in_guild(t, ui.ctx());
     let side = (width * 0.28).clamp(220.0, 340.0);
+    let (previous_tip, next_tip) = tips();
     ui.horizontal_centered(|ui| {
         // The song.
-        ui.allocate_ui_with_layout(egui::vec2(side, 56.0), Layout::left_to_right(Align::Center), |ui| {
+        let track = ui.allocate_ui_with_layout(egui::vec2(side, 56.0), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(egui::vec2(side, 56.0));
             let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
             match &cover {
@@ -97,6 +123,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 }
             });
         });
+        track_button(ui, track.response.rect, state, &mut out);
         // The controls and the seek bar.
         let middle = (width - 2.0 * side - 24.0).max(240.0);
         ui.allocate_ui_with_layout(egui::vec2(middle, 64.0), Layout::top_down(Align::Center), |ui| {
@@ -118,7 +145,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if icons::button(ui, Icon::Shuffle, 36.0, toggled(shuffle), egui::Color32::TRANSPARENT, "Shuffle").clicked() {
                     out.shuffle = Some(!shuffle);
                 }
-                if icons::button(ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
+                if icons::button(ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, &previous_tip).clicked() {
                     out.previous = true;
                 }
                 if plinth.is_some() {
@@ -151,11 +178,11 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                     ui.painter().rect_filled(rect, 16.0, t.accent);
                     let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(22.0, 22.0));
                     icons::paint(ui.painter(), if playing { Icon::Pause } else { Icon::Play }, icon, t.on_accent);
-                    if response.on_hover_text(if playing { "Pause" } else { "Play" }).clicked() {
+                    if response.on_hover_text(PLAY_TIP).clicked() {
                         out.toggle_play = true;
                     }
                 }
-                if icons::button(ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
+                if icons::button(ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, &next_tip).clicked() {
                     out.next = true;
                 }
                 let repeat = state.map(|s| s.repeat).unwrap_or_default();
@@ -281,7 +308,11 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 }
             }
             if let Some(output) = state.and_then(|s| s.output.as_ref()) {
-                ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+                let label = ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+                // Why the song didn't play bit-perfect, when it didn't (player.js badge.title).
+                if let Some(reason) = &output.reason {
+                    label.on_hover_text(reason);
+                }
             }
         });
     });
@@ -342,6 +373,8 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
     let top = left.center().y - (title.size().y + artist.size().y) / 2.0;
     let x = picture.right() + 12.0;
     let below = title.size().y;
+    // Under the names' hover areas, which only show the whole name: a click reaches it.
+    track_button(ui, left, state, &mut out);
     dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "transport-title");
     dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "transport-artist");
     painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
@@ -355,7 +388,8 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
     if icons::button(&mut middle_ui, Icon::Shuffle, 36.0, toggled(shuffle), egui::Color32::TRANSPARENT, "Shuffle").clicked() {
         out.shuffle = Some(!shuffle);
     }
-    if icons::button(&mut middle_ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
+    let (previous_tip, next_tip) = tips();
+    if icons::button(&mut middle_ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, &previous_tip).clicked() {
         out.previous = true;
     }
     middle_ui.add_space(6.0);
@@ -363,7 +397,7 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
         out.toggle_play = true;
     }
     middle_ui.add_space(6.0);
-    if icons::button(&mut middle_ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
+    if icons::button(&mut middle_ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, &next_tip).clicked() {
         out.next = true;
     }
     let repeat = state.map(|s| s.repeat).unwrap_or_default();
@@ -396,7 +430,10 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
         }
     }
     if let Some(output) = state.and_then(|s| s.output.as_ref()) {
-        right_ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+        let label = right_ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+        if let Some(reason) = &output.reason {
+            label.on_hover_text(reason);
+        }
     }
     out
 }
@@ -436,6 +473,8 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
     let artist = crate::looks::dj::words(&painter, &line.artist, 12.5, egui::FontFamily::Proportional, 0.0, width);
     let top = m.track.center().y - (title.size().y + artist.size().y) / 2.0;
     let below = title.size().y;
+    // Under the names' hover areas, which only show the whole name: a click reaches it.
+    track_button(ui, m.track, state, &mut out);
     crate::looks::dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "menu-title");
     crate::looks::dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "menu-artist");
     track_painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
@@ -465,7 +504,8 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
     if icons::button(&mut row, Icon::Shuffle, 36.0, toggled(shuffle), egui::Color32::TRANSPARENT, "Shuffle").clicked() {
         out.shuffle = Some(!shuffle);
     }
-    if icons::button(&mut row, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
+    let (previous_tip, next_tip) = tips();
+    if icons::button(&mut row, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, &previous_tip).clicked() {
         out.previous = true;
     }
     row.add_space(6.0);
@@ -473,7 +513,7 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
         out.toggle_play = true;
     }
     row.add_space(6.0);
-    if icons::button(&mut row, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
+    if icons::button(&mut row, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, &next_tip).clicked() {
         out.next = true;
     }
     let repeat = state.map(|s| s.repeat).unwrap_or_default();
@@ -486,7 +526,8 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
     let times = format!("{} / {}", format_time(state.map(|_| shown)), format_time(duration));
     let font = egui::FontId::new(12.0, crate::fonts::numbers());
     let galley = painter.layout_no_wrap(times, font, t.muted);
-    let badge_galley = state.and_then(|s| s.output.as_ref()).map(|o| painter.layout_no_wrap(badge(o), egui::FontId::new(11.0, egui::FontFamily::Proportional), t.muted));
+    let output = state.and_then(|s| s.output.as_ref());
+    let badge_galley = output.map(|o| painter.layout_no_wrap(badge(o), egui::FontId::new(11.0, egui::FontFamily::Proportional), t.muted));
     let badge_width = badge_galley.as_ref().map_or(0.0, |b| 4.0 + b.size().x + 12.0);
     let times_top = transport.bottom() + 2.0;
     let left = inner.center().x - (galley.size().x + badge_width) / 2.0;
@@ -496,6 +537,10 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
         let rect = egui::Rect::from_min_size(egui::pos2(times_right + 4.0, times_top + 1.0), egui::vec2(b.size().x + 12.0, 14.0));
         painter.rect_stroke(rect, t.radius_small, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
         painter.galley(rect.center() - b.size() / 2.0, b, t.muted);
+        // Why the song didn't play bit-perfect, over the badge as drawn (player.js badge.title).
+        if let Some(reason) = output.and_then(|o| o.reason.as_ref()) {
+            ui.interact(rect, ui.scope_id().with("output-badge"), egui::Sense::hover()).on_hover_text(reason);
+        }
     }
     // The volume: Mute, then the slider, 4 apart.
     let mut right = ui.new_child(egui::UiBuilder::new().max_rect(m.volume.shrink2(egui::vec2(26.0, 10.0))).layout(Layout::left_to_right(Align::Center)));
@@ -536,16 +581,17 @@ fn transport_keys(ui: &mut egui::Ui, t: &Tokens, g: &crate::looks::studio::Gear,
         if key(ui, g, Icon::Shuffle, small, toggled(shuffle), "Shuffle", false).clicked() {
             out.shuffle = Some(!shuffle);
         }
-        if key(ui, g, Icon::Previous, small, t.text, "Previous", false).clicked() {
+        let (previous_tip, next_tip) = tips();
+        if key(ui, g, Icon::Previous, small, t.text, &previous_tip, false).clicked() {
             out.previous = true;
         }
         ui.add_space(6.0);
         let icon = if playing { Icon::Pause } else { Icon::Play };
-        if key(ui, g, icon, egui::vec2(46.0, 40.0), t.text, if playing { "Pause" } else { "Play" }, playing).clicked() {
+        if key(ui, g, icon, egui::vec2(46.0, 40.0), t.text, PLAY_TIP, playing).clicked() {
             out.toggle_play = true;
         }
         ui.add_space(6.0);
-        if key(ui, g, Icon::Next, small, t.text, "Next", false).clicked() {
+        if key(ui, g, Icon::Next, small, t.text, &next_tip, false).clicked() {
             out.next = true;
         }
         let repeat = state.map(|s| s.repeat).unwrap_or_default();
@@ -555,4 +601,46 @@ fn transport_keys(ui: &mut egui::Ui, t: &Tokens, g: &crate::looks::studio::Gear,
         }
     });
     ui.add_space(4.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music_backend::settings::{Accent, Look};
+
+    fn clicks_on_the_song(look: Look, current: Option<music_core::TrackId>) -> bool {
+        let ctx = egui::Context::default();
+        let t = crate::theme::tokens(look, false, Accent::Own);
+        let state = PlayerState { current, playing: true, position_ms: 0, duration_ms: Some(60_000), volume: 0.7, shuffle: false, repeat: music_core::Repeat::Off, queue: vec![], up_next: vec![], output: None };
+        let line = PlayerLine { title: "Rain".into(), artist: "Ada Lin".into(), error: None };
+        // The song sits at the bar's left: its cover's middle.
+        let at = egui::pos2(40.0, 40.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 80.0)));
+        let mut revealed = false;
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            let input = egui::RawInput { events, screen_rect: screen, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let mut drag = Drag::default();
+                revealed |= show(ui, &t, &line, Some(&state), None, &mut drag, false).reveal;
+            })
+            .textures_delta
+            .clear();
+        }
+        revealed
+    }
+
+    #[test]
+    fn previous_and_next_say_their_keys() {
+        // player.js: `${mod}←`, mod "⌘" on a Mac, else "Ctrl+".
+        assert_eq!(skip_tips(false), ("Previous (Ctrl+←)".to_string(), "Next (Ctrl+→)".to_string()));
+        assert_eq!(skip_tips(true), ("Previous (⌘←)".to_string(), "Next (⌘→)".to_string()));
+        assert_eq!(PLAY_TIP, "Play or pause (Space)");
+    }
+
+    #[test]
+    fn clicking_the_playing_song_shows_it_in_the_library() {
+        assert!(clicks_on_the_song(Look::Material, Some(3)));
+        assert!(!clicks_on_the_song(Look::Material, None), "nothing loaded: nothing to show");
+    }
 }

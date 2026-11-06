@@ -99,6 +99,11 @@ pub fn popup(response: &egui::Response, t: &Tokens, content: impl FnOnce(&mut eg
     egui::Popup::menu(response).style(crate::looks::future::menu_style).show(|ui| panel(ui, t, content));
 }
 
+/// The Lyrics tab's ⋯ (main.js lyrics-more): Find lyrics…, on while a song is loaded.
+pub fn lyrics(ui: &mut egui::Ui, playing: bool) -> bool {
+    item(ui, "Find lyrics…", playing)
+}
+
 /// The song menu for a right-clicked row (`found`: it has a song that can play).
 pub fn songs(ui: &mut egui::Ui, t: &Tokens, menu: &SongMenu, found: bool) -> Option<Choice> {
     let none = menu.selected == 0;

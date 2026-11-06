@@ -200,8 +200,8 @@ impl MusicApp {
         log_ui.spacing_mut().scroll.fade.strength = 0.0;
         // .panel-tabs: 10 from the top.
         log_ui.add_space(10.0);
-        let tabs = crate::ui::panel::tabs(&mut log_ui, t, self.panel_tab);
-        self.apply_panel_top(tabs);
+        let tabs = crate::ui::panel::tabs(&mut log_ui, t, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), tabs);
         self.panel_body(&mut log_ui, t);
     }
 
@@ -312,8 +312,8 @@ impl MusicApp {
             let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
             body_ui.set_clip_rect(body);
             body_ui.add_space(10.0);
-            let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab);
-            self.apply_panel_top(tabs);
+            let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab, current.is_some());
+            self.apply_panel_top(ui.ctx(), tabs);
             self.panel_body(&mut body_ui, t);
         });
     }
@@ -344,8 +344,8 @@ impl MusicApp {
             // egui fades a list's cut edge into the window's background, not the plate's: none.
             deck_ui.spacing_mut().scroll.fade.strength = 0.0;
             deck_ui.add_space(8.0);
-            let tabs = crate::ui::panel::tabs(&mut deck_ui, &deck, self.panel_tab);
-            self.apply_panel_top(tabs);
+            let tabs = crate::ui::panel::tabs(&mut deck_ui, &deck, self.panel_tab, current.is_some());
+            self.apply_panel_top(ui.ctx(), tabs);
             self.panel_body(&mut deck_ui, &deck);
             // The transport: the plate again, a faint line along its top.
             dj::paint_plate(ui.painter(), b.transport, &hw);
@@ -405,8 +405,8 @@ impl MusicApp {
         let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
         body_ui.set_clip_rect(body);
         body_ui.add_space(10.0);
-        let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab);
-        self.apply_panel_top(tabs);
+        let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), tabs);
         self.panel_body(&mut body_ui, t);
     }
 
@@ -458,8 +458,8 @@ impl MusicApp {
         let mut unit_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
         unit_ui.set_clip_rect(content);
         unit_ui.add_space(4.0);
-        let tabs = crate::ui::panel::tabs(&mut unit_ui, t, self.panel_tab);
-        self.apply_panel_top(tabs);
+        let tabs = crate::ui::panel::tabs(&mut unit_ui, t, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), tabs);
         self.panel_body(&mut unit_ui, t);
     }
 
@@ -552,8 +552,8 @@ impl MusicApp {
         let mut page_ui = ui.new_child(egui::UiBuilder::new().max_rect(booklet.shrink2(egui::vec2(0.0, 2.0))));
         page_ui.set_clip_rect(booklet);
         page_ui.add_space(10.0);
-        let tabs = crate::ui::panel::tabs(&mut page_ui, t, self.panel_tab);
-        self.apply_panel_top(tabs);
+        let tabs = crate::ui::panel::tabs(&mut page_ui, t, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), tabs);
         self.panel_body(&mut page_ui, t);
     }
 

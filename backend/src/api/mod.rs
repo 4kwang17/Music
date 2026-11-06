@@ -1,14 +1,14 @@
-//! What the window can ask the backend: one method per command (commands.rs
-//! wraps each for Tauri), grouped as the window's parts are. Methods that wait
-//! on the network or the disk block; Tauri's wrappers run them off its threads.
+//! What the window can ask the backend: one method per question, grouped as the
+//! window's parts are. Methods that wait on the network or the disk block; the
+//! app calls them off its UI thread.
 
 use std::sync::atomic::Ordering;
 
 use crate::backend::{AppState, Settings, lock};
 
-mod library;
+pub(crate) mod library;
 pub mod lyrics;
-mod photos;
+pub(crate) mod photos;
 mod player;
 mod playlists;
 pub mod settings;

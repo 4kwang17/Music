@@ -32,12 +32,15 @@ pub struct Settings {
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
-    /// The window's size and place, as the egui app left it (its own; the Tauri app keeps its own).
+    /// The window's size and place, as the app left it.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
     /// The now-playing panel's tab: Up next or Lyrics (the web UI kept it in the window's storage).
     #[serde(deserialize_with = "or_default")]
     pub panel_tab: PanelTab,
+    /// The library's tab (the web UI kept it in the window's storage, main.js TAB_KEY).
+    #[serde(deserialize_with = "or_default")]
+    pub library_tab: LibraryTab,
 }
 
 impl Default for Settings {
@@ -56,6 +59,7 @@ impl Default for Settings {
             language: Language::System,
             window: None,
             panel_tab: PanelTab::UpNext,
+            library_tab: LibraryTab::Songs,
         }
     }
 }
@@ -69,6 +73,9 @@ pub struct WindowPlace {
     pub x: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<f32>,
+    /// Maximized (the size and position are where it goes back to).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
 }
 
 /// The now-playing panel's tab.
@@ -78,6 +85,18 @@ pub enum PanelTab {
     #[default]
     UpNext,
     Lyrics,
+}
+
+/// The library's tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryTab {
+    #[default]
+    Songs,
+    Albums,
+    Artists,
+    Genres,
+    Playlists,
 }
 
 /// The language names show in: Windows' own, or one chosen.
@@ -484,8 +503,9 @@ mod tests {
             lyrics_netease: false,
             lyrics_files: false,
             language: Language::Jp,
-            window: Some(WindowPlace { width: 1000.0, height: 640.0, x: Some(5.0), y: None }),
+            window: Some(WindowPlace { width: 1000.0, height: 640.0, x: Some(5.0), y: None, maximized: true }),
             panel_tab: PanelTab::Lyrics,
+            library_tab: LibraryTab::Genres,
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file), settings);
@@ -573,8 +593,8 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
         assert_eq!(old.window, None);
         let sized: Settings = serde_json::from_str(r#"{"window":{"width":1000,"height":700}}"#).unwrap();
-        assert_eq!(sized.window, Some(WindowPlace { width: 1000.0, height: 700.0, x: None, y: None }));
-        let placed = Settings { window: Some(WindowPlace { width: 900.0, height: 600.0, x: Some(10.0), y: Some(20.0) }), ..Settings::default() };
+        assert_eq!(sized.window, Some(WindowPlace { width: 1000.0, height: 700.0, x: None, y: None, maximized: false }));
+        let placed = Settings { window: Some(WindowPlace { width: 900.0, height: 600.0, x: Some(10.0), y: Some(20.0), maximized: false }), ..Settings::default() };
         let again: Settings = serde_json::from_str(&serde_json::to_string(&placed).unwrap()).unwrap();
         assert_eq!(again.window, placed.window);
         assert!(!serde_json::to_string(&Settings::default()).unwrap().contains("window"), "left out until set");
@@ -594,5 +614,33 @@ mod tests {
         assert_eq!(again.panel_tab, PanelTab::Lyrics);
         let broken: Settings = serde_json::from_str(r#"{"panelTab":"queue"}"#).unwrap();
         assert_eq!(broken.panel_tab, PanelTab::UpNext);
+    }
+
+    #[test]
+    fn a_maximized_window_is_kept_and_old_files_open() {
+        // tauri-plugin-window-state kept it; files from before say nothing: not maximized.
+        let old: Settings = serde_json::from_str(r#"{"window":{"width":1000,"height":700,"x":5,"y":6}}"#).unwrap();
+        assert!(!old.window.unwrap().maximized);
+        let big = Settings { window: Some(WindowPlace { width: 900.0, height: 600.0, x: None, y: None, maximized: true }), ..Settings::default() };
+        let json = serde_json::to_string(&big).unwrap();
+        assert!(json.contains(r#""maximized":true"#), "{json}");
+        let again: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.window, big.window);
+        let normal = Settings { window: Some(WindowPlace { maximized: false, ..big.window.unwrap() }), ..Settings::default() };
+        assert!(!serde_json::to_string(&normal).unwrap().contains("maximized"), "left out unless maximized");
+    }
+
+    #[test]
+    fn the_library_tab_round_trips_and_old_files_open() {
+        assert_eq!(Settings::default().library_tab, LibraryTab::Songs);
+        let old: Settings = serde_json::from_str(r#"{"volume":0.4}"#).unwrap();
+        assert_eq!(old.library_tab, LibraryTab::Songs);
+        let albums = Settings { library_tab: LibraryTab::Albums, ..Settings::default() };
+        let json = serde_json::to_string(&albums).unwrap();
+        assert!(json.contains(r#""libraryTab":"albums""#), "{json}");
+        let again: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.library_tab, LibraryTab::Albums);
+        let broken: Settings = serde_json::from_str(r#"{"libraryTab":"videos","volume":0.4}"#).unwrap();
+        assert_eq!((broken.library_tab, broken.volume), (LibraryTab::Songs, 0.4), "a broken value doesn't lose the rest");
     }
 }

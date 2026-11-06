@@ -40,6 +40,27 @@ impl Recent {
     }
 }
 
+/// What's known of a song's cover.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lookup<T> {
+    /// Being read.
+    Reading,
+    /// The song has none.
+    Missing,
+    Found(T),
+}
+
+/// The first of `ids` whose cover isn't missing, as far as it's known: found (with it), or still
+/// being read (without; the next ones wait for it). Each is looked up only once those before it
+/// are known to have none (lyrics.js setCover: the first of them that loads). None: none has one.
+pub fn first_cover<T>(ids: &[TrackId], mut lookup: impl FnMut(TrackId) -> Lookup<T>) -> Option<(TrackId, Option<T>)> {
+    ids.iter().find_map(|&id| match lookup(id) {
+        Lookup::Missing => None,
+        Lookup::Reading => Some((id, None)),
+        Lookup::Found(cover) => Some((id, Some(cover))),
+    })
+}
+
 /// The covers asked for and not yet read: the newest first (the rows in view now), and the ones
 /// that went out of use taken back.
 #[derive(Default)]
@@ -92,6 +113,14 @@ impl Covers {
 
     /// The cover of `id`, or `None` while it's read or when the song has none.
     pub fn get(&mut self, ctx: &egui::Context, id: TrackId) -> Option<egui::TextureHandle> {
+        match self.lookup(ctx, id) {
+            Lookup::Found(texture) => Some(texture),
+            Lookup::Reading | Lookup::Missing => None,
+        }
+    }
+
+    /// What's known of `id`'s cover: asked for (read off the UI thread) the first time.
+    pub fn lookup(&mut self, ctx: &egui::Context, id: TrackId) -> Lookup<egui::TextureHandle> {
         self.take_ready(ctx);
         for gone in self.recent.touch(id, KEEP) {
             self.textures.remove(&gone);
@@ -101,14 +130,14 @@ impl Covers {
             }
         }
         if let Some(texture) = self.textures.get(&id) {
-            return texture.clone();
+            return texture.clone().map_or(Lookup::Missing, Lookup::Found);
         }
         if self.pending.insert(id) {
             self.start(ctx);
             lock(&self.shared.queue).push(id);
             self.shared.bell.notify_one();
         }
-        None
+        Lookup::Reading
     }
 
     /// Start the workers: each reads the newest cover asked for, until the app ends.
@@ -175,6 +204,26 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_song_with_a_cover_stands_in() {
+        let known = |missing: &'static [TrackId], reading: &'static [TrackId]| {
+            move |id: TrackId| if missing.contains(&id) { Lookup::Missing } else if reading.contains(&id) { Lookup::Reading } else { Lookup::Found(id * 10) }
+        };
+        assert_eq!(first_cover(&[1, 2, 3], known(&[], &[])), Some((1, Some(10))), "the song's own");
+        assert_eq!(first_cover(&[1, 2, 3], known(&[1], &[])), Some((2, Some(20))), "none of its own: the next on its album");
+        assert_eq!(first_cover(&[1, 2, 3], known(&[1, 2], &[])), Some((3, Some(30))));
+        assert_eq!(first_cover(&[1, 2, 3], known(&[1, 2, 3], &[])), None, "none has one");
+        assert_eq!(first_cover::<TrackId>(&[], known(&[], &[])), None, "nothing playing");
+        assert_eq!(first_cover(&[1, 2, 3], known(&[], &[1])), Some((1, None)), "its own is still being read: wait for it");
+        // The next ones aren't even asked for while an earlier one may still have one.
+        let mut asked = Vec::new();
+        first_cover(&[1, 2, 3], |id| {
+            asked.push(id);
+            if id == 1 { Lookup::Missing } else { Lookup::<()>::Reading }
+        });
+        assert_eq!(asked, vec![1, 2]);
+    }
 
     #[test]
     fn the_least_recently_used_cover_goes_first() {

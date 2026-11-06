@@ -65,19 +65,24 @@ pub struct MusicApp {
     /// Cards or a list, per browse tab.
     views: music_backend::settings::Views,
     lyrics: crate::nowplaying::LyricsLoader,
-    /// The song whose lyrics were asked for (`None` inside: nothing playing).
-    lyrics_for: Option<Option<music_core::TrackId>>,
+    /// The song (and its tags) whose lyrics were asked for (`None` inside: nothing playing).
+    lyrics_for: Option<Option<crate::nowplaying::LyricsKey>>,
+    /// The playing song's names the OS media controls were last told.
+    shown_names: Option<music_backend::media::ShownNames>,
     panel_lines: crate::ui::lyrics::Lines,
     view_lines: crate::ui::lyrics::Lines,
     /// The full-window lyrics view is open.
     view_open: bool,
+    /// The songs whose covers the view's picture may be, for the song playing (its own first, then
+    /// its album's); made again for another song or library.
+    view_covers: Option<(music_core::TrackId, Vec<music_core::TrackId>)>,
     panel_tab: music_backend::settings::PanelTab,
     /// Up next's heading for the list playback continues through.
     context_label: String,
     /// When the player's position last arrived, to tell where the song is between updates.
     position_at: std::time::Instant,
-    /// A short note at the bottom of the window, and until when it shows.
-    toast: Option<(String, std::time::Instant)>,
+    /// The notes at the bottom of the window.
+    toasts: crate::toasts::Toasts,
     /// Playback calls, off the UI thread (they open files and the sound device).
     playback: crate::worker::Worker<Arc<Backend>>,
     /// The playing song's cover, blurred: the lyrics view's background (and Glass's).
@@ -103,6 +108,11 @@ pub struct MusicApp {
     alias_editor: Option<crate::aliasedit::AliasEditor>,
     /// The look whose fonts are installed.
     fonts_for: Option<music_backend::settings::Look>,
+    /// What the window's title bar was last told to be (light, dark or the system's), and the
+    /// system's theme and the window's focus then.
+    title_bar: Option<(egui::SystemTheme, Option<egui::Theme>, bool)>,
+    /// Maximize the window once its normal place is checked (it was left maximized).
+    maximize: bool,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -115,7 +125,8 @@ pub fn still_style(ctx: &egui::Context) {
 }
 
 impl MusicApp {
-    pub fn new(cc: &eframe::CreationContext, args: Args, listener: Option<crate::instance::Listener>) -> MusicApp {
+    /// `maximize`: the window was left maximized; it's maximized once its normal place is checked.
+    pub fn new(cc: &eframe::CreationContext, args: Args, listener: Option<crate::instance::Listener>, maximize: bool) -> MusicApp {
         let ctx = &cc.egui_ctx;
         if let Some(listener) = listener {
             let ctx = ctx.clone();
@@ -137,10 +148,10 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab, views, lossless) = {
+        let (appearance, language, panel_tab, views, lossless, saved_tab, place) = {
             let settings = backend::lock(&backend.settings);
             // Exclusive output exists only on Windows (SettingsDto lossless_available).
-            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows))
+            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows), settings.library_tab, settings.window)
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -154,7 +165,8 @@ impl MusicApp {
         if let Ok(photos) = backend.get_photos() {
             model.set_photos(photos);
         }
-        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::Songs);
+        // The tab left open last time (main.js savedTab); --tab before it.
+        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::from_setting(saved_tab));
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
@@ -176,7 +188,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None, maximize };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -209,6 +221,17 @@ impl MusicApp {
             a.color_mode = music_backend::settings::ColorMode::Dark;
         }
         let dark = crate::theme::is_dark(a.color_mode, ctx.system_theme());
+        // The title bar the system draws is light or dark with the window (webview.rs), told
+        // once per change.
+        // Told again when the system's theme changes or the window gets the focus back: Windows
+        // puts the system's theme back on the title bar on a settings change (winit doesn't keep
+        // the one asked for).
+        let title_bar = crate::theme::title_bar(a.color_mode);
+        let key = (title_bar, ctx.system_theme(), ctx.input(|i| i.focused));
+        if self.title_bar != Some(key) {
+            self.title_bar = Some(key);
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title_bar));
+        }
         let tokens = crate::theme::tokens_of(a, dark);
         // The look's fonts, read again only when the look changes.
         if self.fonts_for != Some(a.look) {
@@ -225,6 +248,16 @@ impl MusicApp {
     /// Checked against every monitor there is now; Wayland gives no positions, so nothing to check.
     fn bring_on_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.placed = true;
+        self.move_on_screen(ctx, frame);
+        // Maximized as it was left, over a normal place that's on a monitor.
+        if std::mem::take(&mut self.maximize) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+    }
+
+    /// Move the window to the primary monitor's corner when too little of it is on any monitor
+    /// (one unplugged since). Systems that don't say where windows are (Wayland) skip it.
+    fn move_on_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(window) = frame.winit_window() else { return };
         let Ok(position) = window.outer_position() else { return };
         let size = window.outer_size();
@@ -263,6 +296,10 @@ impl MusicApp {
         // A dialog or an open menu has the keyboard (main.js; menu.js stops the keys it handles):
         // Esc closes the menu, the arrows move in it, not in the list behind it.
         if !crate::keys::keys_free(ctx, self.dialog_open()) {
+            return;
+        }
+        // Esc during a drag of rows only cancels it (the list sees it), and nothing else acts.
+        if ctx.dragged_id().is_some() {
             return;
         }
         // Only a text field keeps its keys; a button or slider Tab moved to doesn't (main.js).
@@ -428,8 +465,10 @@ impl MusicApp {
                     if names.is_empty() { vec![self.model.photo_target(&group, generation, None)] } else { names.iter().map(|n| self.model.photo_target(&group, generation, Some(n))).collect() }
                 };
                 let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
+                // An album's photo is written into its songs: its toast stays until that's done.
+                let lasting = self.toasts.key();
                 if album {
-                    self.show_toast(ctx, &format!("Removing the photo from {songs}…"));
+                    self.toasts.show_lasting(lasting, &format!("Removing the photo from {songs}…"));
                     self.writes += 1;
                 }
                 self.jobs.run_free(ctx, move |b| {
@@ -444,6 +483,7 @@ impl MusicApp {
                     };
                     if album {
                         done.writing = Some(false);
+                        done.closes = Some(lasting);
                     }
                     done
                 });
@@ -480,11 +520,13 @@ impl MusicApp {
         let target = self.model.photo_target(group, self.model.generation(), None);
         let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
         let notify = self.jobs.notifier(ctx);
+        // An album's photo is written into its songs: its toast stays until that's done.
+        let lasting = self.toasts.key();
         self.jobs.run_free(ctx, move |b| {
             let picked = path.or_else(|| rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file());
             let Some(path) = picked else { return crate::jobs::Done::default() };
             if album {
-                notify.send(crate::jobs::Done { writing: Some(true), ..crate::jobs::Done::toast(format!("Saving the photo into {songs}…")) });
+                notify.send(crate::jobs::Done { writing: Some(true), lasting: Some((lasting, format!("Saving the photo into {songs}…"))), ..Default::default() });
             }
             let mut done = match b.set_photo(target, path.display().to_string()) {
                 Err(error) => crate::jobs::Done::toast(error),
@@ -493,6 +535,7 @@ impl MusicApp {
             };
             if album {
                 done.writing = Some(false);
+                done.closes = Some(lasting);
             }
             done
         });
@@ -677,6 +720,33 @@ impl MusicApp {
         });
     }
 
+    /// The selected rows dragged into `gap` on a playlist page: they move there and stay selected.
+    fn drop_rows(&mut self, ctx: &egui::Context, gap: usize) {
+        let Some((name, revision, positions, movable)) = self.model.playlist_page() else { return };
+        if !movable {
+            return;
+        }
+        let Some((to, moved)) = crate::model::drop_plan(&positions, gap) else { return };
+        self.jobs.run(ctx, move |b| {
+            let mut done = crate::jobs::Done::playlists(b.move_in_playlist(name.clone(), positions, to, revision));
+            if done.playlists.is_some() {
+                done.select = Some((name, moved));
+            }
+            done
+        });
+    }
+
+    /// The player's song was clicked: the Songs list shows it, selected (main.js onReveal).
+    fn reveal_playing(&mut self) {
+        let Some(id) = self.player.as_ref().and_then(|p| p.current) else { return };
+        if self.tab != Tab::Songs || self.model.page_open() {
+            self.set_tab(Tab::Songs);
+        }
+        if let Some(row) = self.model.reveal(id) {
+            self.scroll_to = Some(row);
+        }
+    }
+
     /// Delete on a playlist page: take the selected rows out.
     fn remove_from_playlist(&mut self, ctx: &egui::Context) {
         let Some((name, revision, positions, _)) = self.model.playlist_page() else { return };
@@ -729,6 +799,25 @@ impl MusicApp {
                 Some(false) => self.writes = self.writes.saturating_sub(1),
                 None => {}
             }
+            // The write's lasting toast goes before what it says when done (main.js writingAlbum).
+            if let Some((key, text)) = &done.lasting {
+                self.toasts.show_lasting(*key, text);
+            }
+            if let Some(key) = done.closes {
+                self.toasts.close(key);
+            }
+            // A job that panicked can't say what it held: let go of all of it (it shouldn't happen;
+            // a write in its right place ends its own way).
+            if done.panicked {
+                self.toasts.close_lasting();
+                self.writes = 0;
+                if let Some(form) = &mut self.edit {
+                    form.saving = false;
+                }
+                if let Some(editor) = &mut self.alias_editor {
+                    editor.saving = false;
+                }
+            }
             if let Some(text) = done.toast {
                 self.show_toast(ctx, &text);
             }
@@ -756,11 +845,10 @@ impl MusicApp {
         player.duration_ms.map_or(at, |d| at.min(d))
     }
 
-    /// Show `text` at the bottom of the window for a few seconds.
+    /// Show `text` at the bottom of the window for a few seconds (under any shown already).
     fn show_toast(&mut self, ctx: &egui::Context, text: &str) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        self.toast = Some((text.to_string(), until));
-        ctx.request_repaint_after(std::time::Duration::from_secs(4));
+        self.toasts.show(text, std::time::Instant::now());
+        ctx.request_repaint();
     }
 
     /// Do what was clicked in the lyrics.
@@ -789,6 +877,18 @@ impl MusicApp {
         if let Some(next) = crate::nowplaying::next_line_at(self.lyrics.shown.lines(), now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(next - now));
         }
+    }
+
+    /// The lyrics view's picture for `current`: the first of its own and its album's covers that
+    /// it has (`None` inside while that one is still being read), from the covers already kept.
+    fn view_cover(&mut self, ctx: &egui::Context, current: Option<music_core::TrackId>) -> Option<(music_core::TrackId, Option<egui::TextureHandle>)> {
+        let id = current?;
+        if self.view_covers.as_ref().is_none_or(|(of, _)| *of != id) {
+            self.view_covers = Some((id, self.model.cover_ids_for(id)));
+        }
+        let (_, ids) = self.view_covers.as_ref()?;
+        let covers = &mut self.covers;
+        crate::covers::first_cover(ids, |id| covers.lookup(ctx, id))
     }
 
     /// Open the full-window lyrics with the sung line in view (lyrics.js openView → recenter).
@@ -822,6 +922,9 @@ impl MusicApp {
 
     /// Do what was clicked in the player bar.
     fn apply_player(&mut self, out: crate::ui::player::Output) {
+        if out.reveal {
+            self.reveal_playing();
+        }
         let run = |job: PlaybackJob| self.playback.run(job);
         if out.toggle_play {
             run(Box::new(|b| drop(b.toggle_play())));
@@ -859,6 +962,17 @@ impl MusicApp {
         });
     }
 
+    /// Scan the music folder again (main.js rescan-button; a failure says why).
+    fn rescan(&mut self, ctx: &egui::Context) {
+        if self.writes > 0 {
+            return;
+        }
+        self.jobs.run_free(ctx, |b| match b.rescan() {
+            Ok(()) => crate::jobs::Done::default(),
+            Err(error) => crate::jobs::Done::toast(error),
+        });
+    }
+
     fn take_events(&mut self, ctx: &egui::Context) {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
@@ -868,6 +982,7 @@ impl MusicApp {
                         self.folder = library.root_name.clone();
                         self.model.set_library(library);
                         self.covers.clear();
+                        self.view_covers = None;
                         if let Some(prefs) = &mut self.settings {
                             prefs.genres_missing = self.model.songs_without_genre();
                         }
@@ -910,8 +1025,10 @@ impl MusicApp {
                         self.position_at = std::time::Instant::now();
                     }
                 }
+                // Playback couldn't go on (a file gone, the sound device lost): say why (main.js).
+                Event::PlayerError(error) => self.show_toast(ctx, &error.message),
                 // The song's lyrics were found or chosen: ask again.
-                Event::LyricsChanged(changed) if Some(Some(changed.track_id)) == self.lyrics_for => self.lyrics_for = None,
+                Event::LyricsChanged(changed) if self.lyrics_for.as_ref().and_then(Option::as_ref).is_some_and(|key| key.track() == changed.track_id) => self.lyrics_for = None,
                 _ => {}
             }
         }
@@ -923,10 +1040,16 @@ impl MusicApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
         let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs, writing: self.writes > 0 };
+        let folder_tip = crate::model::folder_tip(self.model.root());
+        let writing = self.writes > 0;
+        let can_rescan = self.model.root().is_some() && !writing;
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), folder_tip: &folder_tip, can_rescan, tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs, writing };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
+        }
+        if bar.rescan {
+            self.rescan(ui.ctx());
         }
         if let Some(tab) = bar.tab {
             self.set_tab(tab);
@@ -948,7 +1071,20 @@ impl MusicApp {
 
     /// The library: an open page, the Songs list, or a browse tab's groups; or what it says instead.
     fn library(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
-        if self.model.page_open() {
+        // No folder, no music in it, or the first scan: said over every tab and page (main.js
+        // #empty); and on the Songs list, a search that matches nothing.
+        let page = self.model.page_open();
+        if let Some(empty) = self.model.empty(self.tab, page) {
+            if crate::ui::empty::show(ui, &empty, t) {
+                match empty.action.as_deref() {
+                    Some("Clear search") => self.search(""),
+                    Some(_) => self.choose_folder(),
+                    None => {}
+                }
+            }
+            return;
+        }
+        if page {
             self.page(ui, t, current, offset);
             return;
         }
@@ -956,38 +1092,25 @@ impl MusicApp {
             self.browse(ui, t);
             return;
         }
-        match self.model.empty() {
-            Some(empty) => {
-                if crate::ui::empty::show(ui, &empty, t) {
-                    match empty.action.as_deref() {
-                        Some("Clear search") => self.search(""),
-                        Some(_) => self.choose_folder(),
-                        None => {}
-                    }
-                }
+        // A page is what shows under the column heads (about 40 points; 42 under Konosuba's).
+        let heads = if crate::looks::konosuba::is_konosuba(t) { 42.0 } else { 40.0 };
+        self.page_rows = (((ui.available_height() - heads) / t.row_height) as usize).max(1);
+        let progress = self.progress();
+        let song_menu = self.song_menu();
+        let mut chosen = None;
+        let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
+            if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
+                chosen = Some((choice, row));
             }
-            None => {
-                // A page is what shows under the column heads (about 40 points; 42 under Konosuba's).
-                let heads = if crate::looks::konosuba::is_konosuba(t) { 42.0 } else { 40.0 };
-                self.page_rows = (((ui.available_height() - heads) / t.row_height) as usize).max(1);
-                let progress = self.progress();
-                let song_menu = self.song_menu();
-                let mut chosen = None;
-                let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
-                    if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
-                        chosen = Some((choice, row));
-                    }
-                };
-                let scroll_to = self.scroll_to.take();
-                let covers = &mut self.covers;
-                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, scroll_to, offset, "songs", &mut menu, &mut |ctx, id| covers.get(ctx, id));
-                if let Some((ids, start)) = out.play {
-                    self.play_list(ids, start);
-                }
-                if let Some((choice, row)) = chosen {
-                    self.song_choice(ui.ctx(), choice, row);
-                }
-            }
+        };
+        let scroll_to = self.scroll_to.take();
+        let covers = &mut self.covers;
+        let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, scroll_to, offset, "songs", &mut menu, &mut |ctx, id| covers.get(ctx, id));
+        if let Some((ids, start)) = out.play {
+            self.play_list(ids, start);
+        }
+        if let Some((choice, row)) = chosen {
+            self.song_choice(ui.ctx(), choice, row);
         }
     }
 
@@ -1096,6 +1219,12 @@ impl MusicApp {
         if let Some((ids, start)) = out.play {
             self.play_list(ids, start);
         }
+        if let Some(row) = out.scroll_to {
+            self.scroll_to = Some(row);
+        }
+        if let Some(gap) = out.drop {
+            self.drop_rows(ui.ctx(), gap);
+        }
         if let Some((choice, row)) = chosen {
             self.song_choice(ui.ctx(), choice, row);
         }
@@ -1103,17 +1232,22 @@ impl MusicApp {
 
     /// The toast and the perf numbers, over everything.
     fn draw_overlays(&mut self, ui: &mut egui::Ui, tokens: &crate::theme::Tokens) {
-        if let Some((text, until)) = &self.toast {
-            if std::time::Instant::now() < *until {
-                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast")));
-                let at = ui.ctx().viewport_rect().center_bottom() - egui::vec2(0.0, 110.0);
-                let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
-                let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(28.0, 16.0));
-                painter.rect_filled(rect, 999.0, tokens.accent);
-                painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
-            } else {
-                self.toast = None;
-            }
+        // The toasts stacked 8 apart, the newest at the bottom, 96 above the window's foot
+        // (styles.css .toasts); the window wakes only when one's time is up.
+        let now = std::time::Instant::now();
+        if let Some(next) = self.toasts.expire(now) {
+            ui.ctx().request_repaint_after(next.saturating_duration_since(now));
+        }
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toasts")));
+        let viewport = ui.ctx().viewport_rect();
+        let mut bottom = viewport.bottom() - 96.0;
+        for toast in self.toasts.shown().iter().rev() {
+            let galley = painter.layout_no_wrap(toast.text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
+            let size = galley.size() + egui::vec2(28.0, 16.0);
+            let rect = egui::Rect::from_min_size(egui::pos2(viewport.center().x - size.x / 2.0, bottom - size.y), size);
+            painter.rect_filled(rect, 999.0, tokens.accent);
+            painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
+            bottom = rect.top() - 8.0;
         }
         if self.overlay {
             let summary = self.stats.summary(std::time::Instant::now());
@@ -1129,22 +1263,22 @@ impl MusicApp {
         let (title, artist, album) = self.panel_names(current);
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
         let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
-        let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab);
-        self.apply_panel_top(top);
+        let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), top);
         self.panel_body(ui, t);
     }
 
-    /// The playing song's title, artist and album (all empty when nothing plays).
+    /// The playing song's title, artist and album (no title when nothing plays).
     fn panel_names(&self, current: Option<music_core::TrackId>) -> (String, String, String) {
-        let song = current.and_then(|id| self.model.track(id));
-        song.map_or((String::new(), String::new(), String::new()), |s| {
-            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
-        })
+        self.model.panel_names(current)
     }
 
-    fn apply_panel_top(&mut self, top: crate::ui::panel::Output) {
+    fn apply_panel_top(&mut self, ctx: &egui::Context, top: crate::ui::panel::Output) {
         if top.open_view {
             self.open_view();
+        }
+        if top.find_lyrics {
+            self.open_find_lyrics(ctx);
         }
         if let Some(tab) = top.tab {
             self.set_panel_tab(tab);
@@ -1237,13 +1371,23 @@ impl eframe::App for MusicApp {
                 self.play_list(ids, start);
             }
         }
-        // The playing song's lyrics, asked for when the song changes.
+        // The playing song's lyrics, asked for when the song or its tags change.
         let current = self.player.as_ref().and_then(|p| p.current);
-        if self.lyrics_for != Some(current) {
-            self.lyrics_for = Some(current);
+        let song = current.and_then(|id| self.model.track(id));
+        let tags = song.map(|s| &s.track);
+        if crate::nowplaying::lyrics_wanted(&self.lyrics_for, current, tags) {
+            self.lyrics_for = Some(current.map(|id| crate::nowplaying::LyricsKey::of(id, tags)));
             self.lyrics.request(current, &self.backend, ctx);
         }
         self.lyrics.take();
+        // The OS media controls show the song's names as this window does, told when they change
+        // (off the UI thread: telling them waits on the player).
+        if let Some(id) = current
+            && let Some(names) = crate::nowplaying::shown_names_to_send(self.shown_names.as_ref(), id, self.model.track(id))
+        {
+            self.shown_names = Some(names.clone());
+            self.playback.run(move |b| b.set_shown_names(names.track_id, names.title, names.artist, names.album));
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -1252,17 +1396,20 @@ impl eframe::App for MusicApp {
             self.bring_on_screen(ui.ctx(), frame);
         }
         // The size from the window's area in points (Wayland gives no inner rect); the position
-        // only where the system tells it.
-        self.place = ui.ctx().input(|i| {
+        // only where the system tells it. Maximized, the place before is kept to go back to.
+        let (now, maximized) = ui.ctx().input(|i| {
             let size = i.viewport_rect().size();
             let outer = i.viewport().outer_rect;
-            (size.x > 0.0 && size.y > 0.0).then(|| music_backend::settings::WindowPlace {
+            let now = (size.x > 0.0 && size.y > 0.0).then(|| music_backend::settings::WindowPlace {
                 width: size.x,
                 height: size.y,
                 x: outer.map(|r| r.min.x),
                 y: outer.map(|r| r.min.y),
-            })
-        }).or(self.place);
+                maximized: false,
+            });
+            (now, i.viewport().maximized.unwrap_or(false))
+        });
+        self.place = crate::place::kept(self.place, now, maximized);
         self.keep_theme(ui.ctx());
         self.apply_keys(ui.ctx());
         let tokens = self.theme.map(|(t, _)| t).expect("kept above");
@@ -1289,7 +1436,11 @@ impl eframe::App for MusicApp {
         // Konosuba's guild: the lyrics view is a scroll on the oak, no cover behind it.
         let guild = crate::looks::konosuba::in_guild_at(&tokens, viewport.size());
         let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge && !booth && !guild);
-        let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
+        // The lyrics view's picture, and the cover blurred behind it: the song's own, else one of
+        // its album's (main.js coverIdsFor).
+        let view_cover = if self.view_open { self.view_cover(ui.ctx(), current) } else { None };
+        let blurred = if self.view_open { view_cover.as_ref().map(|(id, _)| *id) } else { current };
+        let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, blurred) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {
             // A faint paper grain behind everything (vinyl.css body).
@@ -1322,7 +1473,7 @@ impl eframe::App for MusicApp {
         }
         if self.view_open {
             self.console(ui, &tokens, fills.1, current);
-            let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+            let cover = view_cover.and_then(|(_, cover)| cover);
             let song = current.and_then(|id| self.model.track(id));
             let (title, artist) = song.map_or((String::new(), String::new()), |s| (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into())));
             let position = self.position_now();
@@ -1347,6 +1498,10 @@ impl eframe::App for MusicApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         backend::lock(&self.backend.settings).panel_tab = self.panel_tab;
+        // The tab shown, for next time (a tab asked for with --tab isn't kept).
+        if self.args.tab.is_none() {
+            backend::lock(&self.backend.settings).library_tab = self.tab.setting();
+        }
         if self.args.seconds.is_some() {
             println!("{}", self.stats.summary(std::time::Instant::now()));
         }

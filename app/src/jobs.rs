@@ -31,8 +31,20 @@ pub struct Done {
     pub relookup: bool,
     /// A write of music files started (true) or ended (false): no folder change meanwhile.
     pub writing: Option<bool>,
+    /// Show a toast with this key until `closes` names it (an album photo's write).
+    pub lasting: Option<(u64, String)>,
+    /// Take the lasting toast with this key down.
+    pub closes: Option<u64>,
     /// An answer for a dialog.
     pub reply: Option<Reply>,
+    /// The job panicked: what it held is let go (its lasting toast, the writing count, a dialog
+    /// waiting on it), as main.js's `finally` did.
+    pub panicked: bool,
+}
+
+/// What a job gave, or when it panicked, an answer that says so.
+pub(crate) fn guarded(job: impl FnOnce() -> Done) -> Done {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Done { panicked: true, ..Done::toast("Something went wrong") })
 }
 
 /// An answer for one of the dialogs.
@@ -111,7 +123,8 @@ impl Jobs {
     fn spawn(&self, ctx: &egui::Context, gated: bool, job: impl FnOnce(&Backend) -> Done + Send + 'static) {
         let (backend, tx, ctx) = (Arc::clone(&self.backend), self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let _ = tx.send((gated, job(&backend)));
+            // A panic still answers: the gate opens and what the job held is let go.
+            let _ = tx.send((gated, guarded(|| job(&backend))));
             ctx.request_repaint();
         });
     }
@@ -131,5 +144,21 @@ impl Jobs {
             done.push(answer);
         }
         done
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn a_job_that_panics_still_answers() {
+        // Its answer says so, so what it held (a lasting toast, the writing count, the gate) is let go.
+        let answer = guarded(|| panic!("a broken file"));
+        assert!(answer.panicked);
+        assert_eq!(answer.toast.as_deref(), Some("Something went wrong"));
+        let answer = guarded(|| Done::toast("Saved 2 songs"));
+        assert!(!answer.panicked);
+        assert_eq!(answer.toast.as_deref(), Some("Saved 2 songs"));
     }
 }

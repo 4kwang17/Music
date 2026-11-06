@@ -16,6 +16,8 @@ pub mod panel;
 pub mod player;
 pub mod settings;
 pub mod songs;
+#[cfg(test)]
+pub mod testing;
 pub mod topbar;
 pub mod upnext;
 pub mod view;

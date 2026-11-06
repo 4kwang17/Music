@@ -5,16 +5,27 @@ use music_backend::settings::WindowPlace;
 pub const DEFAULT_SIZE: [f32; 2] = [1180.0, 760.0];
 pub const MIN_SIZE: [f32; 2] = [820.0, 520.0];
 
-/// Where the window opens: the size kept (never below the minimum), else the default, and
-/// its position when one was kept.
-pub fn opening(place: Option<WindowPlace>) -> ([f32; 2], Option<[f32; 2]>) {
+/// Where the window opens: the size kept (never below the minimum), else the default, its
+/// position when one was kept, and whether it was maximized.
+pub fn opening(place: Option<WindowPlace>) -> ([f32; 2], Option<[f32; 2]>, bool) {
     match place {
-        None => (DEFAULT_SIZE, None),
+        None => (DEFAULT_SIZE, None, false),
         Some(p) => {
             let size = [p.width.max(MIN_SIZE[0]), p.height.max(MIN_SIZE[1])];
             let position = p.x.zip(p.y).map(|(x, y)| [x, y]);
-            (size, position)
+            (size, position, p.maximized)
         }
+    }
+}
+
+/// The place to keep after a frame: the window as it is (`now`; the last place when there's no
+/// size this frame), or while it's maximized the place it had before, where it goes back to,
+/// marked maximized (tauri-plugin-window-state kept the same).
+pub fn kept(before: Option<WindowPlace>, now: Option<WindowPlace>, maximized: bool) -> Option<WindowPlace> {
+    if maximized {
+        before.or(now).map(|p| WindowPlace { maximized: true, ..p })
+    } else {
+        now.or(before)
     }
 }
 
@@ -35,13 +46,29 @@ mod tests {
 
     #[test]
     fn the_window_opens_where_it_was_never_too_small() {
-        assert_eq!(opening(None), (DEFAULT_SIZE, None));
-        let kept = WindowPlace { width: 1000.0, height: 700.0, x: Some(30.0), y: Some(40.0) };
-        assert_eq!(opening(Some(kept)), ([1000.0, 700.0], Some([30.0, 40.0])));
-        let tiny = WindowPlace { width: 100.0, height: 50.0, x: None, y: None };
-        assert_eq!(opening(Some(tiny)), (MIN_SIZE, None));
-        let half = WindowPlace { width: 900.0, height: 600.0, x: Some(5.0), y: None };
-        assert_eq!(opening(Some(half)), ([900.0, 600.0], None), "a position needs both coordinates");
+        assert_eq!(opening(None), (DEFAULT_SIZE, None, false));
+        let kept = WindowPlace { width: 1000.0, height: 700.0, x: Some(30.0), y: Some(40.0), maximized: false };
+        assert_eq!(opening(Some(kept)), ([1000.0, 700.0], Some([30.0, 40.0]), false));
+        let tiny = WindowPlace { width: 100.0, height: 50.0, x: None, y: None, maximized: false };
+        assert_eq!(opening(Some(tiny)), (MIN_SIZE, None, false));
+        let half = WindowPlace { width: 900.0, height: 600.0, x: Some(5.0), y: None, maximized: false };
+        assert_eq!(opening(Some(half)), ([900.0, 600.0], None, false), "a position needs both coordinates");
+        let big = WindowPlace { maximized: true, ..kept };
+        assert_eq!(opening(Some(big)), ([1000.0, 700.0], Some([30.0, 40.0]), true), "maximized, over the place it goes back to");
+    }
+
+    #[test]
+    fn a_maximized_window_keeps_the_place_it_goes_back_to() {
+        let place = |width: f32, x: f32| Some(WindowPlace { width, height: 600.0, x: Some(x), y: Some(10.0), maximized: false });
+        let normal = place(900.0, 40.0);
+        let screen = place(1920.0, 0.0);
+        assert_eq!(kept(None, normal, false), normal, "as it is");
+        let maximized = kept(normal, screen, true);
+        assert_eq!(maximized, Some(WindowPlace { maximized: true, ..normal.unwrap() }), "the size before, marked maximized");
+        assert_eq!(kept(maximized, screen, true), maximized, "and kept while it stays so");
+        assert_eq!(kept(maximized, normal, false), normal, "back to normal: as it is again");
+        assert_eq!(kept(None, screen, true), Some(WindowPlace { maximized: true, ..screen.unwrap() }), "maximized from the first frame: its size is all there is");
+        assert_eq!(kept(normal, None, false), normal, "no size this frame (minimized): the last one");
     }
 
     #[test]

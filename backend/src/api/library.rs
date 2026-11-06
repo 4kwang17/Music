@@ -67,4 +67,25 @@ mod tests {
         assert_eq!(bytes, solid_png(4, [1, 2, 3]));
         assert_eq!(cover_image(&state, 99), None, "no such song");
     }
+
+    #[test]
+    fn a_rescan_while_a_chosen_folder_scans_still_remembers_it() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        let (dir, backend, _) = crate::backend::testing::started();
+        let chosen = dir.path().join("chosen");
+        fs::create_dir_all(&chosen).unwrap();
+        // Enough songs that the chosen folder's scan is still reading when Rescan comes.
+        for i in 0..60 {
+            write_wav(&chosen.join(format!("{i:02}.wav")), 0.3, 440.0);
+        }
+        backend.open_folder(chosen.clone());
+        backend.rescan().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while backend.scanning.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the scans didn't finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(crate::backend::lock(&backend.settings).library_dir.as_deref(), Some(chosen.as_path()));
+    }
 }

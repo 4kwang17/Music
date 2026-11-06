@@ -14,13 +14,10 @@ icu_collator = "2"
 # The system language, for the order names sort in (view/text.rs)
 icu_locale_core = "2"
 icu_normalizer = "2"
-percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 souvlaki = "0.8"
-# Responses for the cover: and artwork: addresses (the type tauri::http re-exports)
-http = "1"
-# The app's folders, as Tauri finds them (backend.rs Paths)
+# The app's folders: the system's config and cache folders (backend.rs Paths)
 dirs = "7"
 ureq = "3"
 tempfile = { version = "3", optional = true }

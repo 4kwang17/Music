@@ -1,5 +1,8 @@
 # One egui app on every system: design
 
+> **Done** (2026-11-06): phases 1–6. The person asked for phase 6 before running the Windows/Mac
+> checklists (`docs/superpowers/checklists/`), which are still theirs to run.
+
 Status: draft for the person's approval. It supersedes `2026-11-04-linux-egui-ui-design.md` (the Linux-only
 egui UI), keeping that spec's measurements, phase 0 and phase 1 (the backend crate, done) as the record. Calls
 marked **(my call)** were made by me, not the person.

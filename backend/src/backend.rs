@@ -8,11 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use music_core::{
-    AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, find_cover, write_tags,
+    AudioOutput, Engine, Library, PlayerState, TagEdit, Track, TrackId, write_tags,
 };
 use serde::Serialize;
-use http::Response;
-use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
 
 use crate::events::{Event, Events, LyricsChanged, LyricsFiles, LyricsProgress, PlayerError, Position, ScanProgress};
 use crate::genres::{self, GenreFinder};
@@ -53,8 +51,8 @@ impl Paths {
         }
     }
 
-    /// The folders Tauri gives an app called `identifier` on this system (its
-    /// `app_config_dir` and `app_cache_dir`); None where the system has none.
+    /// The app's folders on this system: `identifier` in the system's config and cache folders
+    /// (where the Tauri app kept them, so nothing moved); None where the system has none.
     pub fn for_identifier(identifier: &str) -> Option<Paths> {
         Some(Paths::in_dirs(dirs::config_dir()?.join(identifier), dirs::cache_dir()?.join(identifier)))
     }
@@ -71,6 +69,9 @@ pub struct AppState {
     pub scanning: AtomicBool,
     /// Latest scan started; results of older scans are dropped.
     pub scan_generation: AtomicU64,
+    /// A folder the user picked whose scan hasn't finished: a Rescan of it in the meantime
+    /// replaces that scan, so it must remember the choice instead.
+    pub pending_choice: Mutex<Option<PathBuf>>,
     pub settings: Mutex<Settings>,
     pub settings_dirty: AtomicBool,
     pub audio_error: Option<String>,
@@ -350,6 +351,7 @@ pub fn start_with_output(
             root: Mutex::new(None),
             scanning: AtomicBool::new(false),
             scan_generation: AtomicU64::new(0),
+            pending_choice: Mutex::new(None),
             settings: Mutex::new(settings),
             settings_dirty: AtomicBool::new(false),
             audio_error,
@@ -458,6 +460,13 @@ pub enum ScanOrigin {
 /// Scan `root` on a background thread, then swap in the new library.
 pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
     let generation = backend.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    // A Rescan of a folder still being chosen finishes the choice; any other scan replaces it.
+    let origin = {
+        let mut pending = lock(&backend.pending_choice);
+        let origin = if origin == ScanOrigin::Rescan && pending.as_ref() == Some(&root) { ScanOrigin::Chosen } else { origin };
+        *pending = (origin == ScanOrigin::Chosen).then(|| root.clone());
+        origin
+    };
     *lock(&backend.root) = Some(root.clone());
     backend.scanning.store(true, Ordering::SeqCst);
     backend.send(Event::LibraryScan(ScanProgress { done: 0, total: 0 }));
@@ -488,6 +497,7 @@ pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
             engine.set_library(library);
         }
         if origin == ScanOrigin::Chosen {
+            lock(&state.pending_choice).take();
             lock(&state.settings).library_dir = Some(root);
             state.settings_dirty.store(true, Ordering::SeqCst);
         }
@@ -656,32 +666,6 @@ pub fn library_dto(state: &AppState) -> LibraryDto {
     }
 }
 
-/// Serve `cover://localhost/<track id>` from the loaded library.
-pub fn cover_response_for(backend: &Backend, request_path: &str) -> Response<Vec<u8>> {
-    cover_response(&loaded_library(backend), request_path)
-}
-
-/// The cover of the track whose id is the request path (`/<id>`), or 404.
-/// URLs carry the library generation, so caching them for long is safe.
-pub fn cover_response(library: &Library, request_path: &str) -> Response<Vec<u8>> {
-    let cover = request_path
-        .trim_start_matches('/')
-        .parse::<TrackId>()
-        .ok()
-        .and_then(|id| library.get(id))
-        .and_then(|track| find_cover(&track.path));
-    let response = match cover {
-        Some(cover) => Response::builder()
-            .header(CONTENT_TYPE, cover.mime)
-            .header(CACHE_CONTROL, "max-age=31536000, immutable")
-            // The full lyrics view reads a small copy's pixels to blur it (lyrics.js).
-            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(cover.data),
-        None => Response::builder().status(404).body(Vec::new()),
-    };
-    response.expect("static response parts are valid")
-}
-
 /// App state for tests: `library` loaded as scan `generation`, from its root,
 /// and no sound output.
 #[cfg(test)]
@@ -693,6 +677,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         library_generation: AtomicU64::new(generation),
         scanning: AtomicBool::new(false),
         scan_generation: AtomicU64::new(generation),
+        pending_choice: Mutex::new(None),
         settings: Mutex::new(Settings::default()),
         settings_dirty: AtomicBool::new(false),
         audio_error: None,
@@ -1017,29 +1002,13 @@ mod tests {
     }
 
     #[test]
-    fn cover_response_codes() {
+    fn a_songs_cover_is_found_by_its_id() {
         let dir = tempfile::tempdir().unwrap();
         write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
         fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
-        let library = scan(dir.path(), None, |_, _| {});
-
-        assert_eq!(cover_response(&library, "/999").status(), 404);
-        assert_eq!(cover_response(&library, "/abc").status(), 404);
-        let response = cover_response(&library, "/0");
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["content-type"], "image/png");
-        assert_eq!(response.body(), &solid_png(4, [1, 2, 3]));
-    }
-
-    #[test]
-    fn the_page_may_read_a_covers_pixels() {
-        // The full lyrics view blurs a small copy of the cover itself (lyrics.js),
-        // which a canvas may only read when the cover allows it.
-        let dir = tempfile::tempdir().unwrap();
-        write_wav(&dir.path().join("a.wav"), 0.2, 440.0);
-        fs::write(dir.path().join("cover.png"), solid_png(4, [1, 2, 3])).unwrap();
-        let library = scan(dir.path(), None, |_, _| {});
-        assert_eq!(cover_response(&library, "/0").headers()["access-control-allow-origin"], "*");
+        let state = test_state(scan(dir.path(), None, |_, _| {}), 1);
+        assert_eq!(crate::api::library::cover_image(&state, 0), Some(solid_png(4, [1, 2, 3])));
+        assert_eq!(crate::api::library::cover_image(&state, 999), None);
     }
 
     #[test]
@@ -1091,5 +1060,31 @@ mod tests {
         assert_eq!(entry.source, Some(crate::lyrics::Source::Own));
 
         assert_eq!(keep_own_lyrics(&state, id, "  \n ").err().as_deref(), Some("Add some lyrics first"));
+    }
+
+    /// The folders the app has always used (the Tauri app's `app_config_dir` and `app_cache_dir`),
+    /// pinned per system: settings, caches, aliases and lyrics stay where they are.
+    #[test]
+    fn the_apps_folders_are_where_they_always_were() {
+        let id = "com.musicplayer.desktop";
+        let paths = Paths::for_identifier(id).expect("this system has config and cache folders");
+        let home = dirs::home_dir().expect("a home folder");
+        #[cfg(target_os = "linux")]
+        let (config, cache) = {
+            let xdg = |var: &str, default: PathBuf| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(default);
+            (xdg("XDG_CONFIG_HOME", home.join(".config")), xdg("XDG_CACHE_HOME", home.join(".cache")))
+        };
+        #[cfg(target_os = "macos")]
+        let (config, cache) = (home.join("Library/Application Support"), home.join("Library/Caches"));
+        #[cfg(windows)]
+        let (config, cache) = {
+            let _ = &home;
+            (PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA")), PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")))
+        };
+        assert_eq!(paths.config_dir, config.join(id));
+        assert_eq!(paths.cache_dir, cache.join(id));
+        assert_eq!(paths.settings_file, config.join(id).join("settings.json"));
+        assert_eq!(paths.aliases_file, config.join(id).join("aliases.json"));
+        assert_eq!(paths.cache_file, cache.join(id).join("library-cache.json"));
     }
 }

@@ -45,6 +45,23 @@ impl Tab {
             Tab::Playlists => "Playlists",
         }
     }
+
+    /// The tab as the settings keep it.
+    pub fn setting(self) -> music_backend::settings::LibraryTab {
+        use music_backend::settings::LibraryTab;
+        match self {
+            Tab::Songs => LibraryTab::Songs,
+            Tab::Albums => LibraryTab::Albums,
+            Tab::Artists => LibraryTab::Artists,
+            Tab::Genres => LibraryTab::Genres,
+            Tab::Playlists => LibraryTab::Playlists,
+        }
+    }
+
+    /// The tab the settings keep.
+    pub fn from_setting(tab: music_backend::settings::LibraryTab) -> Tab {
+        Tab::ALL.into_iter().find(|t| t.setting() == tab).unwrap_or(Tab::Songs)
+    }
 }
 
 /// One group as a browse tab shows it: its name, the line under it and its picture.
@@ -129,6 +146,18 @@ impl Model {
 pub fn nudge_plan(positions: &[usize], delta: isize, count: usize) -> Option<(usize, Vec<u64>)> {
     use music_backend::view::playlists::{keeps_order, nudge_target};
     let to = nudge_target(positions, delta, count)?;
+    (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
+}
+
+/// Dropping the rows at `positions` (ascending) into `gap`: the `to` of move_in_playlist and the
+/// moved rows' keys at their new places, or None when they'd stay where they are (tracklist.js
+/// onMove: playlists.js moveTarget, keepsOrder).
+pub fn drop_plan(positions: &[usize], gap: usize) -> Option<(usize, Vec<u64>)> {
+    use music_backend::view::playlists::{keeps_order, move_target};
+    if positions.is_empty() {
+        return None;
+    }
+    let to = move_target(positions, gap);
     (!keeps_order(positions, to)).then(|| (to, (0..positions.len()).map(|i| (to + i) as u64).collect()))
 }
 
@@ -439,6 +468,21 @@ impl Model {
         self.page.as_mut()
     }
 
+    /// Show the song `id` in the Songs list (main.js onReveal): selected alone, a search that
+    /// hides it cleared. Gives its row, to bring into view; None when it isn't in the library.
+    pub fn reveal(&mut self, id: TrackId) -> Option<usize> {
+        let row_of = |list: &SongList<ShownTrack>| (0..list.visible().len()).find(|&r| list.row(r).is_some_and(|s| s.track.id == id));
+        let row = match row_of(&self.songs) {
+            Some(row) => row,
+            None => {
+                self.search(Tab::Songs, "");
+                row_of(&self.songs)?
+            }
+        };
+        self.songs.select_keys(&[id as u64]);
+        Some(row)
+    }
+
     /// A tab was chosen (even the one already chosen): its page closes and the search is
     /// cleared (main.js setTab).
     pub fn choose_tab(&mut self) {
@@ -626,6 +670,11 @@ impl Model {
     /// The songs as in their files.
     pub fn tracks(&self) -> &[music_backend::backend::TrackDto] {
         &self.tracks
+    }
+
+    /// The music folder's whole path, if one is chosen.
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
     }
 
     /// The scanning flag (Edit… is off while a scan runs).
@@ -830,8 +879,23 @@ impl Model {
         if self.filtered() { format!("{} of {total}", format_number(self.visible().len())) } else { total }
     }
 
-    /// What the Songs list says instead of rows, if anything (main.js renderEmpty).
-    pub fn empty(&self) -> Option<Empty> {
+    /// The songs whose covers the full lyrics view tries for `id`, first first: its own, then up
+    /// to three more of its album, by the files' tags (main.js coverIdsFor).
+    pub fn cover_ids_for(&self, id: TrackId) -> Vec<TrackId> {
+        use music_backend::view::groups::{Plain, album_key_of};
+        let Some(track) = self.by_id.get(&id).map(|&i| &self.songs.rows()[i].track) else { return vec![id] };
+        if track.album.as_deref().is_none_or(|album| album.trim().is_empty()) {
+            return vec![id];
+        }
+        let album = album_key_of(track, &Plain);
+        let others = self.tracks.iter().filter(|t| t.id != id && album_key_of(t, &Plain) == album).take(3);
+        std::iter::once(id).chain(others.map(|t| t.id)).collect()
+    }
+
+    /// What the library says instead of its list on `tab` (`page`: a page is open), if anything
+    /// (main.js renderEmpty: #empty lies over every tab and page). No folder, a scan of a folder
+    /// with no songs yet, no music in it; and on the Songs list, a search that matches nothing.
+    pub fn empty(&self, tab: Tab, page: bool) -> Option<Empty> {
         const FORMATS: &str = "MP3, FLAC, WAV, OGG and M4A";
         let empty = |title: &str, text: String, action: Option<&str>| Some(Empty { title: title.into(), text, action: action.map(Into::into) });
         if !self.loaded {
@@ -843,11 +907,21 @@ impl Model {
         } else if self.shown().is_empty() {
             let folder = self.root_name.as_deref().unwrap_or_default();
             empty("No music in this folder", format!("Music Player looks for {FORMATS} files in {folder} and its subfolders."), Some("Choose another folder"))
-        } else if self.visible().is_empty() && self.filtered() {
+        } else if tab == Tab::Songs && !page && self.visible().is_empty() && self.filtered() {
             empty("No matches", format!("Nothing in your library matches “{}”.", self.query().trim()), Some("Clear search"))
         } else {
             None
         }
+    }
+
+    /// The now-playing panel's title, artist and album for `current` (player.js np-*). Nothing
+    /// playing: no title (each look says so its own way) and how to play a song in the artist's
+    /// place.
+    pub fn panel_names(&self, current: Option<TrackId>) -> (String, String, String) {
+        let song = current.and_then(|id| self.track(id));
+        song.map_or((String::new(), "Double-click a song to play it.".into(), String::new()), |s| {
+            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
+        })
     }
 
     /// The player bar's words for `current` (the playing song), or the reason nothing can play.
@@ -863,6 +937,14 @@ impl Model {
     /// A song as shown, by its id.
     pub fn track(&self, id: TrackId) -> Option<&ShownTrack> {
         self.by_id.get(&id).map(|&i| &self.songs.rows()[i])
+    }
+}
+
+/// The folder button's tooltip: the folder's whole path and what a click does (main.js setLibrary).
+pub fn folder_tip(root: Option<&str>) -> String {
+    match root {
+        Some(root) => format!("{root}\nClick to choose another folder"),
+        None => "Choose your music folder".into(),
     }
 }
 
@@ -1010,25 +1092,105 @@ mod tests {
     fn empty_states_for_no_folder_an_empty_folder_and_no_matches() {
         let formats = "MP3, FLAC, WAV, OGG and M4A";
         let mut none = Model::new();
-        assert_eq!(none.empty(), None, "nothing before the library arrives");
+        assert_eq!(none.empty(Tab::Songs, false), None, "nothing before the library arrives");
         none.set_library(LibraryDto { root: None, root_name: None, ..library(vec![]) });
         assert_eq!(
-            none.empty(),
+            none.empty(Tab::Songs, false),
             Some(Empty { title: "Choose your music folder".into(), text: format!("Music Player plays {formats} files from a folder on this computer."), action: Some("Choose folder".into()) })
         );
         let empty = model(vec![]);
         assert_eq!(
-            empty.empty(),
+            empty.empty(Tab::Songs, false),
             Some(Empty { title: "No music in this folder".into(), text: format!("Music Player looks for {formats} files in music and its subfolders."), action: Some("Choose another folder".into()) })
         );
         let mut scanning = Model::new();
         scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
-        assert_eq!(scanning.empty().unwrap().title, "Scanning your music");
+        assert_eq!(scanning.empty(Tab::Songs, false).unwrap().title, "Scanning your music");
         let mut m = three();
         m.set_query("zzz");
-        assert_eq!(m.empty(), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
+        assert_eq!(m.empty(Tab::Songs, false), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
         m.set_query("rain");
-        assert_eq!(m.empty(), None);
+        assert_eq!(m.empty(Tab::Songs, false), None);
+    }
+
+    #[test]
+    fn the_librarys_empty_states_cover_every_tab_and_page() {
+        // main.js renderEmpty: #empty lies over the whole library, whichever tab or page shows.
+        let mut none = Model::new();
+        none.set_library(LibraryDto { root: None, root_name: None, ..library(vec![]) });
+        let empty = model(vec![]);
+        let mut scanning = Model::new();
+        scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
+        for tab in Tab::ALL {
+            for page in [false, true] {
+                assert_eq!(none.empty(tab, page).unwrap().title, "Choose your music folder", "{tab:?} {page}");
+                assert_eq!(empty.empty(tab, page).unwrap().title, "No music in this folder", "{tab:?} {page}");
+                assert_eq!(scanning.empty(tab, page).unwrap().title, "Scanning your music", "{tab:?} {page}");
+            }
+        }
+        // A library with music: the tabs show their own lists (or say they're empty themselves).
+        let mut m = three();
+        for tab in Tab::ALL {
+            assert_eq!(m.empty(tab, false), None, "{tab:?}");
+        }
+        // No matches is the Songs list's own, not a page's or another tab's.
+        m.set_query("zzz");
+        assert_eq!(m.empty(Tab::Songs, true), None, "a page's search");
+        assert_eq!(m.empty(Tab::Albums, false), None);
+        assert_eq!(m.empty(Tab::Songs, false).unwrap().title, "No matches");
+        // A scan with songs already in: they show meanwhile.
+        let mut rescanning = three();
+        rescanning.set_scan(1, 3);
+        assert_eq!(rescanning.empty(Tab::Albums, false), None);
+    }
+
+    #[test]
+    fn the_folder_buttons_tooltip_names_the_folder() {
+        // main.js setLibrary: the folder's whole path, then what a click does.
+        assert_eq!(folder_tip(None), "Choose your music folder");
+        assert_eq!(folder_tip(Some("/home/ada/Music")), "/home/ada/Music\nClick to choose another folder");
+    }
+
+    fn on_album(id: TrackId, album: Option<&str>, album_artist: Option<&str>, artist: Option<&str>) -> TrackDto {
+        TrackDto { album: album.map(Into::into), album_artist: album_artist.map(Into::into), ..track(id, &format!("song {id}"), artist) }
+    }
+
+    #[test]
+    fn a_songs_cover_can_stand_in_for_another_on_its_album() {
+        // main.js coverIdsFor: the song, then up to three more of its album (by its tags: the
+        // album and its album artist, else artist), in library order.
+        let m = model(vec![
+            on_album(0, Some("Dawn"), None, Some("Aimer")),
+            on_album(1, Some("Dawn"), None, Some("Aimer")),
+            on_album(2, Some("Dawn"), Some("Aimer"), Some("Aimer feat. X")),
+            on_album(3, Some("Dawn"), None, Some("Someone else")),
+            on_album(4, Some("dawn"), None, Some("aimer")),
+            on_album(5, Some("Dawn"), None, Some("Aimer")),
+            on_album(6, None, None, Some("Aimer")),
+            on_album(7, Some("  "), None, Some("Aimer")),
+        ]);
+        assert_eq!(m.cover_ids_for(1), vec![1, 0, 2, 4], "at most three more; another artist's Dawn isn't this album");
+        assert_eq!(m.cover_ids_for(3), vec![3], "nothing else on that album");
+        assert_eq!(m.cover_ids_for(6), vec![6], "no album: its own cover only");
+        assert_eq!(m.cover_ids_for(7), vec![7], "a blank album is no album");
+        assert_eq!(m.cover_ids_for(99), vec![99], "a song not in the library");
+    }
+
+    #[test]
+    fn the_panel_says_how_to_play_a_song_while_nothing_plays() {
+        // player.js: np-title "Nothing playing" (each look says it its way), np-artist this.
+        let m = three();
+        assert_eq!(m.panel_names(None), (String::new(), "Double-click a song to play it.".into(), String::new()));
+        assert_eq!(m.panel_names(Some(99)), (String::new(), "Double-click a song to play it.".into(), String::new()), "a song not in the library");
+        assert_eq!(m.panel_names(Some(0)), ("Rain".into(), "Yorushika".into(), String::new()));
+        assert_eq!(m.panel_names(Some(2)).1, "Unknown artist");
+    }
+
+    #[test]
+    fn every_tab_is_kept_in_the_settings_as_itself() {
+        for tab in Tab::ALL {
+            assert_eq!(Tab::from_setting(tab.setting()), tab);
+        }
     }
 
     #[test]
@@ -1164,6 +1326,22 @@ mod tests {
         assert!(!m.page_open());
         assert_eq!(m.search_text(Tab::Songs), "");
         assert_eq!(m.search_text(Tab::Albums), "");
+    }
+
+    #[test]
+    fn the_playing_song_is_shown_in_the_list() {
+        // main.js onReveal: the song selected alone and in view; a search that hides it is cleared.
+        let mut m = albums_library();
+        m.songs().click_row(0, false, false);
+        m.songs().click_row(1, true, false);
+        let row = m.reveal(2).expect("Lemon is in the list");
+        assert_eq!(m.songs().selected_ids(), vec![2]);
+        assert_eq!(m.songs().row(row).map(|s| s.track.id), Some(2));
+        m.search(Tab::Songs, "rain");
+        let row = m.reveal(2).expect("the search is cleared to show it");
+        assert_eq!(m.search_text(Tab::Songs), "");
+        assert_eq!(m.songs().row(row).map(|s| s.track.id), Some(2));
+        assert_eq!(m.reveal(99), None, "not in the library");
     }
 
     #[test]
@@ -1326,6 +1504,12 @@ mod tests {
         assert_eq!(nudge_plan(&[1, 2], -1, 5), Some((0, vec![0, 1])));
         assert_eq!(nudge_plan(&[0], -1, 5), None, "the top");
         assert_eq!(nudge_plan(&[3, 4], 1, 5), None, "the bottom");
+        // Dragging (playlists.js moveTarget, keepsOrder): rows 1 and 3 dropped at gap 5.
+        assert_eq!(drop_plan(&[1, 3], 5), Some((3, vec![3, 4])));
+        assert_eq!(drop_plan(&[3, 4], 0), Some((0, vec![0, 1])));
+        assert_eq!(drop_plan(&[1, 2], 2), None, "dropped where they are");
+        assert_eq!(drop_plan(&[1, 2], 3), None, "just under themselves: the same place");
+        assert_eq!(drop_plan(&[], 2), None);
         assert_eq!(nudge_plan(&[], 1, 5), None);
     }
 
