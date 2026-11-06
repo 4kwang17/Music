@@ -87,6 +87,10 @@ pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
     if a.look == Look::Neon {
         t.row_height = crate::looks::neon::ROW;
     }
+    // Blue Archive's songs are task cards (bluearchive.css .tl-scroll --row-height: 72px).
+    if a.look == Look::Bluearchive {
+        t.row_height = crate::looks::bluearchive::ROW;
+    }
     t.radius_dialog = match a.look {
         Look::Material => 28.0,
         Look::Glass => 16.0,
