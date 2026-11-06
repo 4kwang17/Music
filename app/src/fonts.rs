@@ -232,10 +232,11 @@ pub fn bold() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
 
-/// The font of a card's title: the UI font at 600 (.card-title), Neon's and Vinyl's record font.
+/// The font of a card's title: the UI font at 600 (.card-title), Neon's, Vinyl's and Blue
+/// Archive's record font (Blue Archive's at 700).
 pub fn card_title(look: music_backend::settings::Look) -> FontFamily {
     use music_backend::settings::Look;
-    if matches!(look, Look::Neon | Look::Vinyl) { record() } else { bold() }
+    if matches!(look, Look::Neon | Look::Vinyl | Look::Bluearchive) { record() } else { bold() }
 }
 
 /// Whether `look`'s numbers are in its UI font (`--font-numbers: var(--font-ui)`). The CSS
@@ -282,7 +283,8 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
         let own = pick(db, list, weight).map(|f| add(f, role.to_string()));
         own.or_else(|| ui_name.clone()).into_iter().chain(cjk_names.iter().cloned()).collect()
     };
-    let record = faces(RECORD, lists.record, 600);
+    // Blue Archive's titles are 700 (bluearchive.css .page-title, .np-title, .card-title, …).
+    let record = faces(RECORD, lists.record, if look == music_backend::settings::Look::Bluearchive { 700 } else { 600 });
     let numbers = if numbers_are_the_ui_font(look) {
         // egui's monospace font first: digits of one width (see numbers_are_the_ui_font).
         let mono = definitions.families.get(&FontFamily::Monospace).and_then(|list| list.first().cloned());
@@ -395,6 +397,7 @@ mod tests {
         assert_eq!(card_title(Look::Vinyl), record(), "vinyl.css: .card-title in the record font");
         assert_eq!(card_title(Look::Material), bold());
         assert_eq!(card_title(Look::Neon), record());
+        assert_eq!(card_title(Look::Bluearchive), record(), "bluearchive.css: .card-title in the record font at 700");
         // Where --font-numbers is the UI font, times keep a font whose digits are all one width.
         assert!(numbers_are_the_ui_font(Look::Material));
         assert!(numbers_are_the_ui_font(Look::Vinyl));

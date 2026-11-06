@@ -386,6 +386,498 @@ pub fn inside_bubble(b: &Bubble, p: Pos2) -> bool {
     !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
 }
 
+// ---- Painting ----
+
+pub fn is_bluearchive(t: &Tokens) -> bool {
+    t.look == music_backend::settings::Look::Bluearchive
+}
+
+/// `color` at `alpha` (CSS `color-mix(in srgb, color a%, transparent)`).
+fn faded(color: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0).round() as u8)
+}
+
+/// A box shadow under `rect` with corners `radius` round.
+pub fn paint_shade(painter: &egui::Painter, rect: Rect, radius: f32, s: Shade) {
+    let shadow = egui::epaint::Shadow { offset: [0, s.y.round() as i8], blur: s.blur.round() as u8, spread: 0, color: s.color };
+    painter.add(shadow.as_shape(rect, radius));
+}
+
+/// A picture's shadow in Blue Archive (.card-picture, .np-cover, .page-cover); nothing elsewhere.
+pub fn picture_shade(painter: &egui::Painter, t: &Tokens, rect: Rect, radius: f32) {
+    if is_bluearchive(t) {
+        paint_shade(painter, rect, radius, colors(t).picture_shade);
+    }
+}
+
+/// A convex outline filled.
+fn fill(painter: &egui::Painter, points: impl Into<Vec<Pos2>>, color: Color32) {
+    painter.add(egui::Shape::convex_polygon(points.into(), color, egui::Stroke::NONE));
+}
+
+/// The cloud's picture, made once for day or night and kept (400 pixels across: the biggest
+/// cloud, 300 points, at 1.33).
+fn cloud_texture(ctx: &egui::Context, c: &Colors) -> egui::TextureHandle {
+    let id = egui::Id::unique(("bluearchive-cloud", c.cloud_opacity.to_bits()));
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    const WIDTH: usize = 400;
+    let pixels = cloud_pixels(WIDTH, c.cloud_opacity).into_iter().map(|a| Color32::from_white_alpha((a * 255.0).round() as u8)).collect();
+    let image = egui::ColorImage::new([WIDTH, WIDTH * 2 / 5], pixels);
+    let texture = ctx.load_texture("bluearchive-cloud", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// The sky over `area` (body: --sky, top to bottom) and the five clouds where the CSS puts them.
+pub fn paint_sky(ui: &egui::Ui, area: Rect, c: &Colors) {
+    crate::looks::studio::gradient(ui.painter(), area, &c.sky, true);
+    let texture = cloud_texture(ui.ctx(), c);
+    let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    for cloud in clouds(area) {
+        ui.painter().image(texture.id(), cloud, uv, c.cloud);
+    }
+}
+
+/// The header's diagonal stripes, fading in from 30 % of its width, as one mesh.
+pub fn paint_stripes(painter: &egui::Painter, bar: Rect, c: &Colors) {
+    let painter = painter.with_clip_rect(bar.intersect(painter.clip_rect()));
+    let mut mesh = egui::Mesh::default();
+    let at = |p: Pos2| faded(c.stripe, c.stripe.a() as f32 / 255.0 * stripe_mask(bar, p.x));
+    for band in stripe_bands(bar) {
+        if band.iter().all(|p| p.x <= bar.left() + 0.3 * bar.width()) {
+            continue;
+        }
+        let i = mesh.vertices.len() as u32;
+        for p in band {
+            mesh.colored_vertex(p, Color32::from_rgba_unmultiplied(c.stripe.r(), c.stripe.g(), c.stripe.b(), at(p).a()));
+        }
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i, i + 2, i + 3);
+    }
+    painter.add(mesh);
+}
+
+/// The blue triangle in a panel's top left corner (::after: 14 points of the accent, its corner
+/// as round as the panel's).
+pub fn paint_corner(painter: &egui::Painter, rect: Rect, radius: f32, accent: Color32) {
+    let r = radius.min(14.0);
+    let mut points = vec![pos2(rect.left(), rect.top() + 14.0)];
+    points.extend((0..=6).map(|i| {
+        let angle = std::f32::consts::PI * (1.0 + 0.5 * i as f32 / 6.0);
+        pos2(rect.left() + r + r * angle.cos(), rect.top() + r + r * angle.sin())
+    }));
+    points.push(pos2(rect.left() + 14.0, rect.top()));
+    fill(painter, points, accent);
+}
+
+/// A see-through white panel (.library, .panel): its shadow, the pane, 8 round (its corner is
+/// drawn over what's in it, with [`paint_corner`]).
+pub fn paint_pane(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors) {
+    paint_shade(painter, rect, t.radius_dialog, c.panel_shade);
+    painter.rect_filled(rect, t.radius_dialog, c.pane);
+}
+
+/// The halo under the chosen tab: its yellow border.
+pub fn paint_halo(painter: &egui::Painter, tab: Rect) {
+    painter.add(egui::Shape::line(halo_arc(tab), egui::Stroke::new(2.0, HALO)));
+}
+
+/// The tabs' leaning layer (-14°, 4 round) in `fill` with `shade` under it.
+fn paint_layer(painter: &egui::Painter, rect: Rect, fill_color: Color32, shade: Option<Shade>) {
+    if let Some(s) = shade {
+        let mut mesh = crate::looks::neon::glow_mesh(rect.translate(vec2(0.0, s.y)), 4.0, crate::looks::neon::Glow { blur: s.blur, color: s.color }, true);
+        for v in &mut mesh.vertices {
+            v.pos = skew(rect, -14.0, v.pos);
+        }
+        painter.add(mesh);
+    }
+    fill(painter, skewed(rect, 4.0, -14.0), fill_color);
+}
+
+/// A tab in the column (.tabs [role=tab], wide): 44 tall, its name 22 in at 600 on the leaning
+/// layer (the pane, the surface hovered, the accent chosen, in the on-accent colour), the halo
+/// under the chosen one. Only the layer answers.
+pub fn column_tab(ui: &mut egui::Ui, t: &Tokens, c: &Colors, rect: Rect, label: &str, selected: bool, index: usize) -> egui::Response {
+    let mut response = ui.interact(rect.expand2(vec2(6.0, 0.0)), ui.scope_id().with(("ba-column-tab", index)), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| inside_skewed(rect, 4.0, -14.0, p));
+    let hovered = response.hovered();
+    let layer = if selected {
+        t.accent
+    } else if hovered {
+        t.surface
+    } else {
+        c.pane
+    };
+    paint_layer(ui.painter(), rect, layer, Some(c.card_shade));
+    let ink = if selected { t.on_accent } else if hovered { t.text } else { t.muted };
+    let galley = crate::looks::neon::line(ui.painter(), label, egui::FontId::new(14.0, crate::fonts::bold()), 0.0, false, rect.width() - 38.0);
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    if selected {
+        paint_halo(ui.painter(), rect);
+    }
+    response
+}
+
+/// The words of a tab in the header and its width (.tabs [role=tab]: padded 0 12; the chosen
+/// one at 600).
+pub fn header_tab_galley(painter: &egui::Painter, label: &str, selected: bool) -> std::sync::Arc<egui::Galley> {
+    let family = if selected { crate::fonts::bold() } else { egui::FontFamily::Proportional };
+    painter.layout_no_wrap(label.to_string(), egui::FontId::new(14.0, family), Color32::PLACEHOLDER)
+}
+
+/// A tab in the header (narrow): 32 tall, the chosen one on the surface's leaning layer with
+/// its shadow and the halo under it, in the text colour; the others muted (the text colour
+/// hovered). Only the layer answers.
+pub fn header_tab(ui: &mut egui::Ui, t: &Tokens, c: &Colors, label: &str, selected: bool) -> egui::Response {
+    let galley = header_tab_galley(ui.painter(), label, selected);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 32.0), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| inside_skewed(rect, 4.0, -14.0, p));
+    if selected {
+        paint_layer(ui.painter(), rect, t.surface, Some(c.tab_shade));
+        paint_halo(ui.painter(), rect);
+    }
+    let ink = if selected || response.hovered() { t.text } else { t.muted };
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    response
+}
+
+/// A slanted button (.button-primary, .button-secondary: the parallelogram 8 in, padded 18
+/// across) filled with `fill` (brighter hovered: 1.06 the accent, 1.08 the raised). Only the
+/// slant answers.
+pub fn slant_button(ui: &mut egui::Ui, t: &Tokens, button: egui::Button, fill_color: Color32, enabled: bool) -> egui::Response {
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let mut response = ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = 18.0;
+        ui.add_enabled(enabled, button.fill(Color32::TRANSPARENT).corner_radius(0.0))
+    }).inner;
+    let rect = response.rect;
+    crate::looks::future::trim(&mut response, |p| inside_slant(rect, 8.0, 8.0, p));
+    let color = if !enabled {
+        fill_color.gamma_multiply(ui.visuals().disabled_alpha())
+    } else if response.hovered() {
+        let k = if fill_color == t.accent { 1.06 } else { 1.08 };
+        let up = |c: u8| (c as f32 * k).round().min(255.0) as u8;
+        Color32::from_rgba_premultiplied(up(fill_color.r()), up(fill_color.g()), up(fill_color.b()), fill_color.a())
+    } else {
+        fill_color
+    };
+    ui.painter().set(slot, egui::Shape::convex_polygon(slant(rect, 8.0, 8.0).to_vec(), color, egui::Stroke::NONE));
+    response
+}
+
+/// --note: a beamed pair of notes in `color` filling `rect` (its 12 × 12 viewBox).
+pub fn paint_note(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let k = rect.width() / 12.0;
+    let at = |x: f32, y: f32| rect.min + vec2(x * k, y * k);
+    fill(painter, vec![at(4.0, 1.5), at(11.0, 0.0), at(11.0, 2.17), at(4.0, 3.33)], color);
+    painter.rect_filled(Rect::from_min_max(at(4.0, 1.5), at(5.4, 9.2)), 0.0, color);
+    painter.rect_filled(Rect::from_min_max(at(9.6, 0.3), at(11.0, 8.2)), 0.0, color);
+    painter.circle_filled(at(9.0, 8.21), 2.0 * k, color);
+    painter.circle_filled(at(3.4, 9.21), 2.0 * k, color);
+}
+
+/// The status as a stat chip (.library-status: the note 13 in, the words 30 in at 600 in the
+/// text colour, padded 5 16, on the pane, slanted 8). Its size round `galley`.
+pub fn chip_size(galley: &egui::Galley) -> egui::Vec2 {
+    vec2(30.0 + galley.size().x + 16.0, 5.0 + 12.5 * 1.45 + 5.0)
+}
+
+pub fn paint_chip(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors, galley: std::sync::Arc<egui::Galley>) {
+    fill(painter, slant(rect, 8.0, 8.0).to_vec(), c.pane);
+    paint_note(painter, Rect::from_min_size(pos2(rect.left() + 13.0, rect.center().y - 6.0), vec2(12.0, 12.0)), c.note);
+    painter.galley_with_override_text_color(pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
+}
+
+/// Play (.play-button: round, 42 across, the text colour, the surface's mark) with its halo: a
+/// 3-point ring of the yellow and a soft glow of it at 55 %; 4 % bigger hovered. The button and
+/// its ring answer.
+pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool) -> bool {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let center = rect.center();
+    crate::looks::future::trim(&mut response, |p| p.distance(center) <= 24.0);
+    let scale = if response.hovered() { 1.04 } else { 1.0 };
+    let radius = 21.0 * scale;
+    let painter = ui.painter();
+    let disc = Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    crate::looks::neon::paint_glow(painter, disc, radius, crate::looks::neon::Glow { blur: 12.0 * scale, color: faded(HALO, 0.55) }, true);
+    painter.circle_filled(center, radius + 3.0 * scale, HALO);
+    painter.circle_filled(center, radius, t.text);
+    let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
+    crate::ui::icons::paint(painter, icon, Rect::from_center_size(center, vec2(22.0, 22.0)), t.surface);
+    let clicked = response.clicked();
+    if response.hovered() {
+        response.on_hover_text(if playing { "Pause" } else { "Play" });
+    }
+    clicked
+}
+
+/// The horizon across the top of the bottom menu (.horizon): a 3-point line (5 hovered), the
+/// played part showing --horizon (light blue to the accent across the whole line), the rest the
+/// line colour; the white thumb with its ring of the accent on hover. `share`: how far (`None`:
+/// nothing to play, a plain line).
+pub fn paint_horizon(ui: &egui::Ui, response: &egui::Response, t: &Tokens, c: &Colors, share: Option<f32>) {
+    let rect = response.rect;
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    let hot = response.hovered() || response.dragged();
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), if hot { 5.0 } else { 3.0 }));
+    let x = crate::looks::neon::thumb_x(rect, 6.5, share);
+    let along = |x: f32| crate::theme::mix(t.accent, ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0), c.horizon_from);
+    let mut mesh = egui::Mesh::default();
+    for (p, color) in [(track.left_top(), along(track.left())), (pos2(x, track.top()), along(x)), (pos2(x, track.bottom()), along(x)), (track.left_bottom(), along(track.left()))] {
+        mesh.colored_vertex(p, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+    painter.rect_filled(track.with_min_x(x), 0.0, t.line);
+    if hot {
+        let at = pos2(x, track.center().y);
+        painter.circle_filled(at, 6.5 + 3.0, c.thumb_ring);
+        painter.circle_filled(at, 6.5, c.thumb);
+    }
+}
+
+/// A slanted segment of the bottom menu (.player-track, .player-controls, .player-volume: the
+/// pane, slanted 14).
+pub fn paint_segment(painter: &egui::Painter, rect: Rect, color: Color32) {
+    fill(painter, slant(rect, 14.0, 14.0).to_vec(), color);
+}
+
+/// What a task card shows.
+pub struct Task<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub genre: &'a str,
+    pub time: &'a str,
+    pub cover: Option<&'a egui::TextureHandle>,
+    pub playing: bool,
+    pub selected: bool,
+    pub hovered: bool,
+    pub found: bool,
+    /// How far the playing song is (0–1).
+    pub progress: f32,
+    /// ▶ is hovered.
+    pub go_hovered: bool,
+}
+
+/// The genre chip's words (11.5 points at 600), cut at the chip's widest.
+pub fn genre_galley(painter: &egui::Painter, genre: &str) -> Option<std::sync::Arc<egui::Galley>> {
+    (!genre.is_empty()).then(|| crate::looks::neon::line(painter, genre, egui::FontId::new(11.5, crate::fonts::bold()), 0.0, false, 120.0))
+}
+
+/// A song as a task card (bluearchive.css .row) in its row `row`: the card with its shadow, the
+/// playing one's still bars, its title bold (the accent while playing), the artist · album
+/// under it, the genre chip, the cover (else the note on a tile), the length and the yellow ▶;
+/// the playing card with a blue edge at its left and a gauge along its bottom. A song not found
+/// is raised, muted, its title in italics, without ▶.
+pub fn paint_card(painter: &egui::Painter, row: Rect, t: &Tokens, c: &Colors, task: &Task) {
+    let genre = genre_galley(painter, if task.found { task.genre } else { "" });
+    let k = card(row, genre.as_ref().map_or(0.0, |g| chip_width(g.size().x)));
+    let rect = k.card;
+    if task.found {
+        paint_shade(painter, rect, t.radius, c.card_shade);
+    }
+    painter.rect_filled(rect, t.radius, card_fill(t, task.selected, task.hovered, !task.found));
+    if task.playing {
+        // The inset 4-point edge and the gauge, inside the card's rounded corners.
+        painter.with_clip_rect(rect.with_max_x(rect.left() + 4.0).intersect(painter.clip_rect())).rect_filled(rect, t.radius, t.accent);
+        let gauge = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), pos2(rect.left() + rect.width() * task.progress.clamp(0.0, 1.0), rect.bottom()));
+        painter.with_clip_rect(gauge.intersect(painter.clip_rect())).rect_filled(rect, t.radius, t.accent);
+        crate::looks::studio::paint_bars(painter, k.mark.center(), t.accent);
+    }
+    let words = painter.with_clip_rect(Rect::from_x_y_ranges(k.text, rect.y_range()).intersect(painter.clip_rect()));
+    let (title_family, title_color) = match (task.found, task.playing) {
+        (false, _) => (crate::fonts::record(), t.muted),
+        (true, true) => (crate::fonts::bold(), t.accent),
+        (true, false) => (crate::fonts::record(), t.text),
+    };
+    let title = crate::looks::neon::line(painter, task.title, egui::FontId::new(14.0, title_family), 0.0, !task.found, k.text.span());
+    words.galley_with_override_text_color(pos2(k.text.min, k.lines[0].center() - title.size().y / 2.0), title, title_color);
+    let font = egui::FontId::new(12.5, egui::FontFamily::Proportional);
+    let artist_width = if task.artist.is_empty() { 0.0 } else { painter.layout_no_wrap(task.artist.to_string(), font.clone(), Color32::PLACEHOLDER).size().x };
+    let (artist, album) = second_line(k.text, artist_width, !task.artist.is_empty());
+    let middle = k.lines[1].center();
+    if !task.artist.is_empty() {
+        let galley = crate::looks::neon::line(painter, task.artist, font.clone(), 0.0, false, artist.span());
+        words.galley_with_override_text_color(pos2(artist.min, middle - galley.size().y / 2.0), galley, t.muted);
+    }
+    let album_text = if !task.found { "Not found" } else { task.album };
+    if !album_text.is_empty() && album.span() > 0.0 {
+        let text = if task.artist.is_empty() { album_text.to_string() } else { format!("· {album_text}") };
+        let galley = crate::looks::neon::line(painter, &text, font, 0.0, false, album.span());
+        words.galley_with_override_text_color(pos2(album.min, middle - galley.size().y / 2.0), galley, t.muted);
+    }
+    if let (Some(chip), Some(galley)) = (k.genre, genre) {
+        fill(painter, slant(chip, 5.0, 5.0).to_vec(), t.raised);
+        painter.galley_with_override_text_color(chip.center() - galley.size() / 2.0, galley, t.text);
+    }
+    match task.cover {
+        Some(texture) => {
+            let uv = crate::app::cover_uv(texture.size_vec2(), k.cover.size());
+            painter.add(egui::epaint::RectShape::filled(k.cover, t.radius_small, Color32::WHITE).with_texture(texture.id(), uv));
+        }
+        None => {
+            painter.rect_filled(k.cover, t.radius_small, t.raised);
+            paint_note(painter, Rect::from_center_size(k.cover.center(), vec2(14.0, 14.0)), c.note);
+        }
+    }
+    let time = crate::looks::neon::line(painter, task.time, egui::FontId::new(14.0, egui::FontFamily::Proportional), 0.0, false, k.time.span());
+    painter.galley_with_override_text_color(pos2(k.time.max - time.size().x, rect.center().y - time.size().y / 2.0), time, t.muted);
+    if task.found {
+        let yellow = if task.go_hovered { Color32::from_rgb(255, 225, 63) } else { HALO };
+        fill(painter, slant(k.go, 7.0, 7.0).to_vec(), yellow);
+        painter.text(k.go.center(), egui::Align2::CENTER_CENTER, "▶", egui::FontId::new(12.0, egui::FontFamily::Proportional), ON_HALO);
+    }
+}
+
+/// The column heads as slanted chips (.tl-head .sort: 24 tall, padded 0 12, 6 apart, 20 in; the
+/// raised colour, the accent sorted with the on-accent colour; the words muted, the text colour
+/// hovered). Each chip and its place across.
+pub fn head_chip(ui: &mut egui::Ui, t: &Tokens, at: Pos2, label: &str, arrow: &str, index: usize) -> (egui::Response, f32) {
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(label.to_string(), egui::FontId::new(12.5, egui::FontFamily::Proportional), Color32::PLACEHOLDER);
+    let marker = (!arrow.is_empty()).then(|| painter.layout_no_wrap(arrow.to_string(), egui::FontId::new(8.0, egui::FontFamily::Proportional), Color32::PLACEHOLDER));
+    let width = 12.0 + galley.size().x + marker.as_ref().map_or(0.0, |m| 4.0 + m.size().x) + 12.0;
+    let rect = Rect::from_min_size(at, vec2(width, 24.0));
+    let mut response = ui.interact(rect, ui.scope_id().with(("ba-head", index)), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| inside_slant(rect, 6.0, 6.0, p));
+    let sorted = marker.is_some();
+    fill(ui.painter(), slant(rect, 6.0, 6.0).to_vec(), if sorted { t.accent } else { t.raised });
+    let ink = if sorted { t.on_accent } else if response.hovered() { t.text } else { t.muted };
+    let y = rect.center().y;
+    let x = rect.left() + 12.0;
+    let after = x + galley.size().x + 4.0;
+    ui.painter().galley_with_override_text_color(pos2(x, y - galley.size().y / 2.0), galley, ink);
+    if let Some(m) = marker {
+        ui.painter().galley_with_override_text_color(pos2(after, y - m.size().y / 2.0), m, ink);
+    }
+    (response, width)
+}
+
+/// A dialog's title as a blue strip (.dialog-title: across the dialog's top, padded 13 24 13 40,
+/// the accent with the on-accent colour, a yellow slash 20 in) in place of its plain title;
+/// `margin`: the dialog's padding (the strip reaches its edges).
+pub fn title_strip(ui: &mut egui::Ui, t: &Tokens, text: &str, margin: egui::Margin) {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::new(22.0, crate::fonts::record()), Color32::PLACEHOLDER);
+    let top = ui.cursor().top() - margin.top as f32;
+    let x = ui.max_rect().x_range();
+    let strip = Rect::from_min_max(pos2(x.min - margin.left as f32, top), pos2(x.max + margin.right as f32, top + 13.0 + 22.0 * 1.2 + 13.0));
+    ui.allocate_space(vec2(x.span(), strip.bottom() - ui.cursor().top()));
+    let r = (t.radius_dialog - 1.0).max(0.0) as u8;
+    ui.painter().rect_filled(strip, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, t.accent);
+    paint_slash(ui.painter(), strip, 20.0, 6.0);
+    let room = strip.right() - 24.0 - (strip.left() + 40.0);
+    let shown = crate::looks::neon::line(ui.painter(), text, egui::FontId::new(22.0, crate::fonts::record()), 0.0, false, room);
+    let _ = galley;
+    ui.painter().galley_with_override_text_color(pos2(strip.left() + 40.0, strip.center().y - shown.size().y / 2.0), shown, t.on_accent);
+    ui.add_space(18.0);
+}
+
+/// The blue triangle in a dialog's top left corner (.dialog::after), over what's in it; in Blue
+/// Archive only. `margin`: the dialog's padding round `ui`'s content.
+pub fn dialog_corner(ui: &egui::Ui, t: &Tokens, margin: egui::Margin) {
+    if is_bluearchive(t) {
+        let rect = ui.min_rect() + margin;
+        paint_corner(ui.painter(), rect, t.radius_dialog - 1.0, t.accent);
+    }
+}
+
+/// The yellow slash on a blue strip or the chosen panel tab: `left` in, `width` wide, the middle
+/// half of its height, leaning 20°.
+pub fn paint_slash(painter: &egui::Painter, strip: Rect, left: f32, width: f32) {
+    let bar = Rect::from_min_size(pos2(strip.left() + left, strip.top() + strip.height() / 4.0), vec2(width, strip.height() / 2.0));
+    fill(painter, [bar.left_top(), bar.right_top(), bar.right_bottom(), bar.left_bottom()].map(|p| skew(bar, -20.0, p)).to_vec(), HALO);
+}
+
+/// A panel tab (.panel-tab: 28 tall, padded 0 10 0 22, 13 points at 600, slanted 8): the chosen
+/// one blue with the on-accent colour and the yellow slash, the others muted (the text colour
+/// hovered). Only the slant answers.
+pub fn panel_tab(ui: &mut egui::Ui, t: &Tokens, label: &str, selected: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::new(13.0, crate::fonts::bold()), Color32::PLACEHOLDER);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(22.0 + galley.size().x + 10.0, 28.0), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| inside_slant(rect, 8.0, 8.0, p));
+    if selected {
+        fill(ui.painter(), slant(rect, 8.0, 8.0).to_vec(), t.accent);
+        paint_slash(ui.painter(), rect, 11.0, 4.0);
+    }
+    let ink = if selected { t.on_accent } else if response.hovered() { t.text } else { t.muted };
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    response
+}
+
+/// The playing title on yellow (.np-title: 700 22 points, padded 2 10 on the yellow, slanted 6,
+/// as wide as its words, at most the panel's), centred; the whole title on hover when cut short.
+pub fn np_title(ui: &mut egui::Ui, title: &str) {
+    let room = (ui.available_width() - 20.0).max(1.0);
+    let galley = crate::looks::neon::line(ui.painter(), title, egui::FontId::new(22.0, crate::fonts::record()), 0.0, false, room);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 22.0 * 1.25 + 4.0), egui::Sense::hover());
+    fill(ui.painter(), slant(rect, 6.0, 6.0).to_vec(), HALO);
+    let elided = galley.elided;
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ON_HALO);
+    if elided {
+        response.on_hover_text(title);
+    }
+}
+
+/// A radio choice in Settings with a green checkmark (accent-color: --check): the chosen one a
+/// ring and a dot of the green. Answers as egui's radio does.
+pub fn radio(ui: &mut egui::Ui, t: &Tokens, checked: bool, label: &str) -> egui::Response {
+    let response = ui.radio(checked, label);
+    if checked {
+        let icon = ui.spacing().icon_width;
+        let (_, big) = ui.spacing().icon_rectangles(response.rect);
+        let center = pos2(response.rect.left() + icon / 2.0, response.rect.center().y);
+        let check = colors(t).check;
+        ui.painter().circle(center, big.width() / 2.0 - 1.0, t.surface, egui::Stroke::new(2.0, check));
+        ui.painter().circle_filled(center, big.width() / 2.0 - 4.0, check);
+    }
+    response
+}
+
+/// The panel's lyrics as chat bubbles (.lyrics-lines.synced .lyric: 14 points, padded 7 14; the
+/// lines' box 24 in, 14 more than the panel's list).
+pub const PANEL_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 14.0, gap: 8.0, bubbles: Some(crate::ui::lyrics::Bubbles { padding: vec2(14.0, 7.0), inset: 14.0, rest: 1.0 }), ..crate::ui::lyrics::PANEL };
+/// The view's (.lv-lines: 700 22 points of the record font, padded 10 18; lines not sung at 94 %).
+pub const VIEW_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 22.0, gap: 8.0, face: crate::ui::lyrics::Face::Record, bubbles: Some(crate::ui::lyrics::Bubbles { padding: vec2(18.0, 10.0), inset: 12.0, rest: 0.94 }), ..crate::ui::lyrics::VIEW };
+
+/// A lyric's bubble: its shape in `fill`.
+pub fn paint_bubble(painter: &egui::Painter, b: &Bubble, fill_color: Color32) {
+    let [tl, tr, br, bl] = b.radii.map(|r| r as u8);
+    painter.rect_filled(b.rect, egui::CornerRadius { nw: tl, ne: tr, se: br, sw: bl }, fill_color);
+    fill(painter, b.tail.to_vec(), fill_color);
+}
+
+/// The MomoTalk strip over the lyrics view (.lv-chathead: padded 14 24, pink; the title at 700,
+/// the artist 10 after it at 13 points) across the top of `pane`. Its height.
+pub fn paint_chathead(ui: &egui::Ui, pane: Rect, radius: f32, title: &str, artist: &str) -> f32 {
+    let height = 14.0 + 14.0 * 1.45 + 14.0;
+    let strip = Rect::from_min_size(pane.min, vec2(pane.width(), height));
+    let r = radius as u8;
+    let painter = ui.painter();
+    painter.rect_filled(strip, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, CHAT);
+    let artist_galley = painter.layout_no_wrap(artist.to_string(), egui::FontId::new(13.0, egui::FontFamily::Proportional), ON_CHAT);
+    let room = (strip.width() - 48.0 - if artist.is_empty() { 0.0 } else { 10.0 + artist_galley.size().x }).max(1.0);
+    let title_galley = crate::looks::neon::line(painter, title, egui::FontId::new(14.0, crate::fonts::bold()), 0.0, false, room);
+    let base = strip.center().y;
+    let at = pos2(strip.left() + 24.0, base - title_galley.size().y / 2.0);
+    let width = title_galley.size().x;
+    crate::looks::dj::whole_on_hover(ui, &title_galley, at, title, "ba-chat-title");
+    painter.galley_with_override_text_color(at, title_galley, ON_CHAT);
+    if !artist.is_empty() {
+        let x = (at.x + width + 10.0).min(strip.right() - 24.0 - artist_galley.size().x);
+        painter.galley(pos2(x, base - artist_galley.size().y / 2.0 + 1.0), artist_galley, ON_CHAT);
+    }
+    height
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,6 +28,7 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         ui.add_space(20.0);
         let side = (ui.available_width() - 64.0).clamp(120.0, 240.0);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+        crate::looks::bluearchive::picture_shade(ui.painter(), t, rect, t.radius_large);
         match cover {
             Some(texture) => {
                 egui::Image::new(texture).corner_radius(t.radius_large).paint_at(ui, rect);
@@ -46,7 +47,13 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         let title = if names.title.is_empty() { "Nothing playing" } else { names.title };
         // Future spaces the title's letters 0.02em (future.css .np-title).
         let spacing = if t.look == music_backend::settings::Look::Future { 0.44 } else { 0.0 };
-        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(22.0).family(crate::fonts::record()).extra_letter_spacing(spacing)).truncate());
+        if crate::looks::bluearchive::is_bluearchive(t) {
+            // Blue Archive: on a slanted yellow plate (bluearchive.css .np-title).
+            crate::looks::bluearchive::np_title(ui, title);
+            ui.add_space(6.0);
+        } else {
+            ui.add(egui::Label::new(RichText::new(title).color(t.text).size(22.0).family(crate::fonts::record()).extra_letter_spacing(spacing)).truncate());
+        }
         if !names.artist.is_empty() {
             ui.add(egui::Label::new(RichText::new(names.artist).color(t.muted)).truncate());
         }
@@ -87,7 +94,18 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
                 }
             }
         }
-        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")].into_iter().filter(|_| !deck) {
+        let slanted = crate::looks::bluearchive::is_bluearchive(t);
+        if slanted {
+            // Blue Archive: slanted, the chosen one blue with a yellow slash, 4 apart (.panel-tab).
+            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
+                if crate::looks::bluearchive::panel_tab(ui, t, label, each == tab).clicked() && each != tab {
+                    out.tab = Some(each);
+                }
+            }
+        }
+        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")].into_iter().filter(|_| !deck && !slanted) {
             let fill = if each == tab { t.container } else { egui::Color32::TRANSPARENT };
             let text: egui::WidgetText = if booklet {
                 let color = if each == tab { t.text } else { t.muted };
@@ -103,7 +121,15 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
         if tab == PanelTab::Lyrics {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
-                if icons::button(ui, Icon::Expand, 30.0, t.muted, egui::Color32::TRANSPARENT, "Full-window lyrics (L)").clicked() {
+                // Blue Archive's lyrics tools stand on a plate slanted at its left (.lyrics-tools).
+                let plate = crate::looks::bluearchive::is_bluearchive(t).then(|| ui.painter().add(egui::Shape::Noop));
+                let expand = icons::button(ui, Icon::Expand, 30.0, t.muted, egui::Color32::TRANSPARENT, "Full-window lyrics (L)");
+                if let Some(slot) = plate {
+                    let rect = expand.rect.with_min_x(expand.rect.left() - 8.0);
+                    let pane = crate::looks::bluearchive::colors(t).pane;
+                    ui.painter().set(slot, egui::Shape::convex_polygon(crate::looks::bluearchive::slant(rect, 8.0, 0.0).to_vec(), pane, egui::Stroke::NONE));
+                }
+                if expand.clicked() {
                     out.open_view = true;
                 }
             });

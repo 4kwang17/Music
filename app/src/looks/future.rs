@@ -318,6 +318,10 @@ pub fn trim(response: &mut egui::Response, inside: impl Fn(Pos2) -> bool) {
 /// `fill` (a touch brighter hovered); elsewhere `button` filled as it is. The cut corners don't
 /// answer the pointer.
 pub fn cut_button(ui: &mut egui::Ui, t: &Tokens, button: egui::Button, fill: Color32, enabled: bool) -> egui::Response {
+    // Blue Archive's buttons are slanted instead.
+    if crate::looks::bluearchive::is_bluearchive(t) {
+        return crate::looks::bluearchive::slant_button(ui, t, button, fill, enabled);
+    }
     if !is_future(t) {
         return ui.add_enabled(enabled, button.fill(fill));
     }
@@ -341,7 +345,7 @@ pub fn cut_button(ui: &mut egui::Ui, t: &Tokens, button: egui::Button, fill: Col
 /// A plain button that's a .button-secondary in the web UI (New playlist, Find lyrics…): cut on
 /// the raised colour in Future, egui's own elsewhere.
 pub fn secondary(ui: &mut egui::Ui, t: &Tokens, label: &str) -> egui::Response {
-    if is_future(t) {
+    if is_future(t) || crate::looks::bluearchive::is_bluearchive(t) {
         let button = egui::Button::new(egui::RichText::new(label).color(t.text)).min_size(vec2(0.0, 36.0));
         cut_button(ui, t, button, t.raised, true)
     } else {
@@ -352,7 +356,13 @@ pub fn secondary(ui: &mut egui::Ui, t: &Tokens, label: &str) -> egui::Response {
 /// A dialog with `frame`; in Future only its margins (the cut panel is drawn by [`cut_panel`])
 /// over Future's --backdrop.
 pub fn modal(modal: egui::Modal, t: &Tokens, frame: egui::Frame) -> egui::Modal {
-    if is_future(t) { modal.frame(egui::Frame::new().inner_margin(frame.inner_margin)).backdrop_color(colors(t).backdrop) } else { modal.frame(frame) }
+    if is_future(t) {
+        modal.frame(egui::Frame::new().inner_margin(frame.inner_margin)).backdrop_color(colors(t).backdrop)
+    } else if crate::looks::bluearchive::is_bluearchive(t) {
+        modal.frame(frame).backdrop_color(crate::looks::bluearchive::colors(t).backdrop)
+    } else {
+        modal.frame(frame)
+    }
 }
 
 /// What's drawn in a dialog or a menu by `content`, on a cut panel in Future (.dialog, .menu: the
@@ -747,7 +757,7 @@ pub fn paint_sung(painter: &egui::Painter, band: Rect, at: Pos2, galley: std::sy
 
 /// The lyrics view's lines on the bridge (.lv-lines .lyric: 600 24px numbers capitals at 45 %, 9
 /// above and below each; the sung one on its band).
-pub const BRIDGE_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 24.0, gap: 18.0, rest: 0.45, after: 0.45, sung: None, pencil: false, face: crate::ui::lyrics::Face::Numbers, upper: true, tube: false, band: true, tints: None };
+pub const BRIDGE_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 24.0, gap: 18.0, rest: 0.45, after: 0.45, sung: None, pencil: false, face: crate::ui::lyrics::Face::Numbers, upper: true, tube: false, band: true, tints: None, bubbles: None };
 
 #[cfg(test)]
 mod tests {

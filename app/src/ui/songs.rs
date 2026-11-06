@@ -25,7 +25,9 @@ const TIME: f32 = 64.0;
 /// Draw the list; `scroll_to` keeps that row in view (the keyboard's focus); `offset` scrolls there (measuring).
 /// `id` keeps each list's scroll apart (the Songs tab's, a page's); `menu` draws a right-clicked
 /// row's menu (the row, and whether it has a song). `progress`: how far the playing song is (0–1),
-/// for looks that draw it on its row (Studio's playhead).
+/// for looks that draw it on its row (Studio's playhead, Blue Archive's gauge). `covers` gives a
+/// song's cover, for looks whose rows show them (Blue Archive's cards; asked only for the rows
+/// in view).
 #[allow(clippy::too_many_arguments)]
 pub fn show<R: ListRow>(
     ui: &mut egui::Ui,
@@ -37,6 +39,7 @@ pub fn show<R: ListRow>(
     offset: Option<f32>,
     id: &str,
     menu: &mut dyn FnMut(&mut egui::Ui, usize, bool),
+    covers: &mut dyn FnMut(&egui::Context, TrackId) -> Option<egui::TextureHandle>,
 ) -> Output {
     let mut out = Output::default();
     // Studio: each song a lane of the arrangement, its clip and playhead behind the cells.
@@ -55,6 +58,10 @@ pub fn show<R: ListRow>(
     // (dj.css .row), every width.
     let deck = t.look == music_backend::settings::Look::Dj;
     let hardware = crate::looks::dj::hardware(t.dark);
+    // Blue Archive: each song a task card, 64 tall with 8 under it, with its cover and a yellow ▶
+    // (bluearchive.css .row), every width.
+    let tasks = t.look == music_backend::settings::Look::Bluearchive;
+    let task_colors = crate::looks::bluearchive::colors(t);
     let saved_spacing = ui.spacing().item_spacing;
     if printed {
         // The grid's column gap.
@@ -109,6 +116,12 @@ pub fn show<R: ListRow>(
         clicked_header = column_heads(ui, t, &headers, sort, &column, 11.5, 0.69);
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
     }
+    if tasks {
+        clicked_header = chip_heads(ui, t, &headers, sort);
+        // .tl-scroll's padding above the first card; the cards one under the other, a row apart.
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    }
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
@@ -117,7 +130,7 @@ pub fn show<R: ListRow>(
         .sense(egui::Sense::click())
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center));
-    if strips || telemetry || deck {
+    if strips || telemetry || deck || tasks {
         table = table.column(Column::remainder());
     } else if printed {
         // mark, no, the title to the leader, time (vinyl.css grid-template-columns).
@@ -138,6 +151,8 @@ pub fn show<R: ListRow>(
     let rows = model.visible().len();
     let mut right_click = None;
     let mut clicks: Vec<(usize, egui::Modifiers, bool)> = Vec::new();
+    // A card's ▶ was clicked: play from there (tracklist.js, .go).
+    let mut go = None;
     let list_clip = std::cell::Cell::new(list_clip);
     let heads = |mut header: egui_extras::TableRow<'_, '_>| {
         for (label, key) in headers {
@@ -176,8 +191,8 @@ pub fn show<R: ListRow>(
             let playing = found && current == song.track_id();
             let selected = model.is_selected(r) || playing;
             // Lanes and strips paint their own background.
-            row.set_selected(selected && !lanes && !strips && !telemetry && !deck);
-            if lanes || strips || telemetry || deck {
+            row.set_selected(selected && !lanes && !strips && !telemetry && !deck && !tasks);
+            if lanes || strips || telemetry || deck || tasks {
                 row.set_hovered(false);
             }
             let color = if playing { t.accent } else { t.text };
@@ -186,7 +201,20 @@ pub fn show<R: ListRow>(
             let (mut mark, mut time) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
             // The strip's cell: painted once the row knows whether it's hovered.
             let mut strip_cell = None;
-            if strips || telemetry || deck {
+            // A card's ▶, over the card (added in its cell, so it answers before the row).
+            let mut go_button = None;
+            if tasks {
+                row.col(|ui| {
+                    let rect = ui.max_rect();
+                    if found {
+                        let go = crate::looks::bluearchive::card(rect, 0.0).go;
+                        let mut response = ui.interact(go, ui.scope_id().with("ba-go"), egui::Sense::click());
+                        crate::looks::future::trim(&mut response, |p| crate::looks::bluearchive::inside_slant(go, 7.0, 7.0, p));
+                        go_button = Some(response);
+                    }
+                    strip_cell = Some((rect, ui.painter().clone()));
+                });
+            } else if strips || telemetry || deck {
                 row.col(|ui| strip_cell = Some((ui.max_rect(), ui.painter().clone())));
             } else if printed {
                 let text = |key| song.sort_text(key).unwrap_or("");
@@ -236,8 +264,34 @@ pub fn show<R: ListRow>(
                     ui.add(egui::Label::new(RichText::new(format_time(song.duration_ms())).family(crate::fonts::still_numbers(t.look)).color(t.muted)).truncate());
                 });
             }
-            let response = row.response();
-            if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| deck) {
+            let mut response = row.response();
+            if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| tasks) {
+                // Only the card answers, not the gap under it or its rounded corners.
+                let card = crate::looks::bluearchive::card(*rect, 0.0).card;
+                crate::looks::future::trim(&mut response, |p| crate::looks::neon::inside_rounded(card, t.radius, p));
+                let text = |key| song.sort_text(key).unwrap_or("");
+                let time = format_time(song.duration_ms());
+                let cover = song.track_id().and_then(|id| covers(painter.ctx(), id));
+                let go_hovered = go_button.as_ref().is_some_and(|g| g.hovered());
+                let task = crate::looks::bluearchive::Task {
+                    title: text(SortKey::Title),
+                    artist: if found { text(SortKey::Artist) } else { "" },
+                    album: text(SortKey::Album),
+                    genre: text(SortKey::Genre),
+                    time: &time,
+                    cover: cover.as_ref(),
+                    playing,
+                    selected: model.is_selected(r),
+                    hovered: response.hovered() || go_hovered,
+                    found,
+                    progress,
+                    go_hovered,
+                };
+                crate::looks::bluearchive::paint_card(painter, *rect, t, &task_colors, &task);
+                if go_button.is_some_and(|g| g.clicked()) {
+                    go = Some(r);
+                }
+            } else if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| deck) {
                 let text = |key| song.sort_text(key).unwrap_or("");
                 let time = format_time(song.duration_ms());
                 let genre = if found { text(SortKey::Genre) } else { "" };
@@ -285,7 +339,7 @@ pub fn show<R: ListRow>(
             }
         });
     };
-    if printed || strips || telemetry || deck {
+    if printed || strips || telemetry || deck || tasks {
         table.body(body);
     } else {
         table.header(t.row_height, heads).body(body);
@@ -296,6 +350,9 @@ pub fn show<R: ListRow>(
     }
     if let Some(row) = right_click {
         model.right_click(row);
+    }
+    if let Some(row) = go {
+        out.play = model.play_request(row);
     }
     for (row, mods, double) in clicks {
         if double {
@@ -330,6 +387,28 @@ fn printed_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey
             clicked = Some(key);
         }
         x = at.right() + 14.0;
+    }
+    clicked
+}
+
+/// Blue Archive's column heads: the sortable ones as slanted chips in a row, 6 apart, 20 in from
+/// the list's edge (bluearchive.css .tl-head: padded 10 12 4 20; the list is 10 in already).
+/// Gives the one clicked.
+fn chip_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey>)], sort: Option<(SortKey, bool)>) -> Option<SortKey> {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+    let mut x = rect.left() + 10.0;
+    let mut clicked = None;
+    for (i, &(label, key)) in headers.iter().enumerate() {
+        let Some(key) = key else { continue };
+        let arrow = match sort {
+            Some((s, up)) if s == key => if up { "▲" } else { "▼" },
+            _ => "",
+        };
+        let (response, width) = crate::looks::bluearchive::head_chip(ui, t, egui::pos2(x, rect.top() + 6.0), label, arrow, i);
+        if response.clicked() {
+            clicked = Some(key);
+        }
+        x += width + 6.0;
     }
     clicked
 }

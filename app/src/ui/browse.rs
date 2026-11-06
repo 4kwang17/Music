@@ -171,6 +171,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                         }
                         crate::looks::vinyl::paint_picture_shadow(ui.painter(), picture, if entry.picture.round { side / 2.0 } else { t.radius });
                     }
+                    crate::looks::bluearchive::picture_shade(ui.painter(), t, picture, if entry.picture.round { side / 2.0 } else { t.radius });
                     paint_picture(ui, t, &entry.picture, picture, t.radius, source);
                     ring(ui, t, picture, entry.picture.round, t.radius);
                     // Future's cut corners clip a square picture's hover outline away (future.css).

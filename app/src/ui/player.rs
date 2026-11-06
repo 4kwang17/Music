@@ -44,6 +44,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     if crate::looks::dj::in_booth(t, ui.ctx()) {
         return booth(ui, t, line, state, cover, drag, lossless);
     }
+    // Blue Archive: the game's bottom menu, every width.
+    if crate::looks::bluearchive::is_bluearchive(t) {
+        return bottom_menu(ui, t, line, state, cover, drag, lossless);
+    }
     let width = ui.available_width();
     // Studio's desk: hardware keys, a timeline ruler and a channel fader.
     let console = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
@@ -375,6 +379,128 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
     }
     if let Some(output) = state.and_then(|s| s.output.as_ref()) {
         right_ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+    }
+    out
+}
+
+/// Blue Archive's bottom menu (bluearchive.css .player, every width): the horizon across its top
+/// edge, then three slanted white segments on the sky: the song with its cover at the left, the
+/// transport with Play in its halo and the times under it in the middle, Mute and the volume at
+/// the right.
+fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&PlayerState>, cover: Option<egui::TextureHandle>, drag: &mut Drag, lossless: bool) -> Output {
+    use crate::looks::bluearchive as ba;
+    let mut out = Output::default();
+    let c = ba::colors(t);
+    let area = ui.max_rect();
+    let painter = ui.painter().clone();
+    // The song (.player-track: padded 5 26 5 18, the cover 48 across, 12 before the words).
+    let title = crate::looks::dj::words(&painter, &line.title, 14.0, crate::fonts::bold(), 0.0, f32::INFINITY);
+    let artist = crate::looks::dj::words(&painter, &line.artist, 12.5, egui::FontFamily::Proportional, 0.0, f32::INFINITY);
+    let words = title.size().x.max(artist.size().x);
+    let m = ba::bottom_menu(area, 18.0 + 48.0 + 12.0 + words + 26.0);
+    for segment in [m.track, m.controls, m.volume] {
+        ba::paint_segment(&painter, segment, c.pane);
+    }
+    let picture = egui::Rect::from_min_size(egui::pos2(m.track.left() + 18.0, m.track.center().y - 24.0), egui::vec2(48.0, 48.0));
+    let track_painter = painter.with_clip_rect(m.track.intersect(ui.clip_rect()));
+    match &cover {
+        Some(texture) => {
+            track_painter.add(egui::epaint::RectShape::filled(picture, t.radius_small, egui::Color32::WHITE).with_texture(texture.id(), crate::app::cover_uv(texture.size_vec2(), picture.size())));
+        }
+        None => {
+            track_painter.rect_filled(picture, t.radius_small, t.raised);
+            icons::paint(&track_painter, Icon::Note, egui::Rect::from_center_size(picture.center(), egui::vec2(20.0, 20.0)), t.muted);
+        }
+    }
+    let x = picture.right() + 12.0;
+    let width = (m.track.right() - 26.0 - x).max(1.0);
+    let title = crate::looks::dj::words(&painter, &line.title, 14.0, crate::fonts::bold(), 0.0, width);
+    let artist = crate::looks::dj::words(&painter, &line.artist, 12.5, egui::FontFamily::Proportional, 0.0, width);
+    let top = m.track.center().y - (title.size().y + artist.size().y) / 2.0;
+    let below = title.size().y;
+    crate::looks::dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "menu-title");
+    crate::looks::dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "menu-artist");
+    track_painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
+    track_painter.galley_with_override_text_color(egui::pos2(x, top + below), artist, t.muted);
+    // The horizon: drag or click seeks.
+    let position = state.map_or(0, |s| s.position_ms);
+    let duration = state.and_then(|s| s.duration_ms);
+    let mut value = drag.seeking.unwrap_or(position as f64);
+    let max = duration.unwrap_or(0).max(1) as f64;
+    let mut horizon_ui = ui.new_child(egui::UiBuilder::new().max_rect(m.horizon));
+    let response = crate::looks::studio::slide(&mut horizon_ui, &mut value, 0.0..=max, m.horizon.size(), 6.5, duration.is_some());
+    ba::paint_horizon(&horizon_ui, &response, t, &c, duration.map(|_| (value / max) as f32));
+    if response.dragged() || response.changed() {
+        drag.seeking = Some(value);
+    }
+    if response.drag_stopped() || (response.changed() && !response.dragged()) {
+        out.seek = drag.seeking.take().map(|ms| ms as u64);
+    }
+    // The transport (6 apart, Play 6 further out either side) over the times (2 under it).
+    let inner = m.controls.shrink2(egui::vec2(30.0, 3.0));
+    let transport = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), 42.0));
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(transport).layout(Layout::left_to_right(Align::Center)));
+    row.spacing_mut().item_spacing.x = 6.0;
+    let playing = state.is_some_and(|s| s.playing);
+    let shuffle = state.is_some_and(|s| s.shuffle);
+    let toggled = |on: bool| if on { t.accent } else { t.muted };
+    if icons::button(&mut row, Icon::Shuffle, 36.0, toggled(shuffle), egui::Color32::TRANSPARENT, "Shuffle").clicked() {
+        out.shuffle = Some(!shuffle);
+    }
+    if icons::button(&mut row, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
+        out.previous = true;
+    }
+    row.add_space(6.0);
+    if ba::play_button(&mut row, t, playing) {
+        out.toggle_play = true;
+    }
+    row.add_space(6.0);
+    if icons::button(&mut row, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
+        out.next = true;
+    }
+    let repeat = state.map(|s| s.repeat).unwrap_or_default();
+    let icon = if repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
+    if icons::button(&mut row, icon, 36.0, toggled(repeat != Repeat::Off), egui::Color32::TRANSPARENT, repeat_label(repeat)).clicked() {
+        out.repeat = Some(next_repeat(repeat));
+    }
+    // The times: "0:02 / 1:59" (as dragged, while seeking), the output's badge after them.
+    let shown = drag.seeking.map_or(position, |ms| ms as u64);
+    let times = format!("{} / {}", format_time(state.map(|_| shown)), format_time(duration));
+    let font = egui::FontId::new(12.0, crate::fonts::numbers());
+    let galley = painter.layout_no_wrap(times, font, t.muted);
+    let badge_galley = state.and_then(|s| s.output.as_ref()).map(|o| painter.layout_no_wrap(badge(o), egui::FontId::new(11.0, egui::FontFamily::Proportional), t.muted));
+    let badge_width = badge_galley.as_ref().map_or(0.0, |b| 4.0 + b.size().x + 12.0);
+    let times_top = transport.bottom() + 2.0;
+    let left = inner.center().x - (galley.size().x + badge_width) / 2.0;
+    let times_right = left + galley.size().x;
+    painter.galley(egui::pos2(left, times_top), galley, t.muted);
+    if let Some(b) = badge_galley {
+        let rect = egui::Rect::from_min_size(egui::pos2(times_right + 4.0, times_top + 1.0), egui::vec2(b.size().x + 12.0, 14.0));
+        painter.rect_stroke(rect, t.radius_small, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+        painter.galley(rect.center() - b.size() / 2.0, b, t.muted);
+    }
+    // The volume: Mute, then the slider, 4 apart.
+    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(m.volume.shrink2(egui::vec2(26.0, 10.0))).layout(Layout::left_to_right(Align::Center)));
+    right.set_clip_rect(m.volume.intersect(ui.clip_rect()));
+    right.spacing_mut().item_spacing.x = 4.0;
+    let volume = if lossless { 1.0 } else { state.map_or(0.7, |s| s.volume) };
+    let muted = volume <= 0.0;
+    if lossless {
+        right.add_space(36.0 + 4.0);
+    } else if icons::button(&mut right, if muted { Icon::Mute } else { Icon::Volume }, 36.0, t.muted, egui::Color32::TRANSPARENT, if muted { "Unmute" } else { "Mute" }).clicked() {
+        if muted {
+            out.volume = Some(drag.unmuted.take().unwrap_or(0.7));
+        } else {
+            drag.unmuted = Some(volume);
+            out.volume = Some(0.0);
+        }
+    }
+    let mut level = volume as f64;
+    let slider = crate::looks::studio::slide(&mut right, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
+    crate::looks::neon::paint_volume(&right, slider.rect, t, level as f32, !lossless);
+    let slider = if lossless { slider.on_hover_text("Lossless plays at full volume. Set the loudness on your speakers or DAC.") } else { slider };
+    if slider.changed() {
+        out.volume = Some(level as f32);
     }
     out
 }

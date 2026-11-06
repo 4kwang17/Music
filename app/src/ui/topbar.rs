@@ -37,6 +37,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
     if t.look == music_backend::settings::Look::Future {
         return future_bar(ui, t, bar);
     }
+    if crate::looks::bluearchive::is_bluearchive(t) {
+        return lobby_bar(ui, t, bar);
+    }
     let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
     let mut out = Output::default();
     // Neon's club: the signs centred as one row, 14 apart (neon.css .topbar, wide), as wide as
@@ -191,6 +194,84 @@ fn future_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         }
         let (rect, _) = ui.allocate_exact_size(status_text.size(), egui::Sense::hover());
         ui.painter().galley_with_override_text_color(rect.min, status_text, t.muted);
+        out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
+    });
+    out
+}
+
+/// Blue Archive's lobby bar (bluearchive.css, every width): the folder on a slanted white plate
+/// with a blue notch at its left, the tabs (on a narrow window; leaning, the chosen one on white
+/// with the halo under it), then at the right the search, the status as a stat chip and
+/// Settings. It never runs off the edge: the search gives way first (flex: 0 1 360px; narrow,
+/// its field may shrink to nothing), then the folder's name is cut short.
+fn lobby_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
+    use crate::looks::bluearchive as ba;
+    let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
+    let c = ba::colors(t);
+    let mut out = Output::default();
+    // Narrow (the tabs in the bar), the plate is padded 14 16; else 18 20.
+    let (pad_left, pad_right) = if show_tabs { (14.0, 16.0) } else { (18.0, 20.0) };
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let painter = ui.painter().clone();
+        let folder_label = folder.unwrap_or("Choose folder");
+        let font = egui::FontId::new(19.0, crate::fonts::record());
+        let natural = painter.layout_no_wrap(folder_label.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
+        // The plate round its icon (20) and name, 8 apart; at most 280 wide (.folder-button).
+        let plate = pad_left + 20.0 + 8.0 + pad_right;
+        let tabs: f32 = if show_tabs { 10.0 - 6.0 + Tab::ALL.iter().map(|each| ba::header_tab_galley(&painter, each.label(), *each == tab).size().x + 24.0).sum::<f32>() + 2.0 * (Tab::ALL.len() - 1) as f32 + 6.0 } else { 0.0 };
+        let status_text = (!status.is_empty()).then(|| painter.layout_no_wrap(status.to_string(), egui::FontId::new(12.5, crate::fonts::bold()), egui::Color32::PLACEHOLDER));
+        let chip = status_text.as_ref().map_or(0.0, |g| ba::chip_size(g).x + 6.0);
+        // The search keeps 40 (its padding and a letter) and grows to 360.
+        let fixed = plate + tabs + 6.0 + 40.0 + chip + 6.0 + 36.0 + 2.0;
+        let (name_width, more) = crate::looks::future::fit_bar(ui.available_width(), fixed, natural.min(280.0 - plate), 320.0);
+        let search_width = 40.0 + more;
+        let name = crate::looks::neon::line(&painter, folder_label, font, 0.0, false, name_width);
+        let sense = if writing { egui::Sense::hover() } else { egui::Sense::click() };
+        let (rect, mut response) = ui.allocate_exact_size(egui::vec2(plate + name.size().x, 36.0), sense);
+        crate::looks::future::trim(&mut response, |p| ba::inside_slant(rect, 0.0, 12.0, p));
+        // Off while songs are written (.folder-button:disabled: half opacity).
+        let dim = |color: egui::Color32| if writing { color.gamma_multiply(0.5) } else { color };
+        let face = if response.hovered() && !writing { t.surface } else { c.pane };
+        ui.painter().add(egui::Shape::convex_polygon(ba::slant(rect, 0.0, 12.0).to_vec(), dim(face), egui::Stroke::NONE));
+        ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(6.0, rect.height())), 0.0, dim(t.accent));
+        icons::paint(ui.painter(), Icon::Folder, egui::Rect::from_min_size(egui::pos2(rect.left() + pad_left, rect.center().y - 10.0), egui::vec2(20.0, 20.0)), dim(t.text));
+        let elided = name.elided;
+        ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + pad_left + 28.0, rect.center().y - name.size().y / 2.0), name, dim(t.text));
+        let hint = if elided { format!("{folder_label}\nChoose music folder") } else { "Choose music folder".to_string() };
+        if response.hovered() {
+            response.clone().on_hover_text(hint);
+        }
+        if response.clicked() {
+            out.choose_folder = true;
+        }
+        if show_tabs {
+            ui.add_space(10.0 - 6.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for each in Tab::ALL {
+                if ba::header_tab(ui, t, &c, each.label(), each == tab).clicked() {
+                    out.tab = Some(each);
+                }
+            }
+            ui.spacing_mut().item_spacing.x = 6.0;
+        }
+        // The search, the chip and Settings at the right (.search margin-left: auto).
+        let after = search_width + chip + 6.0 + 36.0 + 2.0;
+        ui.add_space((ui.available_width() - after).max(0.0));
+        let mut text = query.to_string();
+        // 36 tall (.search), the words in its middle.
+        let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab, page)).desired_width((search_width - 24.0).max(0.0)).margin(egui::vec2(12.0, 9.0));
+        let response = ui.add(field);
+        if focus_search {
+            response.request_focus();
+        }
+        if response.changed() {
+            out.query = Some(text);
+        }
+        if let Some(galley) = status_text {
+            let (rect, _) = ui.allocate_exact_size(ba::chip_size(&galley), egui::Sense::hover());
+            ba::paint_chip(ui.painter(), rect, t, &c, galley);
+        }
         out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
     });
     out

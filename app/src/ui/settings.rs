@@ -52,7 +52,9 @@ fn choices<T: PartialEq + Copy>(ui: &mut egui::Ui, t: &Tokens, label: &str, opti
         ui.label(label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (value, name) in options.iter().rev() {
-                if ui.radio(current == *value, *name).clicked() && current != *value {
+                // Blue Archive's checkmarks are green (#settings-dialog input[type=radio]).
+                let radio = if crate::looks::bluearchive::is_bluearchive(t) { crate::looks::bluearchive::radio(ui, t, current == *value, name) } else { ui.radio(current == *value, *name) };
+                if radio.clicked() && current != *value {
                     chosen = Some(*value);
                 }
             }
@@ -251,7 +253,11 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
     let width = (screen.width() - 32.0).min(640.0);
     let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique("settings-dialog")), t, frame).show(ctx, |ui| crate::looks::future::cut_panel(ui, t, egui::Margin::same(24), |ui| {
         ui.set_width(width - 48.0);
-        ui.label(RichText::new("Settings").size(22.0).family(crate::fonts::record()).color(t.text));
+        if crate::looks::bluearchive::is_bluearchive(t) {
+            crate::looks::bluearchive::title_strip(ui, t, "Settings", egui::Margin::same(24));
+        } else {
+            ui.label(RichText::new("Settings").size(22.0).family(crate::fonts::record()).color(t.text));
+        }
         egui::ScrollArea::vertical().max_height((screen.height() - 32.0 - 48.0 - 90.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             // Room for the scroll bar on the right.
             ui.set_max_width(width - 48.0 - 16.0);
@@ -348,6 +354,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
                 changes.push(Change::Close);
             }
         });
+        crate::looks::bluearchive::dialog_corner(ui, t, egui::Margin::same(24));
     }));
     if shown.should_close() && !changes.contains(&Change::Close) {
         changes.push(Change::Close);

@@ -151,11 +151,18 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     } else {
         ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
     }
-    let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(28.0)));
+    let mut lines_rect = pane.shrink(28.0);
+    let chat = crate::looks::bluearchive::is_bluearchive(t);
+    if chat && !song.title.is_empty() {
+        // Blue Archive: the MomoTalk strip across the glass's top (.lv-chathead).
+        lines_rect.min.y = pane.top() + crate::looks::bluearchive::paint_chathead(ui, pane, t.radius_large, song.title, song.artist) + 12.0;
+    }
+    let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(lines_rect));
     let size = match (prompter, room.is_some(), vinyl) {
         _ if club.is_some() => &crate::looks::neon::CLUB_LYRICS,
         _ if bridge.is_some() => &crate::looks::future::BRIDGE_LYRICS,
         _ if booth => &crate::looks::dj::BOOTH_LYRICS,
+        _ if chat => &crate::looks::bluearchive::VIEW_LYRICS,
         (true, _, _) => &lyrics::PROMPTER,
         (_, true, _) => &crate::looks::vinyl::ROOM_LYRICS,
         (_, _, true) => &crate::looks::vinyl::VIEW_LYRICS,

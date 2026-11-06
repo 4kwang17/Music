@@ -97,7 +97,9 @@ fn modal(ctx: &egui::Context, id: &str, t: &Tokens, content: impl FnOnce(&mut eg
     let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique(id)), t, frame).show(ctx, |ui| {
         crate::looks::future::cut_panel(ui, t, egui::Margin::same(24), |ui| {
             ui.set_width(360.0);
-            content(ui)
+            let answer = content(ui);
+            crate::looks::bluearchive::dialog_corner(ui, t, egui::Margin::same(24));
+            answer
         })
     });
     if shown.should_close() && shown.inner == Answer::Waiting { Answer::Cancel } else { shown.inner }
@@ -126,8 +128,12 @@ fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool, focus_can
 /// Draw the name dialog; `Done` only with a good name (Enter or the button).
 pub fn name(ctx: &egui::Context, t: &Tokens, dialog: &mut NameDialog) -> Answer {
     modal(ctx, "name-dialog", t, |ui| {
-        ui.label(RichText::new(dialog.title).size(22.0).family(crate::fonts::record()).color(t.text));
-        ui.add_space(12.0);
+        if crate::looks::bluearchive::is_bluearchive(t) {
+            crate::looks::bluearchive::title_strip(ui, t, dialog.title, egui::Margin::same(24));
+        } else {
+            ui.label(RichText::new(dialog.title).size(22.0).family(crate::fonts::record()).color(t.text));
+            ui.add_space(12.0);
+        }
         ui.label(RichText::new("Name").size(12.5).color(t.muted));
         let shown = egui::TextEdit::singleline(&mut dialog.text).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)).show(ui);
         let field = shown.response;

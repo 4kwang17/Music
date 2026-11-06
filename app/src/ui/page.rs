@@ -52,6 +52,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, header: &Header, source: &mut dyn Pic
         crate::looks::vinyl::paint_picture_shadow(ui.painter(), picture, if header.picture.round { 66.0 } else { t.radius_large });
     }
     // The page's picture uses the large radius (styles.css .page-cover); artists stay round.
+    crate::looks::bluearchive::picture_shade(ui.painter(), t, picture, if header.picture.round { 66.0 } else { t.radius_large });
     paint_picture(ui, t, header.picture, picture, t.radius_large, source);
     crate::ui::browse::ring(ui, t, picture, header.picture.round, t.radius_large);
     let cut = t.look == music_backend::settings::Look::Future && !header.picture.round;
