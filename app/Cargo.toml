@@ -11,9 +11,9 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "wayl
 egui_extras = { version = "0.37", default-features = false }
 # The system language: names sort and show in it
 sys-locale = "0.3"
-# File and folder pickers. GTK3 on Linux while the Tauri app (whose dialog plugin uses it) shares the
-# workspace: rfd refuses both backends at once. The XDG portal (lighter) once Tauri goes (phase 6).
-rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+# File and folder pickers: the system's own (Windows, macOS; on Linux the XDG desktop portal, which
+# the desktop answers with its own dialog). They're opened off the UI thread: the portal call blocks.
+rfd = "0.16"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 fontdb = "0.23"
 # Which scripts a font covers (fonts.rs); already a dependency of fontdb
