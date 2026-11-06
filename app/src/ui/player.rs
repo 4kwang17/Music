@@ -64,6 +64,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     // DJ, every width: the round Play (.play-button), the waveform (dj.css .horizon), the times
     // in the numbers font, the volume as .volume.
     let dj = t.look == music_backend::settings::Look::Dj;
+    // Konosuba, every width: the round Play (in the accent on the counter), --horizon from gold
+    // into the accent with a white thumb, the volume as .volume.
+    let kono = crate::looks::konosuba::is_konosuba(t);
+    let counter = crate::looks::konosuba::in_guild(t, ui.ctx());
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
@@ -105,7 +109,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if console.is_some() {
                     return;
                 }
-                let play_width = if neon.is_some() || future.is_some() || dj { 42.0 + 8.0 } else { 48.0 };
+                let play_width = if neon.is_some() || future.is_some() || dj || kono { 42.0 + 8.0 } else { 48.0 };
                 let row = 5.0 * 36.0 + play_width + 4.0 * 8.0;
                 ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -121,6 +125,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                     if crate::looks::vinyl::play_button(ui, playing).clicked() {
                         out.toggle_play = true;
                     }
+                } else if kono {
+                    // .play-button's margin: 6 more either side than the transport's gap of 6.
+                    ui.add_space(4.0);
+                    if crate::looks::konosuba::play_button(ui, t, playing, counter) {
+                        out.toggle_play = true;
+                    }
+                    ui.add_space(4.0);
                 } else if future.is_some() || dj {
                     // .play-button's margin: 6 more either side than the transport's gap of 6.
                     ui.add_space(4.0);
@@ -172,6 +183,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                         crate::looks::dj::paint_horizon(ui, response.rect, hot, t, share, 10.0, 14.0, t.text, false);
                         response
                     }
+                    (None, None) if kono => {
+                        let size = egui::vec2(ui.spacing().slider_width, 14.0);
+                        let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
+                        let share = duration.map(|_| (value / max) as f32);
+                        crate::looks::konosuba::paint_horizon(ui, &response, t, share);
+                        response
+                    }
                     (None, None) if let Some(c) = &future => {
                         let size = egui::vec2(ui.spacing().slider_width, 14.0);
                         let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
@@ -221,7 +239,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             ui.spacing_mut().slider_width = 96.0;
             let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
             let slider = match (&console, &plinth) {
-                (None, None) if neon.is_some() || future.is_some() || dj => {
+                (None, None) if neon.is_some() || future.is_some() || dj || kono => {
                     let mut level = value as f64;
                     let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
                     value = level as f32;
@@ -245,7 +263,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 (None, None) => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
             // The desk's and the plinth's faders are drawn dimmed in an enabled ui, so their note shows on hover.
-            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some() || future.is_some() || dj) {
+            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some() || future.is_some() || dj || kono) {
                 (true, true) => slider.on_hover_text(full),
                 (true, false) => slider.on_disabled_hover_text(full),
                 _ => slider,

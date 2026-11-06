@@ -73,23 +73,29 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     if booth {
         ui.painter().rect_filled(area, 0.0, t.bg);
     }
-    match backdrop.filter(|_| !prompter && !booth && room.is_none() && club.is_none() && bridge.is_none()) {
+    // Konosuba on a wide window: a parchment scroll on the oak, no cover behind it (konosuba.css
+    // .lyrics-view, min-width 981px).
+    let guild = crate::looks::konosuba::in_guild(t, ui.ctx()).then(|| crate::looks::konosuba::wood(t.dark));
+    if let Some(w) = &guild {
+        crate::looks::konosuba::paint_wood(ui, ui.painter(), area, w);
+    }
+    match backdrop.filter(|_| !prompter && !booth && room.is_none() && club.is_none() && bridge.is_none() && guild.is_none()) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
             ui.painter().rect_filled(area, 0.0, t.bg.gamma_multiply(0.55));
         }
-        None if room.is_some() || club.is_some() || bridge.is_some() || booth => {}
+        None if room.is_some() || club.is_some() || bridge.is_some() || booth || guild.is_some() => {}
         None => {
             ui.painter().rect_filled(area, 0.0, t.bg);
         }
     }
     // On the walnut, the names and the close button are in the wood's colours.
-    let wood = room.as_ref().map(|r| crate::looks::vinyl::wood_tokens(t, r));
+    let wood = room.as_ref().map(|r| crate::looks::vinyl::wood_tokens(t, r)).or_else(|| guild.as_ref().map(|w| crate::looks::konosuba::bar_tokens(t, w)));
     let names_t = wood.as_ref().unwrap_or(t);
     let close = egui::Rect::from_min_size(area.right_top() + egui::vec2(-58.0, 16.0), egui::vec2(40.0, 40.0));
     let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(close));
-    let close_fill = if room.is_some() { names_t.raised } else { t.surface.gamma_multiply(0.6) };
+    let close_fill = if room.is_some() || guild.is_some() { names_t.raised } else { t.surface.gamma_multiply(0.6) };
     if icons::button(&mut close_ui, Icon::Close, 40.0, names_t.text, close_fill, "Close (Esc)").clicked() {
         out.close = true;
     }
@@ -148,17 +154,22 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     } else if let Some(c) = &bridge {
         // .lv-glass: the surface at 90 %, a 1-point border of the line colour, its corners cut.
         ui.painter().add(egui::Shape::Vec(crate::looks::future::cut_shapes(pane, c.glass, egui::Stroke::new(1.0, t.line))));
+    } else if guild.is_some() {
+        crate::looks::konosuba::paint_scroll(ui.painter(), pane, t);
     } else {
         ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
     }
-    let mut lines_rect = pane.shrink(28.0);
+    // The scroll's rollers take 16 more at the top and the bottom.
+    let mut lines_rect = if guild.is_some() { pane.shrink2(egui::vec2(28.0, 28.0 + 16.0)) } else { pane.shrink(28.0) };
     let chat = crate::looks::bluearchive::is_bluearchive(t);
     if chat && !song.title.is_empty() {
         // Blue Archive: the MomoTalk strip across the glass's top (.lv-chathead).
         lines_rect.min.y = pane.top() + crate::looks::bluearchive::paint_chathead(ui, pane, t.radius_large, song.title, song.artist) + 12.0;
     }
     let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(lines_rect));
+    let scroll_lyrics = crate::looks::konosuba::view_lyrics(t);
     let size = match (prompter, room.is_some(), vinyl) {
+        _ if guild.is_some() => &scroll_lyrics,
         _ if club.is_some() => &crate::looks::neon::CLUB_LYRICS,
         _ if bridge.is_some() => &crate::looks::future::BRIDGE_LYRICS,
         _ if booth => &crate::looks::dj::BOOTH_LYRICS,

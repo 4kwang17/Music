@@ -40,6 +40,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
     if crate::looks::bluearchive::is_bluearchive(t) {
         return lobby_bar(ui, t, bar);
     }
+    if crate::looks::konosuba::in_guild(t, ui.ctx()) {
+        return sign_board(ui, t, bar);
+    }
     let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
     let mut out = Output::default();
     // Neon's club: the signs centred as one row, 14 apart (neon.css .topbar, wide), as wide as
@@ -272,6 +275,79 @@ fn lobby_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             let (rect, _) = ui.allocate_exact_size(ba::chip_size(&galley), egui::Sense::hover());
             ba::paint_chip(ui.painter(), rect, t, &c, galley);
         }
+        out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
+    });
+    out
+}
+
+/// Konosuba's sign board (konosuba.css .topbar, wide; `t`: the board's tokens): the folder's name
+/// in the record font, the tabs as signboards hanging from chains (10 after it, 2 apart), then at
+/// the right the search, the status and Settings. It never runs off the edge: the search gives
+/// way first (flex: 0 1 360px), then the folder's name is cut short.
+fn sign_board(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
+    use crate::looks::konosuba as kono;
+    let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
+    let w = kono::wood(t.dark);
+    let mut out = Output::default();
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let painter = ui.painter().clone();
+        let folder_label = folder.unwrap_or("Choose folder");
+        let font = egui::FontId::new(19.0, crate::fonts::record());
+        let natural = painter.layout_no_wrap(folder_label.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
+        // .folder-button: padded 0 8 0 10 round its icon (20) and name, 8 apart; at most 280.
+        let chrome = 10.0 + 20.0 + 8.0 + 8.0;
+        let tabs: f32 = if show_tabs { 10.0 + Tab::ALL.iter().map(|each| kono::sign_width(kono::sign_galley(&painter, each.label(), *each == tab).size().x) + 2.0).sum::<f32>() - 2.0 + 6.0 } else { 0.0 };
+        let status_text = painter.layout_no_wrap(status.to_string(), egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), egui::Color32::PLACEHOLDER);
+        // .library-status: at least 112 wide.
+        let status_width = status_text.size().x.max(112.0);
+        // The search keeps 40 (its padding and a letter) and grows to 360.
+        let fixed = chrome + tabs + 6.0 + 40.0 + 6.0 + status_width + 6.0 + 36.0 + 2.0;
+        let (name_width, more) = crate::looks::future::fit_bar(ui.available_width(), fixed, natural.min(280.0 - chrome), 320.0);
+        let search_width = 40.0 + more;
+        let name = crate::looks::neon::line(&painter, folder_label, font, 0.0, false, name_width);
+        let sense = if writing { egui::Sense::hover() } else { egui::Sense::click() };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(chrome + name.size().x, 36.0), sense);
+        let dim = |color: egui::Color32| if writing { color.gamma_multiply(0.5) } else { color };
+        if response.hovered() && !writing {
+            ui.painter().rect_filled(rect, t.radius, t.raised);
+        }
+        icons::paint(ui.painter(), Icon::Folder, egui::Rect::from_min_size(egui::pos2(rect.left() + 10.0, rect.center().y - 10.0), egui::vec2(20.0, 20.0)), dim(t.text));
+        let elided = name.elided;
+        ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 38.0, rect.center().y - name.size().y / 2.0), name, dim(t.text));
+        let hint = if elided { format!("{folder_label}\nChoose music folder") } else { "Choose music folder".to_string() };
+        if response.hovered() {
+            response.clone().on_hover_text(hint);
+        }
+        if response.clicked() {
+            out.choose_folder = true;
+        }
+        if show_tabs {
+            ui.add_space(10.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for each in Tab::ALL {
+                if kono::signboard(ui, t, &w, each.label(), each == tab).clicked() {
+                    out.tab = Some(each);
+                }
+            }
+            ui.spacing_mut().item_spacing.x = 6.0;
+        }
+        // The search, the status and Settings at the right (.search margin-left: auto).
+        let after = search_width + 6.0 + status_width + 6.0 + 36.0 + 2.0;
+        ui.add_space((ui.available_width() - after).max(0.0));
+        let mut text = query.to_string();
+        // 36 tall (.search), padded 12 across.
+        let hint = RichText::new(placeholder(tab, page)).color(t.muted);
+        let field = egui::TextEdit::singleline(&mut text).hint_text(hint).text_color(t.text).desired_width((search_width - 24.0).max(0.0)).margin(egui::vec2(12.0, 9.0));
+        let response = ui.add(field);
+        if focus_search {
+            response.request_focus();
+        }
+        if response.changed() {
+            out.query = Some(text);
+        }
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(status_width, 36.0), egui::Sense::hover());
+        ui.painter().galley_with_override_text_color(egui::pos2(rect.right() - status_text.size().x, rect.center().y - status_text.size().y / 2.0), status_text, t.muted);
         out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
     });
     out

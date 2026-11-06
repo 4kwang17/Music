@@ -1285,7 +1285,9 @@ impl eframe::App for MusicApp {
         let bridge = crate::looks::future::in_bridge_at(&tokens, viewport.size());
         // DJ's booth: the lyrics view is a booth display, black, no cover behind it.
         let booth = crate::looks::dj::in_booth_at(&tokens, viewport.size());
-        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge && !booth);
+        // Konosuba's guild: the lyrics view is a scroll on the oak, no cover behind it.
+        let guild = crate::looks::konosuba::in_guild_at(&tokens, viewport.size());
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge && !booth && !guild);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {

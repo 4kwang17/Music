@@ -62,6 +62,10 @@ pub fn show<R: ListRow>(
     // (bluearchive.css .row), every width.
     let tasks = t.look == music_backend::settings::Look::Bluearchive;
     let task_colors = crate::looks::bluearchive::colors(t);
+    // Konosuba: each song a quest notice pinned to the board, 56 tall with 8 under it, its length
+    // the reward (konosuba.css .row), every width.
+    let notices = crate::looks::konosuba::is_konosuba(t);
+    let board = crate::looks::konosuba::in_guild(t, ui.ctx());
     let saved_spacing = ui.spacing().item_spacing;
     if printed {
         // The grid's column gap.
@@ -122,6 +126,12 @@ pub fn show<R: ListRow>(
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
     }
+    if notices {
+        clicked_header = notice_heads(ui, t, &headers, sort, board);
+        // .tl-scroll's padding above the first notice; the notices one under the other, a row apart.
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    }
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
@@ -130,7 +140,7 @@ pub fn show<R: ListRow>(
         .sense(egui::Sense::click())
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center));
-    if strips || telemetry || deck || tasks {
+    if strips || telemetry || deck || tasks || notices {
         table = table.column(Column::remainder());
     } else if printed {
         // mark, no, the title to the leader, time (vinyl.css grid-template-columns).
@@ -191,8 +201,8 @@ pub fn show<R: ListRow>(
             let playing = found && current == song.track_id();
             let selected = model.is_selected(r) || playing;
             // Lanes and strips paint their own background.
-            row.set_selected(selected && !lanes && !strips && !telemetry && !deck && !tasks);
-            if lanes || strips || telemetry || deck || tasks {
+            row.set_selected(selected && !lanes && !strips && !telemetry && !deck && !tasks && !notices);
+            if lanes || strips || telemetry || deck || tasks || notices {
                 row.set_hovered(false);
             }
             let color = if playing { t.accent } else { t.text };
@@ -214,7 +224,7 @@ pub fn show<R: ListRow>(
                     }
                     strip_cell = Some((rect, ui.painter().clone()));
                 });
-            } else if strips || telemetry || deck {
+            } else if strips || telemetry || deck || notices {
                 row.col(|ui| strip_cell = Some((ui.max_rect(), ui.painter().clone())));
             } else if printed {
                 let text = |key| song.sort_text(key).unwrap_or("");
@@ -303,6 +313,20 @@ pub fn show<R: ListRow>(
                     }
                     crate::ui::menu::context(g, t, |ui| menu(ui, r, found));
                 }
+            } else if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| notices) {
+                use crate::looks::konosuba;
+                let time = format_time(song.duration_ms());
+                // Only the notice answers, not the gap under it.
+                let (notice, _) = konosuba::notice_in(painter, t, *rect, &time);
+                crate::looks::future::trim(&mut response, |p| konosuba::inside_notice(&notice, p));
+                let text = |key| song.sort_text(key).unwrap_or("");
+                let quest = konosuba::Quest { title: text(SortKey::Title), artist: text(SortKey::Artist), time: &time, playing, selected: model.is_selected(r), hovered: response.hovered(), found };
+                // A name cut short shows whole while the pointer is on it.
+                for (at, words) in konosuba::paint_notice(painter, *rect, t, &quest) {
+                    if response.hover_pos().is_some_and(|p| at.contains(p)) {
+                        response.clone().on_hover_text(words);
+                    }
+                }
             } else if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| deck) {
                 let text = |key| song.sort_text(key).unwrap_or("");
                 let time = format_time(song.duration_ms());
@@ -351,7 +375,7 @@ pub fn show<R: ListRow>(
             }
         });
     };
-    if printed || strips || telemetry || deck || tasks {
+    if printed || strips || telemetry || deck || tasks || notices {
         table.body(body);
     } else {
         table.header(t.row_height, heads).body(body);
@@ -399,6 +423,39 @@ fn printed_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey
             clicked = Some(key);
         }
         x = at.right() + 14.0;
+    }
+    clicked
+}
+
+/// Konosuba's column heads (konosuba.css .tl-head): the sortable ones in a row, 10 apart, 8 in, in
+/// small capitals of the record font spaced 0.04em; muted (on the board, the oak's colour), the
+/// sorted one and a hovered one in the text colour. Gives the one clicked.
+fn notice_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey>)], sort: Option<(SortKey, bool)>, board: bool) -> Option<SortKey> {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+    let rest = if board { crate::looks::konosuba::wood(t.dark).on_wood } else { t.muted };
+    // 8 in from the library's edge, the notices 10 (the list is 10 in already).
+    let mut x = rect.left() - 2.0;
+    let mut clicked = None;
+    for &(label, key) in headers {
+        let Some(key) = key else { continue };
+        let arrow = match sort {
+            Some((s, up)) if s == key => if up { "▲" } else { "▼" },
+            _ => "",
+        };
+        let mut job = crate::looks::vinyl::small_caps(label, 12.5, crate::fonts::record_text(), egui::Color32::PLACEHOLDER, 0.5);
+        if !arrow.is_empty() {
+            job.append(arrow, 4.0, egui::TextFormat::simple(egui::FontId::proportional(8.0), egui::Color32::PLACEHOLDER));
+        }
+        let galley = ui.painter().layout_job(job);
+        // Each is a button 26 tall round its words (.tl-head .sort).
+        let button = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 13.0), egui::vec2(galley.size().x, 26.0));
+        let response = ui.interact(button, ui.scope_id().with(("notice-head", label)), egui::Sense::click());
+        let lit = response.hovered() || !arrow.is_empty();
+        ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, if lit { t.text } else { rest });
+        if response.clicked() {
+            clicked = Some(key);
+        }
+        x = button.right() + 10.0;
     }
     clicked
 }

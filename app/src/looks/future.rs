@@ -360,6 +360,8 @@ pub fn modal(modal: egui::Modal, t: &Tokens, frame: egui::Frame) -> egui::Modal 
         modal.frame(egui::Frame::new().inner_margin(frame.inner_margin)).backdrop_color(colors(t).backdrop)
     } else if crate::looks::bluearchive::is_bluearchive(t) {
         modal.frame(frame).backdrop_color(crate::looks::bluearchive::colors(t).backdrop)
+    } else if crate::looks::konosuba::is_konosuba(t) {
+        modal.frame(frame).backdrop_color(crate::looks::konosuba::backdrop(t.dark))
     } else {
         modal.frame(frame)
     }

@@ -473,6 +473,17 @@ pub fn horizon_from(accent: Color32) -> Color32 {
     mix(accent, 0.55, hex(0xd9b45a))
 }
 
+/// --backdrop: behind a dialog (brown at 40 %; black at 55 % at night).
+pub fn backdrop(dark: bool) -> Color32 {
+    if dark { rgba(0, 0, 0, 0.55) } else { rgba(30, 18, 8, 0.4) }
+}
+
+/// --menu-shadow, under menus and dialogs (0 10 26 brown at 18 %; 0 10 30 black at 60 % at night).
+pub fn menu_shadow(dark: bool) -> egui::epaint::Shadow {
+    let (blur, color) = if dark { (30, rgba(0, 0, 0, 0.6)) } else { (26, rgba(40, 24, 10, 0.18)) };
+    egui::epaint::Shadow { offset: [0, 10], blur, spread: 0, color }
+}
+
 /// The parchment scroll's rollers (.lv-glass: 16-point bands top and bottom) and their colour.
 pub fn rollers(pane: Rect) -> [Rect; 2] {
     [Rect::from_min_max(pane.min, pos2(pane.right(), pane.top() + 16.0)), Rect::from_min_max(pos2(pane.left(), pane.bottom() - 16.0), pane.max)]
@@ -480,6 +491,431 @@ pub fn rollers(pane: Rect) -> [Rect; 2] {
 
 pub fn roller_color(surface: Color32) -> Color32 {
     mix(surface, 0.7, hex(0x8a5a33))
+}
+
+// ---- Painting ----
+
+/// A box shadow (CSS `0 y blur color`) under `rect` with corners `radius` round.
+fn shade(painter: &egui::Painter, rect: Rect, radius: f32, y: f32, blur: f32, color: Color32) {
+    let shadow = egui::epaint::Shadow { offset: [0, y.round() as i8], blur: blur.round() as u8, spread: 0, color };
+    painter.add(shadow.as_shape(rect, radius.min(255.0)));
+}
+
+/// A texture made once and kept (by `name`, at the window's pixel density): `size` points of
+/// `pixel` (a point's middle, in points, to its colour), `scale` pixels a point.
+fn kept_texture(ctx: &egui::Context, name: &str, size: egui::Vec2, options: egui::TextureOptions, pixel: impl Fn(f32, f32, f32) -> Color32) -> egui::TextureHandle {
+    let scale = ctx.pixels_per_point().max(1.0);
+    let id = egui::Id::unique(("konosuba-texture", name, scale.to_bits()));
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let (w, h) = ((size.x * scale).ceil() as usize, (size.y * scale).ceil() as usize);
+    let pixels = (0..w * h).map(|i| pixel(((i % w) as f32 + 0.5) / scale, ((i / w) as f32 + 0.5) / scale, 1.0 / scale)).collect();
+    let texture = ctx.load_texture(name, egui::ColorImage::new([w, h], pixels), options);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// The oak over `rect`: its gradient, then its rings (from the bottom) and grain (from the left)
+/// from one small tile made once for day or night and repeated.
+pub fn paint_wood(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, w: &Wood) {
+    crate::looks::studio::gradient(painter, rect, &[(0.0, w.top), (1.0, w.bottom)], true);
+    let night = w.rings > 0.1;
+    let options = egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR };
+    let wood = *w;
+    let texture = kept_texture(ui.ctx(), if night { "konosuba-grain-night" } else { "konosuba-grain-day" }, vec2(GRAIN_EVERY, RING_EVERY), options, move |x, y, _| {
+        // The tile's rows run down from a ring's top: `up` from the wood's bottom.
+        let up = (RING_EVERY - y).rem_euclid(RING_EVERY);
+        Color32::from_black_alpha((grain_alpha(&wood, x, up) * 255.0).round() as u8)
+    });
+    let uv = Rect::from_min_max(pos2(0.0, (rect.top() - rect.bottom()) / RING_EVERY), pos2(rect.width() / GRAIN_EVERY, 0.0));
+    painter.image(texture.id(), rect, uv, Color32::WHITE);
+}
+
+/// The guild's 3-point dark border along one side of `rect` (`side`: 0 top, 1 right, 2 bottom).
+pub fn paint_edge(painter: &egui::Painter, rect: Rect, side: u8) {
+    let band = match side {
+        0 => Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + EDGE)),
+        1 => Rect::from_min_max(pos2(rect.right() - EDGE, rect.top()), rect.max),
+        _ => Rect::from_min_max(pos2(rect.left(), rect.bottom() - EDGE), rect.max),
+    };
+    painter.rect_filled(band, 0.0, EDGE_COLOR);
+}
+
+/// A signboard's name (14 points of the record font; the chosen one at 600).
+pub fn sign_galley(painter: &egui::Painter, label: &str, selected: bool) -> std::sync::Arc<egui::Galley> {
+    let family = if selected { crate::fonts::record() } else { crate::fonts::record_text() };
+    painter.layout_no_wrap(label.to_string(), egui::FontId::new(14.0, family), Color32::PLACEHOLDER)
+}
+
+/// A tab as a signboard on the sign board (.tabs [role=tab], wide): 32 tall, 6 below its place,
+/// hanging from two dotted chains; the board light and faint with a dark rim, its name in the
+/// wood's colour (white hovered); the chosen one in the accent with the on-accent colour and a
+/// shadow. The board and its chains answer.
+pub fn signboard(ui: &mut egui::Ui, t: &Tokens, w: &Wood, label: &str, selected: bool) -> egui::Response {
+    let galley = sign_galley(ui.painter(), label, selected);
+    let (slot, _) = ui.allocate_exact_size(vec2(sign_width(galley.size().x), SIGN + SIGN_DROP), egui::Sense::hover());
+    let sign = Rect::from_min_max(pos2(slot.left(), slot.bottom() - SIGN), slot.max);
+    let reach = chains(sign).iter().fold(sign, |r, c| r.union(*c));
+    let id = ui.scope_id().with(("konosuba-sign", label));
+    let mut response = ui.interact(reach, id, egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| inside_signboard(sign, p));
+    let painter = ui.painter();
+    if selected {
+        shade(painter, sign, 3.0, 3.0, 6.0, rgba(0, 0, 0, 0.35));
+    }
+    painter.rect(sign, 3.0, if selected { t.accent } else { rgba(253, 243, 226, 0.12) }, egui::Stroke::new(1.0, EDGE_COLOR), egui::StrokeKind::Inside);
+    for chain in chains(sign) {
+        for dot in chain_dots(chain) {
+            painter.circle_filled(dot, 1.0, rgba(253, 243, 226, 0.7));
+        }
+    }
+    let ink = if selected {
+        t.on_accent
+    } else if response.hovered() {
+        Color32::WHITE
+    } else {
+        w.on_wood
+    };
+    painter.galley_with_override_text_color(sign.center() - galley.size() / 2.0, galley, ink);
+    response
+}
+
+/// The pin at `center` in the accent with its darker rim.
+pub fn paint_pin(painter: &egui::Painter, center: Pos2, accent: Color32) {
+    let [head, rim] = pin_colors(accent);
+    painter.circle_filled(center, 6.75, rim);
+    painter.circle_filled(center, 5.25, head);
+}
+
+/// The coin at `center`: its ring, then its gold lit from the top left, as one mesh.
+pub fn paint_coin(painter: &egui::Painter, center: Pos2) {
+    painter.circle_filled(center, COIN / 2.0 + 1.0, COIN_RING);
+    let (focus, reach) = coin_focus(center);
+    let middle = COIN_STOPS[1].0 * reach;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(focus, coin_color(0.0));
+    const RAYS: u32 = 48;
+    for i in 0..RAYS {
+        let angle = i as f32 / RAYS as f32 * std::f32::consts::TAU;
+        let rim = center + vec2(angle.cos(), angle.sin()) * (COIN / 2.0);
+        let length = rim.distance(focus);
+        let inner = focus + (rim - focus) * (middle.min(length) / length.max(1e-6));
+        mesh.colored_vertex(inner, coin_color(middle.min(length)));
+        mesh.colored_vertex(rim, coin_color(length));
+    }
+    for i in 0..RAYS {
+        let (a, b) = (1 + 2 * i, 1 + 2 * ((i + 1) % RAYS));
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(b, a + 1, b + 1);
+    }
+    painter.add(mesh);
+}
+
+/// What a quest notice shows.
+pub struct Quest<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub time: &'a str,
+    pub playing: bool,
+    pub selected: bool,
+    pub hovered: bool,
+    pub found: bool,
+}
+
+/// The notice the reward `time` makes in `row` (the reward's words laid out to measure it).
+pub fn notice_in(painter: &egui::Painter, t: &Tokens, row: Rect, time: &str) -> (Notice, [std::sync::Arc<egui::Galley>; 2]) {
+    let word = crate::looks::neon::line(painter, "Reward", egui::FontId::new(12.0, crate::fonts::record_text()), 0.0, true, f32::INFINITY);
+    let time = crate::looks::neon::line(painter, time, egui::FontId::new(14.0, crate::fonts::still_numbers(t.look)), 0.0, false, f32::INFINITY);
+    (notice(row, reward_width(word.size().x, time.size().x)), [word, time])
+}
+
+/// A song as a quest notice pinned to the board (konosuba.css .row) in its row: the paper with
+/// its shadows (lighter hovered and selected), the pin (the playing one's still bars on it), the
+/// title (600, 15 points of the record font), the artist under it, and the reward: "Reward", the
+/// length and a coin; the playing notice outlined in the accent. A song not found has its words
+/// muted, its title in italics. Gives where each name cut short with … is and its whole words.
+pub fn paint_notice(painter: &egui::Painter, row: Rect, t: &Tokens, q: &Quest) -> Vec<(Rect, String)> {
+    let (n, [word, time]) = notice_in(painter, t, row, q.time);
+    let card = n.card;
+    shade(painter, card, 2.0, 6.0, 12.0, rgba(0, 0, 0, 0.18));
+    painter.rect_filled(card.translate(vec2(0.0, 2.0)), 2.0, rgba(0, 0, 0, 0.12));
+    painter.rect_filled(card, 2.0, notice_fill(t, q.selected, q.hovered));
+    if q.playing {
+        painter.rect_stroke(card, 2.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+    }
+    paint_pin(painter, n.pin, t.accent);
+    if q.playing {
+        // The bars stand on the pin, at the top of its column.
+        crate::looks::studio::paint_bars(painter, pos2(n.pin.x, card.top() + 6.0), t.accent);
+    }
+    let mut cut = Vec::new();
+    let ink = if q.found { t.text } else { t.muted };
+    let title = crate::looks::neon::line(painter, q.title, egui::FontId::new(15.0, crate::fonts::record()), 0.0, !q.found, n.title.width());
+    let at = pos2(n.title.left(), n.title.center().y - title.size().y / 2.0);
+    if title.elided {
+        cut.push((Rect::from_min_size(at, title.size()), q.title.to_string()));
+    }
+    painter.galley_with_override_text_color(at, title, ink);
+    if !q.artist.is_empty() {
+        let artist = crate::looks::neon::line(painter, q.artist, egui::FontId::new(12.5, egui::FontFamily::Proportional), 0.0, false, n.artist.width());
+        let at = pos2(n.artist.left(), n.artist.center().y - artist.size().y / 2.0);
+        if artist.elided {
+            cut.push((Rect::from_min_size(at, artist.size()), q.artist.to_string()));
+        }
+        painter.galley_with_override_text_color(at, artist, t.muted);
+    }
+    let middle = card.center().y;
+    let x = n.reward.left();
+    let after = x + word.size().x + 6.0;
+    painter.galley_with_override_text_color(pos2(x, middle - word.size().y / 2.0), word, t.muted);
+    painter.galley_with_override_text_color(pos2(after, middle - time.size().y / 2.0), time, t.muted);
+    paint_coin(painter, pos2(n.reward.right() - COIN / 2.0, middle));
+    cut
+}
+
+/// The magic circle's picture (#ff3355 lines, made once).
+fn circle_texture(ctx: &egui::Context, stroke: Color32) -> egui::TextureHandle {
+    kept_texture(ctx, "konosuba-magic-circle", vec2(340.0, 340.0), egui::TextureOptions::LINEAR, move |x, y, px| {
+        let k = 100.0 / 340.0;
+        let a = circle_ink(x * k, y * k, px * k);
+        Color32::from_rgba_unmultiplied(stroke.r(), stroke.g(), stroke.b(), (a * 255.0).round() as u8)
+    })
+}
+
+/// The crest's picture (made once).
+fn crest_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    kept_texture(ctx, "konosuba-crest", vec2(180.0, 210.0), egui::TextureOptions::LINEAR, |x, y, px| crest_pixel(x / 3.0, y / 3.0, px / 3.0))
+}
+
+/// The character's motif behind the card (.panel::before, standing still), in the panel's
+/// padding box: Megumin's magic circle at 40 %, not turning; Aqua's bubbles at 80 %, not rising;
+/// Darkness's shield crest at 35 %.
+pub fn paint_motif(ui: &egui::Ui, panel: Rect, t: &Tokens) {
+    let area = padding_box(panel);
+    let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    match motif(t) {
+        Motif::MagicCircle { stroke, opacity } => {
+            let texture = circle_texture(ui.ctx(), stroke);
+            painter.image(texture.id(), magic_circle(panel), whole, Color32::WHITE.gamma_multiply(opacity));
+        }
+        Motif::Bubbles { layers, opacity } => {
+            for layer in &layers {
+                let color = layer.color.gamma_multiply(opacity);
+                // The circle solid to `radius`, fading out by `fade`: its middle edge, smoothed.
+                for at in bubbles(area, layer) {
+                    painter.circle_filled(at, (layer.radius + layer.fade) / 2.0, color);
+                }
+            }
+        }
+        Motif::Crest { opacity, .. } => {
+            let texture = crest_texture(ui.ctx());
+            painter.image(texture.id(), crest(panel), whole, Color32::WHITE.gamma_multiply(opacity));
+        }
+    }
+}
+
+/// `rect` with corners `radius` round, filled with a linear gradient from `from` to `to` at
+/// `degrees` (CSS: 0deg up, clockwise), as one mesh.
+fn angled(painter: &egui::Painter, rect: Rect, radius: f32, degrees: f32, from: Color32, to: Color32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let dir = vec2(sin, -cos);
+    let length = (rect.width() * sin).abs() + (rect.height() * cos).abs();
+    let at = |p: Pos2| crate::theme::mix(to, ((p - rect.center()).dot(dir) / length + 0.5).clamp(0.0, 1.0), from);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), at(rect.center()));
+    let outline = crate::looks::neon::contour(rect, radius, 6);
+    for p in &outline {
+        mesh.colored_vertex(*p, at(*p));
+    }
+    let n = outline.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    painter.add(mesh);
+}
+
+/// What the card shows.
+pub struct Playing<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub loaded: bool,
+    pub cover: Option<&'a egui::TextureHandle>,
+    pub progress: f32,
+}
+
+/// A line of the card: `label` in italics (12 points of the record font, muted), then `text`.
+fn card_line(painter: &egui::Painter, label: &str, text: &str, size: f32, label_color: Color32, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    if !label.is_empty() {
+        job.append(label, 0.0, egui::TextFormat { font_id: egui::FontId::new(12.0, crate::fonts::record_text()), color: label_color, italics: true, ..Default::default() });
+    }
+    // A hair more than the space: the italics lean into it.
+    job.append(text, if label.is_empty() { 0.0 } else { 2.0 }, egui::TextFormat { font_id: egui::FontId::new(size, egui::FontFamily::Proportional), color, ..Default::default() });
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+/// The adventurer card (.np, wide) in the panel: its shadow, the surface (Darkness: steel, riveted
+/// at its corners), the progress bar along its bottom, the accent's double border, the cover
+/// ringed in the accent (else the note), the title (19 points of the record font; "No quest
+/// accepted" in italics with nothing loaded), "Party" the artist, "Guild" the album and the
+/// character's class. The cover opens the lyrics view (true); names cut short show whole on hover.
+pub fn paint_card(ui: &mut egui::Ui, t: &Tokens, panel: Rect, song: &Playing) -> bool {
+    let c = card(panel);
+    let painter = ui.painter().clone();
+    shade(&painter, c.rect, 10.0, 10.0, 24.0, rgba(0, 0, 0, 0.35));
+    let m = motif(t);
+    match m {
+        Motif::Crest { card, .. } => angled(&painter, c.rect, 10.0, 160.0, card[0], card[1]),
+        _ => {
+            painter.rect_filled(c.rect, 10.0, t.surface);
+        }
+    }
+    if let Motif::Crest { rivet: [light, dark], .. } = m {
+        for at in c.rivets {
+            painter.circle_filled(at, 3.25, dark);
+            painter.circle_filled(at, 2.25, light);
+        }
+    }
+    painter.rect_filled(c.track, 0.0, t.line);
+    let played = c.track.with_max_x(c.track.left() + c.track.width() * song.progress.clamp(0.0, 1.0));
+    painter.rect_filled(played, 0.0, t.accent);
+    // A 3-point double border: two lines of 1 with 1 between.
+    painter.rect_stroke(c.rect, 10.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    painter.rect_stroke(c.rect.shrink(2.0), 8.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    // The cover, ringed 2 in the accent; it and its ring open the lyrics view.
+    let ring = c.cover.expand(2.0);
+    painter.rect_filled(ring, 8.0, t.accent);
+    match song.cover {
+        Some(texture) => {
+            let uv = crate::app::cover_uv(texture.size_vec2(), c.cover.size());
+            painter.add(egui::epaint::RectShape::filled(c.cover, 6.0, Color32::WHITE).with_texture(texture.id(), uv));
+        }
+        None => {
+            painter.rect_filled(c.cover, 6.0, t.raised);
+            crate::ui::icons::paint(&painter, crate::ui::icons::Icon::Note, Rect::from_center_size(c.cover.center(), vec2(56.0, 56.0)), t.muted);
+        }
+    }
+    let mut response = ui.interact(ring, ui.scope_id().with("konosuba-cover"), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| crate::looks::neon::inside_rounded(ring, 8.0, p));
+    let open = response.clicked();
+    if response.hovered() {
+        response.on_hover_text("Full-window lyrics (L)");
+    }
+    let words = painter.with_clip_rect(Rect::from_x_y_ranges(c.text, c.rect.y_range()).intersect(painter.clip_rect()));
+    let width = c.text.span();
+    let place = |line: egui::Rangef, height: f32, galley: &egui::Galley| pos2(c.text.min, line.min + (height - galley.size().y) / 2.0);
+    let (title, title_text) = if song.loaded {
+        (crate::looks::neon::line(&painter, song.title, egui::FontId::new(19.0, crate::fonts::record()), 0.0, false, width), song.title)
+    } else {
+        (crate::looks::neon::line(&painter, "No quest accepted", egui::FontId::new(18.0, crate::fonts::record_text()), 0.0, true, width), "")
+    };
+    let at = place(c.lines[0], CARD_LINES[0], &title);
+    crate::looks::dj::whole_on_hover(ui, &title, at, title_text, "konosuba-title");
+    words.galley_with_override_text_color(at, title, t.text);
+    let label = |text: &'static str| if song.loaded { text } else { "" };
+    for (i, (prefix, text, color, id)) in [(label("Party "), song.artist, t.text, "konosuba-artist"), (label("Guild "), song.album, t.muted, "konosuba-album")].into_iter().enumerate() {
+        if text.is_empty() && prefix.is_empty() {
+            continue;
+        }
+        let galley = card_line(&painter, prefix, text, 13.0, t.muted, color, width);
+        let at = place(c.lines[1 + i], CARD_LINES[1 + i], &galley);
+        crate::looks::dj::whole_on_hover(ui, &galley, at, text, id);
+        words.galley(at, galley, color);
+    }
+    let mut job = egui::text::LayoutJob::single_section(format!("Class {}", class_name(t.character)), egui::TextFormat { font_id: egui::FontId::new(12.0, crate::fonts::record_text()), color: t.text, italics: true, ..Default::default() });
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    let galley = painter.layout_job(job);
+    words.galley(place(c.lines[3], CARD_LINES[3], &galley), galley, t.text);
+    open
+}
+
+/// The quest log's sheet (.upnext, wide): the surface at 90 %, 8 round, with a shadow.
+pub fn paint_quest_log(painter: &egui::Painter, rect: Rect, t: &Tokens) {
+    shade(painter, rect, 8.0, 8.0, 20.0, rgba(0, 0, 0, 0.3));
+    painter.rect_filled(rect, 8.0, t.surface.gamma_multiply(0.9));
+}
+
+/// A panel tab (styles.css .panel-tab: 28 tall, padded 0 10, 600 13 points, 6 round): the chosen
+/// one raised in the text colour, the others muted (the text colour hovered).
+pub fn panel_tab(ui: &mut egui::Ui, t: &Tokens, label: &str, selected: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::new(13.0, crate::fonts::bold()), Color32::PLACEHOLDER);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 28.0), egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, t.radius, t.raised);
+    }
+    let ink = if selected || response.hovered() { t.text } else { t.muted };
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    response
+}
+
+/// Play (.play-button: round, 42 across; on the counter in the accent with the on-accent colour,
+/// else the text colour with the surface's), 4 % bigger hovered. Only the circle answers.
+pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool, counter: bool) -> bool {
+    if !counter {
+        return crate::looks::future::play_button(ui, t, playing);
+    }
+    let (rect, mut response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let center = rect.center();
+    crate::looks::future::trim(&mut response, |p| p.distance(center) <= 21.0);
+    let radius = if response.hovered() { 21.0 * 1.04 } else { 21.0 };
+    ui.painter().circle_filled(center, radius, t.accent);
+    let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
+    crate::ui::icons::paint(ui.painter(), icon, Rect::from_center_size(center, vec2(22.0, 22.0)), t.on_accent);
+    let clicked = response.clicked();
+    if response.hovered() {
+        response.on_hover_text(if playing { "Pause" } else { "Play" });
+    }
+    clicked
+}
+
+/// The playback line (.horizon): 3 points (5 hovered), the played part showing --horizon (gold
+/// into the accent across the whole line), the rest the line colour; the white thumb with a ring
+/// of the accent at 40 % on hover. `share`: how far (`None`: nothing to play, a plain line).
+pub fn paint_horizon(ui: &egui::Ui, response: &egui::Response, t: &Tokens, share: Option<f32>) {
+    let rect = response.rect;
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    let hot = response.hovered() || response.dragged();
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), if hot { 5.0 } else { 3.0 }));
+    let x = crate::looks::neon::thumb_x(rect, 6.5, share);
+    let from = horizon_from(t.accent);
+    let along = |x: f32| mix(t.accent, ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0), from);
+    let mut mesh = egui::Mesh::default();
+    for (p, color) in [(track.left_top(), along(track.left())), (pos2(x, track.top()), along(x)), (pos2(x, track.bottom()), along(x)), (track.left_bottom(), along(track.left()))] {
+        mesh.colored_vertex(p, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+    painter.rect_filled(track.with_min_x(x), 0.0, t.line);
+    if hot {
+        let at = pos2(x, track.center().y);
+        painter.circle_filled(at, 6.5 + 3.0, t.accent.gamma_multiply(0.4));
+        painter.circle_filled(at, 6.5, Color32::WHITE);
+    }
+}
+
+/// The lyrics view's parchment scroll (.lv-glass, wide): a deep shadow, the rollers top and
+/// bottom (the surface mixed with oak), the surface between them, 14 round.
+pub fn paint_scroll(painter: &egui::Painter, pane: Rect, t: &Tokens) {
+    shade(painter, pane, 14.0, 24.0, 60.0, rgba(0, 0, 0, 0.45));
+    painter.rect_filled(pane, 14.0, roller_color(t.surface));
+    let [top, bottom] = rollers(pane);
+    painter.rect_filled(Rect::from_min_max(pos2(pane.left(), top.bottom()), pos2(pane.right(), bottom.top())), 0.0, t.surface);
+}
+
+/// The view's lines on the scroll (.lv-lines .lyric: 600 26 points of the record font, those not
+/// sung at 45 %, the sung one in the accent).
+pub fn view_lyrics(t: &Tokens) -> crate::ui::lyrics::Size {
+    crate::ui::lyrics::Size { text: 26.0, gap: 9.0, rest: 0.45, after: 0.45, sung: Some(t.accent), pencil: false, face: crate::ui::lyrics::Face::Record, upper: false, tube: false, band: false, tints: None, bubbles: None }
 }
 
 #[cfg(test)]
@@ -695,6 +1131,14 @@ mod tests {
     #[test]
     fn the_horizon_runs_from_gold_into_the_accent() {
         assert_eq!(horizon_from(hex(0xa3122a)), mix(hex(0xa3122a), 0.55, hex(0xd9b45a)));
+    }
+
+    #[test]
+    fn dialogs_and_menus_have_the_guilds_shadows() {
+        assert_eq!(backdrop(false), rgba(30, 18, 8, 0.4));
+        assert_eq!(backdrop(true), rgba(0, 0, 0, 0.55));
+        assert_eq!(menu_shadow(false), egui::epaint::Shadow { offset: [0, 10], blur: 26, spread: 0, color: rgba(40, 24, 10, 0.18) });
+        assert_eq!(menu_shadow(true), egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: rgba(0, 0, 0, 0.6) });
     }
 
     #[test]

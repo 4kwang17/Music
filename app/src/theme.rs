@@ -322,6 +322,12 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
     visuals.widgets.hovered = widget(t.container, t.text);
     visuals.widgets.active = widget(t.accent, t.on_accent);
     visuals.widgets.open = widget(t.container, t.text);
+    if t.look == Look::Konosuba {
+        // --menu-shadow, under menus and dialogs.
+        let shadow = crate::looks::konosuba::menu_shadow(dark);
+        visuals.popup_shadow = shadow;
+        visuals.window_shadow = shadow;
+    }
     ctx.set_visuals(visuals);
     crate::app::still_style(ctx);
 }

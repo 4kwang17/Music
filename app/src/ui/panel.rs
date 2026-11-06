@@ -108,7 +108,18 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
                 }
             }
         }
-        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")].into_iter().filter(|_| !deck && !slanted) {
+        let plain = crate::looks::konosuba::is_konosuba(t);
+        if plain {
+            // Konosuba: the shared tabs (styles.css .panel-tab), 18 in, 4 apart.
+            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
+                if crate::looks::konosuba::panel_tab(ui, t, label, each == tab).clicked() && each != tab {
+                    out.tab = Some(each);
+                }
+            }
+        }
+        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")].into_iter().filter(|_| !deck && !slanted && !plain) {
             let fill = if each == tab { t.container } else { egui::Color32::TRANSPARENT };
             let text: egui::WidgetText = if booklet {
                 let color = if each == tab { t.text } else { t.muted };
