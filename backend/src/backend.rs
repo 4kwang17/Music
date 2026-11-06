@@ -69,6 +69,9 @@ pub struct AppState {
     pub scanning: AtomicBool,
     /// Latest scan started; results of older scans are dropped.
     pub scan_generation: AtomicU64,
+    /// A folder the user picked whose scan hasn't finished: a Rescan of it in the meantime
+    /// replaces that scan, so it must remember the choice instead.
+    pub pending_choice: Mutex<Option<PathBuf>>,
     pub settings: Mutex<Settings>,
     pub settings_dirty: AtomicBool,
     pub audio_error: Option<String>,
@@ -348,6 +351,7 @@ pub fn start_with_output(
             root: Mutex::new(None),
             scanning: AtomicBool::new(false),
             scan_generation: AtomicU64::new(0),
+            pending_choice: Mutex::new(None),
             settings: Mutex::new(settings),
             settings_dirty: AtomicBool::new(false),
             audio_error,
@@ -456,6 +460,13 @@ pub enum ScanOrigin {
 /// Scan `root` on a background thread, then swap in the new library.
 pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
     let generation = backend.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    // A Rescan of a folder still being chosen finishes the choice; any other scan replaces it.
+    let origin = {
+        let mut pending = lock(&backend.pending_choice);
+        let origin = if origin == ScanOrigin::Rescan && pending.as_ref() == Some(&root) { ScanOrigin::Chosen } else { origin };
+        *pending = (origin == ScanOrigin::Chosen).then(|| root.clone());
+        origin
+    };
     *lock(&backend.root) = Some(root.clone());
     backend.scanning.store(true, Ordering::SeqCst);
     backend.send(Event::LibraryScan(ScanProgress { done: 0, total: 0 }));
@@ -486,6 +497,7 @@ pub fn start_scan(backend: &Backend, root: PathBuf, origin: ScanOrigin) {
             engine.set_library(library);
         }
         if origin == ScanOrigin::Chosen {
+            lock(&state.pending_choice).take();
             lock(&state.settings).library_dir = Some(root);
             state.settings_dirty.store(true, Ordering::SeqCst);
         }
@@ -665,6 +677,7 @@ pub(crate) fn test_state(library: Library, generation: u64) -> AppState {
         library_generation: AtomicU64::new(generation),
         scanning: AtomicBool::new(false),
         scan_generation: AtomicU64::new(generation),
+        pending_choice: Mutex::new(None),
         settings: Mutex::new(Settings::default()),
         settings_dirty: AtomicBool::new(false),
         audio_error: None,
