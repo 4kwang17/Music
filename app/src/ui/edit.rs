@@ -29,7 +29,7 @@ pub fn edit(ctx: &egui::Context, t: &Tokens, form: &mut EditForm) -> EditOut {
     let ((), close) = kit::modal(ctx, "edit-dialog", t, width, |ui| {
         kit::title(ui, t, &form.heading);
         let mut enter = false;
-        let scroll = egui::ScrollArea::vertical().max_height(kit::room(ctx, 120.0)).auto_shrink([false, true]);
+        let scroll = egui::ScrollArea::vertical().max_height(kit::room(ctx, t, 120.0)).auto_shrink([false, true]);
         scroll.show(ui, |ui| {
             let fresh = std::mem::take(&mut form.fresh);
             let mut focused = false;

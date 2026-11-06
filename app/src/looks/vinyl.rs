@@ -655,7 +655,7 @@ pub const PANEL_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { penc
 /// The lyrics view's on a narrow window: the shared lines, the sung one in pencil.
 pub const VIEW_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { pencil: true, ..crate::ui::lyrics::VIEW };
 /// The lyrics view's on the plinth (.lv-lines .lyric: 600 26px record, 45 %).
-pub const ROOM_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 26.0, gap: 9.0, rest: 0.45, after: 0.45, sung: None, pencil: true, face: crate::ui::lyrics::Face::Record, upper: false, tube: false, band: false, tints: None };
+pub const ROOM_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 26.0, gap: 9.0, rest: 0.45, after: 0.45, sung: None, pencil: true, face: crate::ui::lyrics::Face::Record, upper: false, tube: false, band: false, tints: None, bubbles: None };
 
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ impl MusicApp {
             (Look::Neon, _) if crate::looks::neon::in_club_at(t, ui.ctx().viewport_rect().size()) => self.club(ui, t, current, offset),
             (Look::Future, _) if crate::looks::future::in_bridge_at(t, ui.ctx().viewport_rect().size()) => self.bridge(ui, t, current, offset),
             (Look::Dj, _) if crate::looks::dj::in_booth_at(t, ui.ctx().viewport_rect().size()) => self.booth(ui, t, current, offset),
+            (Look::Bluearchive, _) => self.lobby(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -103,8 +104,63 @@ impl MusicApp {
             });
             return;
         }
+        if crate::looks::bluearchive::is_bluearchive(t) {
+            // The bottom menu: no bar of its own, the sky behind its segments; the horizon across
+            // its top edge reaches 7 above it.
+            let bottom = egui::Panel::bottom("player").exact_size(crate::looks::bluearchive::PLAYER).frame(egui::Frame::new());
+            bottom.show(ui, |ui| {
+                let rect = ui.max_rect();
+                ui.set_clip_rect(rect.expand2(egui::vec2(0.0, 7.0)).with_max_y(rect.bottom()));
+                self.player_bar(ui, t, current);
+            });
+            return;
+        }
         let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(16, 8)));
         bottom.show(ui, |ui| self.player_bar(ui, t, current));
+    }
+
+    /// Blue Archive at every width (bluearchive.css): the lobby bar across the top with its
+    /// stripes, the tabs as the Tasks screen's column down the left (from 860 points; in the bar
+    /// below that), the library and (above 980) the panel as see-through white panes on the sky,
+    /// the bottom menu along the bottom.
+    fn lobby(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::bluearchive as ba;
+        let c = ba::colors(t);
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let mut area = ui.max_rect();
+            area.max.y += ba::PLAYER;
+            let l = ba::lobby(area);
+            // The lobby bar: padded 0 16 0 10, its stripes behind it.
+            ba::paint_stripes(ui.painter(), l.top, &c);
+            let bar = egui::Rect::from_min_max(l.top.min + egui::vec2(10.0, 0.0), l.top.max - egui::vec2(16.0, 0.0));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            bar_ui.set_clip_rect(l.top);
+            self.top_bar(&mut bar_ui, t, l.column.is_none());
+            if l.column.is_some() {
+                for (i, (tab, rect)) in Tab::ALL.into_iter().zip(ba::column_tabs(area, Tab::ALL.len())).enumerate() {
+                    if ba::column_tab(ui, t, &c, rect, tab.label(), tab == self.tab, i).clicked() {
+                        self.set_tab(tab);
+                    }
+                }
+            }
+            ba::paint_pane(ui.painter(), l.library, t, &c);
+            let list = l.library.shrink2(egui::vec2(10.0, 4.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            // egui fades a list's cut edge into the window's background, not the pane's: none.
+            list_ui.spacing_mut().scroll.fade.strength = 0.0;
+            self.library(&mut list_ui, t, current, offset);
+            ba::paint_corner(ui.painter(), l.library, t.radius_dialog, t.accent);
+            if let Some(panel) = l.panel {
+                ba::paint_pane(ui.painter(), panel, t, &c);
+                let mut panel_ui = ui.new_child(egui::UiBuilder::new().max_rect(panel));
+                panel_ui.set_clip_rect(panel);
+                panel_ui.spacing_mut().scroll.fade.strength = 0.0;
+                self.panel(&mut panel_ui, t, current);
+                ba::paint_corner(ui.painter(), panel, t.radius_dialog, t.accent);
+            }
+        });
     }
 
     /// Neon on a wide window (neon.css, min-width 980px): the marquee across the top, the signs

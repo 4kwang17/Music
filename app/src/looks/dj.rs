@@ -585,6 +585,7 @@ pub const BOOTH_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size {
     tube: false,
     band: false,
     tints: Some(crate::ui::lyrics::Tints { rest: Color32::from_rgb(0x6b, 0x71, 0x7b), sung: Color32::WHITE, after: Color32::from_rgb(0xb3, 0xb9, 0xc2), sung_size: 34.0, after_size: 26.0 }),
+    bubbles: None,
 };
 
 /// The booth display's tokens (dj.css .lyrics-view, wide): black glass, the names and messages

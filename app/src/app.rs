@@ -977,7 +977,9 @@ impl MusicApp {
                         chosen = Some((choice, row));
                     }
                 };
-                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, self.scroll_to.take(), offset, "songs", &mut menu);
+                let scroll_to = self.scroll_to.take();
+                let covers = &mut self.covers;
+                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, scroll_to, offset, "songs", &mut menu, &mut |ctx, id| covers.get(ctx, id));
                 if let Some((ids, start)) = out.play {
                     self.play_list(ids, start);
                 }
@@ -1083,10 +1085,12 @@ impl MusicApp {
             }
         };
         let progress = self.progress();
+        let covers = &mut self.covers;
+        let mut cover = |ctx: &egui::Context, id| covers.get(ctx, id);
         let Some(page) = self.model.page() else { return };
         let out = match &mut page.songs {
-            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu),
-            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu),
+            crate::model::PageSongs::Songs(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu, &mut cover),
+            crate::model::PageSongs::Playlist(list) => crate::ui::songs::show(ui, list, t, current, progress, scroll_to, offset, "page", &mut menu, &mut cover),
         };
         if let Some((ids, start)) = out.play {
             self.play_list(ids, start);
@@ -1161,7 +1165,11 @@ impl MusicApp {
             }
             PanelTab::Lyrics => {
                 let position = self.position_now();
-                let size = if t.look == music_backend::settings::Look::Vinyl { &crate::looks::vinyl::PANEL_LYRICS } else { &crate::ui::lyrics::PANEL };
+                let size = match t.look {
+                    music_backend::settings::Look::Vinyl => &crate::looks::vinyl::PANEL_LYRICS,
+                    music_backend::settings::Look::Bluearchive => &crate::looks::bluearchive::PANEL_LYRICS,
+                    _ => &crate::ui::lyrics::PANEL,
+                };
                 let out = crate::ui::lyrics::show(ui, t, &self.lyrics.shown, position, &mut self.panel_lines, size, "panel-lyrics");
                 self.apply_lyrics(ui.ctx(), out);
             }
@@ -1290,6 +1298,11 @@ impl eframe::App for MusicApp {
             // The faint grid behind everything (future.css body, every width).
             ui.painter().rect_filled(viewport, 0.0, tokens.bg);
             crate::looks::future::paint_grid(ui.painter(), viewport, crate::looks::future::colors(&tokens).grid);
+            fills.0 = egui::Color32::TRANSPARENT;
+        }
+        if tokens.look == music_backend::settings::Look::Bluearchive {
+            // The sky with its clouds behind everything (bluearchive.css body, every width).
+            crate::looks::bluearchive::paint_sky(ui, viewport, &crate::looks::bluearchive::colors(&tokens));
             fills.0 = egui::Color32::TRANSPARENT;
         }
         if club {

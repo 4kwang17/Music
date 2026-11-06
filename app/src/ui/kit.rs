@@ -4,10 +4,13 @@ use eframe::egui::{self, Color32, RichText};
 
 use crate::theme::Tokens;
 
+/// A dialog's padding (.dialog: 22 24 20).
+const MARGIN: egui::Margin = egui::Margin { left: 24, right: 24, top: 22, bottom: 20 };
+
 /// A modal dialog `width` wide (narrower in a small window), its frame as .dialog's.
 /// Gives what `content` gave and whether Esc or a click outside asked it to close.
 pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> (R, bool) {
-    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(egui::Margin { left: 24, right: 24, top: 22, bottom: 20 }).stroke(egui::Stroke::new(1.0, t.line));
+    let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(MARGIN).stroke(egui::Stroke::new(1.0, t.line));
     let width = (ctx.content_rect().width() - 32.0).min(width) - 48.0;
     let margin = frame.inner_margin;
     let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique(id)), t, frame).show(ctx, |ui| {
@@ -19,7 +22,9 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: 
             for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
                 w.corner_radius = corners;
             }
-            content(ui)
+            let inner = content(ui);
+            crate::looks::bluearchive::dialog_corner(ui, t, margin);
+            inner
         })
     });
     let close = shown.should_close();
@@ -27,11 +32,17 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: 
 }
 
 /// The most a dialog's scrolling part may take, leaving room for its title and buttons.
-pub fn room(ctx: &egui::Context, taken: f32) -> f32 {
-    (ctx.content_rect().height() - 32.0 - 42.0 - taken).max(120.0)
+pub fn room(ctx: &egui::Context, t: &Tokens, taken: f32) -> f32 {
+    // Blue Archive's title strip is taller than a plain title.
+    let strip = if crate::looks::bluearchive::is_bluearchive(t) { crate::looks::bluearchive::TITLE_STRIP_EXTRA } else { 0.0 };
+    (ctx.content_rect().height() - 32.0 - 42.0 - taken - strip).max(120.0)
 }
 
 pub fn title(ui: &mut egui::Ui, t: &Tokens, text: &str) {
+    if crate::looks::bluearchive::is_bluearchive(t) {
+        crate::looks::bluearchive::title_strip(ui, t, text, MARGIN);
+        return;
+    }
     ui.label(RichText::new(text).size(22.0).family(crate::fonts::record()).color(t.text));
     ui.add_space(12.0);
 }

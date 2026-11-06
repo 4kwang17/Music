@@ -67,6 +67,19 @@ pub struct Size {
     pub band: bool,
     /// Each line's own colour and size (DJ's booth display), else the text colour faded.
     pub tints: Option<Tints>,
+    /// Synced lines as chat bubbles (Blue Archive's MomoTalk).
+    pub bubbles: Option<Bubbles>,
+}
+
+/// Lines as chat bubbles (bluearchive.css .lyrics-lines.synced .lyric): each line a bubble 8 in
+/// from the side, at most 85 % of the lines' width, padded `padding`, 8 apart; the sung one blue
+/// on the right, the ones after it faded to 55 %. `inset`: how far in the lines' box is from
+/// the list's edge; `rest`: how big lines not sung are drawn, toward their bottom left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bubbles {
+    pub padding: egui::Vec2,
+    pub inset: f32,
+    pub rest: f32,
 }
 
 /// The colours of lines not sung, the sung one and the one after it, and the sung one's and the
@@ -94,10 +107,10 @@ pub enum Face {
     Mono,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None, bubbles: None };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None, bubbles: None };
 /// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
-pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None, bubbles: None };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -151,7 +164,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     (None, false, false) => (t.text.gamma_multiply(size.rest), size.text),
                 };
                 let words = if line.text.is_empty() { "♪".to_string() } else if size.upper { line.text.to_uppercase() } else { line.text.clone() };
-                let text = RichText::new(words).color(color).size(text_size);
+                let text = RichText::new(words.as_str()).color(color).size(text_size);
                 let text = match (size.face, is_sung) {
                     (Face::Ui, _) => text,
                     (Face::RecordText, false) => text.family(crate::fonts::record_text()),
@@ -161,7 +174,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                 };
                 let text = if is_sung { text.strong() } else { text };
                 let label = egui::Label::new(text).wrap().sense(egui::Sense::click());
-                let response = if is_sung && size.tube {
+                let response = if let Some(b) = size.bubbles {
+                    if i == 0 {
+                        ui.add_space(8.0);
+                    }
+                    let after_sung = sung.is_some_and(|s| i > s);
+                    bubble_line(ui, t, &words, size, b, is_sung, after_sung, i)
+                } else if is_sung && size.tube {
                     // Lit in neon tube letters (neon.css .lv-lines .lyric.sung), steady.
                     let (at, galley, response) = label.layout_in_ui(ui);
                     crate::looks::neon::paint_tube(ui.painter(), at, galley, t);
@@ -201,6 +220,37 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
         }
     });
     out
+}
+
+/// A synced line as a chat bubble (see [`Bubbles`]); the bubble (and its tail) answers.
+#[allow(clippy::too_many_arguments)]
+fn bubble_line(ui: &mut egui::Ui, t: &Tokens, text: &str, size: &Size, b: Bubbles, sung: bool, after_sung: bool, index: usize) -> egui::Response {
+    use crate::looks::bluearchive as ba;
+    let whole = ui.max_rect().x_range();
+    let lane = egui::Rangef::new(whole.min + b.inset, whole.max - b.inset);
+    let scale = if sung { 1.0 } else { b.rest };
+    let family = match (size.face, sung) {
+        (Face::Record, _) => crate::fonts::record(),
+        (_, true) => crate::fonts::bold(),
+        (_, false) => egui::FontFamily::Proportional,
+    };
+    let wrap = (0.85 * lane.span() - 2.0 * b.padding.x).max(20.0);
+    let format = egui::text::TextFormat { font_id: egui::FontId::new(size.text * scale, family), color: egui::Color32::PLACEHOLDER, ..Default::default() };
+    let mut job = egui::text::LayoutJob::single_section(text.to_string(), format);
+    job.wrap = egui::text::TextWrapping { max_width: wrap * scale, ..Default::default() };
+    let galley = ui.painter().layout_job(job);
+    // The line takes its whole size; one not sung is drawn smaller toward its bottom corner.
+    let (row, _) = ui.allocate_exact_size(egui::vec2(whole.span(), galley.size().y / scale + 2.0 * b.padding.y), egui::Sense::hover());
+    let padding = b.padding * scale;
+    let bubble = ba::bubble(lane, row.bottom() - galley.size().y - 2.0 * padding.y, galley.size(), padding, sung);
+    let hit = bubble.rect.union(egui::Rect::from_points(&bubble.tail));
+    let mut response = ui.interact(hit, ui.scope_id().with(("bubble", index)), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| ba::inside_bubble(&bubble, p));
+    let alpha = if after_sung { 0.55 } else { 1.0 };
+    let (fill, ink) = if sung { (t.accent, t.on_accent) } else { (t.raised, t.text) };
+    ba::paint_bubble(ui.painter(), &bubble, fill.gamma_multiply(alpha));
+    ui.painter().galley_with_override_text_color(bubble.rect.min + padding, galley, ink.gamma_multiply(alpha));
+    response
 }
 
 #[cfg(test)]
