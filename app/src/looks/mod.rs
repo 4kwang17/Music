@@ -2,6 +2,7 @@
 //! still (spec §6.2). One module per look; the window's layouts that use them are in
 //! `app/layouts.rs`.
 
+pub mod dj;
 pub mod future;
 pub mod neon;
 pub mod studio;
