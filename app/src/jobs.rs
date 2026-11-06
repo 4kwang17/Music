@@ -25,8 +25,6 @@ pub struct Done {
     pub renamed: bool,
     /// Look again started for this many songs (Settings shows it).
     pub look_again: Option<usize>,
-    /// The language (first) couldn't be saved: show names in the one before (second) again.
-    pub language_back: Option<(music_backend::settings::Language, music_backend::settings::Language)>,
     /// Ask for the playing song's lyrics again (lookups were turned on).
     pub relookup: bool,
     /// A write of music files started (true) or ended (false): no folder change meanwhile.
@@ -49,16 +47,14 @@ pub(crate) fn guarded(job: impl FnOnce() -> Done) -> Done {
 
 /// An answer for one of the dialogs.
 pub enum Reply {
-    /// Edit's save: the aliases as saved (when they were), then the files' report, or why not.
-    Edited { aliases: Option<Vec<music_backend::aliases::Alias>>, result: Result<Option<music_backend::backend::EditReport>, String> },
+    /// Edit's save: the files' report, or why not.
+    Edited(Result<music_backend::backend::EditReport, String>),
     /// What couldn't be done, for the report dialog: a title, a summary and a line per problem.
     Report { title: String, lines: Vec<String> },
     /// For Find lyrics opening `opened`.
     Lyrics { opened: u64, answer: crate::findlyrics::Answer },
     /// Find genres run `run`'s answer for row `index`.
     Genre { run: u64, index: usize, answer: Result<Option<music_backend::genres::GenreFound>, String> },
-    /// Edit aliases' save: every alias as saved, or why not.
-    AliasesSaved(Result<Vec<music_backend::aliases::Alias>, String>),
 }
 
 impl Done {

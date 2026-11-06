@@ -2,7 +2,6 @@
 //! through aliases), the Songs list after search and sort, the selection, and
 //! the status line and empty states (main.js, tracklist.js).
 
-use music_backend::aliases::Alias;
 use music_backend::backend::LibraryDto;
 use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
 #[cfg(test)]
@@ -772,16 +771,6 @@ impl Model {
         self.scan = Some((done, total));
     }
 
-    pub fn set_aliases(&mut self, rows: Vec<Alias>) {
-        self.index = AliasIndex::new(&rows);
-        self.reshow(false);
-    }
-
-    pub fn set_language(&mut self, lang: Lang) {
-        self.lang = lang;
-        self.reshow(false);
-    }
-
     /// The songs as shown and their search text, made again after the library, aliases or language change.
     fn reshow(&mut self, renumbered: bool) {
         let shown: Vec<ShownTrack> = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
@@ -1483,19 +1472,6 @@ mod tests {
         // Row 1 was removed: place 1 is another song now.
         m.set_playlists(road_trip(2, &[0, 2]));
         assert_eq!(selected(&mut m), Vec::<u64>::new(), "a new revision: the selection goes");
-    }
-
-    #[test]
-    fn a_page_follows_its_group_after_an_alias_change() {
-        use music_backend::aliases::Alias;
-        let mut m = albums_library();
-        m.open_page(Tab::Artists, 1); // Yorushika
-        m.set_aliases(vec![Alias { en: Some("Yorushika".into()), kr: Some("요루시카".into()), jp: Some("ヨルシカ".into()) }]);
-        let page = m.page().expect("still open");
-        let PageSongs::Songs(list) = &page.songs else { panic!("an artist's songs") };
-        let mut ids: Vec<u32> = list.rows().iter().map(|t| t.track.id).collect();
-        ids.sort();
-        assert_eq!(ids, vec![0, 1], "Yorushika's songs, not another artist's");
     }
 
     #[test]

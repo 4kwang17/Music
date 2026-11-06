@@ -109,11 +109,6 @@ pub fn problem_box(ui: &mut egui::Ui, t: &Tokens, lines: &[String]) {
     });
 }
 
-/// A line under a field saying what's wrong, in the accent (.field-problem, .alias-problem).
-pub fn problem(ui: &mut egui::Ui, t: &Tokens, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(t.accent)).wrap());
-}
-
 /// The names under a focused field that hold what's typed (a datalist), clicked to fill it.
 /// Gives the one clicked.
 pub fn suggest(ui: &mut egui::Ui, t: &Tokens, field: &egui::Response, names: &[&str]) -> Option<String> {
