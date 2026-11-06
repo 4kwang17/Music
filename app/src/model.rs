@@ -655,6 +655,11 @@ impl Model {
         &self.tracks
     }
 
+    /// The music folder's whole path, if one is chosen.
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+
     /// The scanning flag (Edit… is off while a scan runs).
     pub fn scanning(&self) -> bool {
         self.scanning
@@ -893,6 +898,14 @@ impl Model {
     }
 }
 
+/// The folder button's tooltip: the folder's whole path and what a click does (main.js setLibrary).
+pub fn folder_tip(root: Option<&str>) -> String {
+    match root {
+        Some(root) => format!("{root}\nClick to choose another folder"),
+        None => "Choose your music folder".into(),
+    }
+}
+
 /// The lossless badge (player.js): how the song reaches the speakers.
 pub fn badge(output: &music_core::OutputInfo) -> String {
     match output.mode {
@@ -1056,6 +1069,13 @@ mod tests {
         assert_eq!(m.empty(), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
         m.set_query("rain");
         assert_eq!(m.empty(), None);
+    }
+
+    #[test]
+    fn the_folder_buttons_tooltip_names_the_folder() {
+        // main.js setLibrary: the folder's whole path, then what a click does.
+        assert_eq!(folder_tip(None), "Choose your music folder");
+        assert_eq!(folder_tip(Some("/home/ada/Music")), "/home/ada/Music\nClick to choose another folder");
     }
 
     #[test]

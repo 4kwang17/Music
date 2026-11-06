@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, pos2};
 #[cfg_attr(not(test), allow(dead_code))] // Collapse and More: phase 4
 pub enum Icon {
     Folder,
+    Refresh,
     Settings,
     Play,
     Pause,
@@ -32,8 +33,9 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 22] = [
+    pub const ALL: [Icon; 23] = [
         Icon::Folder,
+        Icon::Refresh,
         Icon::Settings,
         Icon::Play,
         Icon::Pause,
@@ -78,6 +80,22 @@ pub fn shapes(icon: Icon, rect: Rect, color: Color32) -> Vec<Shape> {
     };
     match icon {
         Icon::Folder => vec![closed(&[(3.5, 7.5), (5.5, 5.5), (9.5, 5.5), (11.5, 7.7), (18.5, 7.7), (20.5, 9.7), (20.5, 17.0), (18.5, 19.0), (5.5, 19.0), (3.5, 17.0)])],
+        // Two arcs of a circle (7.5 round the middle), each ending in an arrowhead (i-refresh).
+        Icon::Refresh => {
+            let round = |center: (f32, f32), from: f32, to: f32| -> Vec<(f32, f32)> {
+                (0..=12)
+                    .map(|i| {
+                        let angle = (from + (to - from) * i as f32 / 12.0).to_radians();
+                        (center.0 + 7.5 * angle.cos(), center.1 + 7.5 * angle.sin())
+                    })
+                    .collect()
+            };
+            let mut top = round((12.06, 11.98), -7.48, -141.43);
+            top.push((4.5, 9.0));
+            let mut bottom = round((11.94, 12.02), 172.52, 38.57);
+            bottom.push((19.5, 15.0));
+            vec![line(&top), line(&[(4.5, 5.0), (4.5, 9.0), (8.5, 9.0)]), line(&bottom), line(&[(19.5, 19.0), (19.5, 15.0), (15.5, 15.0)])]
+        }
         Icon::Settings => {
             let center = at(12.0, 12.0);
             let teeth: Vec<Pos2> = (0..16)
@@ -157,15 +175,22 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
 
 /// A round button showing `icon`; `fill` behind it (transparent for a plain one).
 pub fn button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32, fill: Color32, tooltip: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-    let hovered = response.hovered();
+    button_enabled(ui, icon, size, color, fill, tooltip, true)
+}
+
+/// [`button`], or off unless `enabled`: dimmed to 40 %, not lit when hovered, and a click does
+/// nothing (.icon-button:disabled); its tooltip still shows.
+pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32, fill: Color32, tooltip: &str, enabled: bool) -> egui::Response {
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), sense);
+    let hovered = enabled && response.hovered();
     let visuals = ui.visuals();
     let bg = if hovered && fill == Color32::TRANSPARENT { visuals.widgets.hovered.bg_fill } else { fill };
     if bg != Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, size / 2.0, bg);
     }
     let inner = Rect::from_center_size(rect.center(), egui::vec2(size * 0.6, size * 0.6));
-    paint(ui.painter(), icon, inner, color);
+    paint(ui.painter(), icon, inner, if enabled { color } else { color.gamma_multiply(0.4) });
     response.on_hover_text(tooltip)
 }
 

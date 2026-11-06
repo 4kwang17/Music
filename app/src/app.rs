@@ -893,6 +893,17 @@ impl MusicApp {
         });
     }
 
+    /// Scan the music folder again (main.js rescan-button; a failure says why).
+    fn rescan(&mut self, ctx: &egui::Context) {
+        if self.writes > 0 {
+            return;
+        }
+        self.jobs.run_free(ctx, |b| match b.rescan() {
+            Ok(()) => crate::jobs::Done::default(),
+            Err(error) => crate::jobs::Done::toast(error),
+        });
+    }
+
     fn take_events(&mut self, ctx: &egui::Context) {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
@@ -957,10 +968,16 @@ impl MusicApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, show_tabs: bool) {
         let status = self.model.status_line(self.tab);
         let focus = std::mem::take(&mut self.focus_search);
-        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs, writing: self.writes > 0 };
+        let folder_tip = crate::model::folder_tip(self.model.root());
+        let writing = self.writes > 0;
+        let can_rescan = self.model.root().is_some() && !writing;
+        let shown = crate::ui::topbar::Bar { folder: self.folder.as_deref(), folder_tip: &folder_tip, can_rescan, tab: self.tab, page: self.model.page_open(), query: self.model.search_text(self.tab), status: &status, focus_search: focus, show_tabs, writing };
         let bar = crate::ui::topbar::show(ui, t, &shown);
         if bar.choose_folder {
             self.choose_folder();
+        }
+        if bar.rescan {
+            self.rescan(ui.ctx());
         }
         if let Some(tab) = bar.tab {
             self.set_tab(tab);
