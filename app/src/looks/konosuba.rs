@@ -440,7 +440,9 @@ fn shield() -> Vec<Pos2> {
 /// The crest's colour at (`x`, `y`) of its 60 × 70 drawing, a pixel `px` across.
 pub fn crest_pixel(x: f32, y: f32, px: f32) -> Color32 {
     let p = pos2(x, y);
-    let outline = shield();
+    // Made once: the picture asks for every one of its pixels.
+    static OUTLINE: std::sync::LazyLock<Vec<Pos2>> = std::sync::LazyLock::new(shield);
+    let outline: &[Pos2] = &OUTLINE;
     // Inside the shield: a ray to the right crosses its outline an odd number of times.
     let crossings = outline.windows(2).filter(|w| (w[0].y > y) != (w[1].y > y) && x < w[0].x + (y - w[0].y) / (w[1].y - w[0].y) * (w[1].x - w[0].x)).count();
     let edge = outline.windows(2).map(|w| to_segment(p, w[0], w[1])).fold(f32::INFINITY, f32::min);

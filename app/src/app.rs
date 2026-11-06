@@ -967,8 +967,9 @@ impl MusicApp {
                 }
             }
             None => {
-                // A page is what shows under the column heads (about 40 points).
-                self.page_rows = (((ui.available_height() - 40.0) / t.row_height) as usize).max(1);
+                // A page is what shows under the column heads (about 40 points; 42 under Konosuba's).
+                let heads = if crate::looks::konosuba::is_konosuba(t) { 42.0 } else { 40.0 };
+                self.page_rows = (((ui.available_height() - heads) / t.row_height) as usize).max(1);
                 let progress = self.progress();
                 let song_menu = self.song_menu();
                 let mut chosen = None;
