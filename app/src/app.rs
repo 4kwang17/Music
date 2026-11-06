@@ -967,7 +967,7 @@ impl MusicApp {
                 let song_menu = self.song_menu();
                 let mut chosen = None;
                 let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
-                    if let Some(choice) = crate::ui::menu::songs(ui, &song_menu, found) {
+                    if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
                         chosen = Some((choice, row));
                     }
                 };
@@ -1001,7 +1001,7 @@ impl MusicApp {
         let mut chosen = None;
         let mut menu = |ui: &mut egui::Ui, index: usize| {
             let Some(group) = held.clone().filter(|(i, _)| *i == index).map(|(_, g)| g).or_else(|| model.group_at(tab, index)) else { return };
-            if let Some(choice) = crate::ui::menu::group(ui, &model.group_menu(&group)) {
+            if let Some(choice) = crate::ui::menu::group(ui, t, &model.group_menu(&group)) {
                 chosen = Some((choice, group));
             }
         };
@@ -1041,7 +1041,7 @@ impl MusicApp {
         let group_menu = crate::ui::menu::GroupMenu { page: true, ..self.model.group_menu(&group) };
         let mut chosen = None;
         let mut menu = |ui: &mut egui::Ui| {
-            if let Some(choice) = crate::ui::menu::group(ui, &group_menu) {
+            if let Some(choice) = crate::ui::menu::group(ui, t, &group_menu) {
                 chosen = Some(choice);
             }
         };
@@ -1072,7 +1072,7 @@ impl MusicApp {
         let song_menu = self.song_menu();
         let mut chosen = None;
         let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
-            if let Some(choice) = crate::ui::menu::songs(ui, &song_menu, found) {
+            if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
                 chosen = Some((choice, row));
             }
         };
@@ -1265,13 +1265,21 @@ impl eframe::App for MusicApp {
         let room = crate::looks::vinyl::in_room_at(&tokens, viewport.width());
         // Neon's club is on its wall, the lyrics view too: no cover behind it.
         let club = crate::looks::neon::in_club_at(&tokens, viewport.size());
-        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club);
+        // Future's bridge: the lyrics view is a readout on the grid, no cover behind it.
+        let bridge = crate::looks::future::in_bridge_at(&tokens, viewport.size());
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {
             // A faint paper grain behind everything (vinyl.css body).
             ui.painter().rect_filled(viewport, 0.0, tokens.bg);
             crate::looks::vinyl::paint_grain(ui, viewport, &crate::looks::vinyl::room(tokens.dark));
+            fills.0 = egui::Color32::TRANSPARENT;
+        }
+        if tokens.look == music_backend::settings::Look::Future {
+            // The faint grid behind everything (future.css body, every width).
+            ui.painter().rect_filled(viewport, 0.0, tokens.bg);
+            crate::looks::future::paint_grid(ui.painter(), viewport, crate::looks::future::colors(&tokens).grid);
             fills.0 = egui::Color32::TRANSPARENT;
         }
         if club {

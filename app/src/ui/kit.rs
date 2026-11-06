@@ -9,15 +9,18 @@ use crate::theme::Tokens;
 pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> (R, bool) {
     let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(egui::Margin { left: 24, right: 24, top: 22, bottom: 20 }).stroke(egui::Stroke::new(1.0, t.line));
     let width = (ctx.content_rect().width() - 32.0).min(width) - 48.0;
-    let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
-        ui.set_width(width);
-        // Fields and boxes in a dialog have the look's corners, not the window's pills.
-        let corners = egui::CornerRadius::same(t.radius.min(255.0) as u8);
-        let widgets = &mut ui.visuals_mut().widgets;
-        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
-            w.corner_radius = corners;
-        }
-        content(ui)
+    let margin = frame.inner_margin;
+    let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique(id)), t, frame).show(ctx, |ui| {
+        crate::looks::future::cut_panel(ui, t, margin, |ui| {
+            ui.set_width(width);
+            // Fields and boxes in a dialog have the look's corners, not the window's pills.
+            let corners = egui::CornerRadius::same(t.radius.min(255.0) as u8);
+            let widgets = &mut ui.visuals_mut().widgets;
+            for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+                w.corner_radius = corners;
+            }
+            content(ui)
+        })
     });
     let close = shown.should_close();
     (shown.inner, close)
@@ -63,18 +66,18 @@ pub fn field(ui: &mut egui::Ui, t: &Tokens, label: &str, text: &mut String, plac
 
 pub fn primary(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(label).color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-    crate::looks::neon::glowing(ui, t, |ui| ui.add_enabled(enabled, button))
+    crate::looks::neon::glowing(ui, t, |ui| crate::looks::future::cut_button(ui, t, button, t.accent, enabled))
 }
 
 pub fn secondary(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(label).color(t.text)).fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-    ui.add_enabled(enabled, button)
+    crate::looks::future::cut_button(ui, t, button, t.raised, enabled)
 }
 
 /// A smaller secondary button (Also try's names, the sync tools).
 pub fn small(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(label).size(12.5).color(t.text)).fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 28.0)).truncate();
-    ui.add_enabled(enabled, button)
+    crate::looks::future::cut_button(ui, t, button, t.raised, enabled)
 }
 
 /// A summary and a line per problem, on the raised colour (.dialog-problem).

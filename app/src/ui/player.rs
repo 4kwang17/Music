@@ -49,6 +49,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     // the volume as .volume, glowing at night.
     let neon = (t.look == music_backend::settings::Look::Neon).then(|| crate::looks::neon::colors(t.dark, t.accent));
     let club = crate::looks::neon::in_club(t, ui.ctx());
+    // Future, every width: the round Play (.play-button), the horizon (the accent's gradient, an
+    // accent thumb; ticks every 24 on the bridge) and the volume as .volume.
+    let future = (t.look == music_backend::settings::Look::Future).then(|| crate::looks::future::colors(t));
+    let bridge = crate::looks::future::on_bridge(t, ui.ctx());
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
@@ -90,7 +94,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if console.is_some() {
                     return;
                 }
-                let play_width = if neon.is_some() { 42.0 + 8.0 } else { 48.0 };
+                let play_width = if neon.is_some() || future.is_some() { 42.0 + 8.0 } else { 48.0 };
                 let row = 5.0 * 36.0 + play_width + 4.0 * 8.0;
                 ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -106,6 +110,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                     if crate::looks::vinyl::play_button(ui, playing).clicked() {
                         out.toggle_play = true;
                     }
+                } else if future.is_some() {
+                    // .play-button's margin: 6 more either side than the transport's gap of 6.
+                    ui.add_space(4.0);
+                    if crate::looks::future::play_button(ui, t, playing) {
+                        out.toggle_play = true;
+                    }
+                    ui.add_space(4.0);
                 } else if neon.is_some() {
                     // .play-button's margin: 6 more either side than the transport's gap of 6.
                     ui.add_space(4.0);
@@ -140,6 +151,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 let max = duration.unwrap_or(0).max(1) as f64;
                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
                 let response = match (&console, &plinth) {
+                    (None, None) if let Some(c) = &future => {
+                        let size = egui::vec2(ui.spacing().slider_width, 14.0);
+                        let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
+                        let share = duration.map(|_| (value / max) as f32);
+                        crate::looks::future::paint_horizon(ui, &response, t, c, share, bridge);
+                        response
+                    }
                     (None, None) if let Some(c) = &neon => {
                         let size = egui::vec2(ui.spacing().slider_width, 14.0);
                         let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
@@ -182,7 +200,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             ui.spacing_mut().slider_width = 96.0;
             let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
             let slider = match (&console, &plinth) {
-                (None, None) if neon.is_some() => {
+                (None, None) if neon.is_some() || future.is_some() => {
                     let mut level = value as f64;
                     let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
                     value = level as f32;
@@ -206,7 +224,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 (None, None) => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
             // The desk's and the plinth's faders are drawn dimmed in an enabled ui, so their note shows on hover.
-            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some()) {
+            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some() || future.is_some()) {
                 (true, true) => slider.on_hover_text(full),
                 (true, false) => slider.on_disabled_hover_text(full),
                 _ => slider,

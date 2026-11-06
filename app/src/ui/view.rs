@@ -53,13 +53,20 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     if club.is_some() {
         crate::looks::neon::paint_wall(ui, area, t.dark);
     }
-    match backdrop.filter(|_| !prompter && room.is_none() && club.is_none()) {
+    // Future on a wide window: a readout on the grid (future.css .lyrics-view, min-width 981px):
+    // no cover behind it, a round cover, the lines on a cut glass.
+    let bridge = crate::looks::future::on_bridge(t, ui.ctx()).then(|| crate::looks::future::colors(t));
+    if let Some(c) = &bridge {
+        ui.painter().rect_filled(area, 0.0, t.bg);
+        crate::looks::future::paint_grid(ui.painter(), area, c.grid);
+    }
+    match backdrop.filter(|_| !prompter && room.is_none() && club.is_none() && bridge.is_none()) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
             ui.painter().rect_filled(area, 0.0, t.bg.gamma_multiply(0.55));
         }
-        None if room.is_some() || club.is_some() => {}
+        None if room.is_some() || club.is_some() || bridge.is_some() => {}
         None => {
             ui.painter().rect_filled(area, 0.0, t.bg);
         }
@@ -78,17 +85,23 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     let left = egui::Rect::from_min_size(inner.min, egui::vec2(side, inner.height()));
     let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Center)));
     left_ui.add_space(((inner.height() - side - 80.0) / 2.0).max(0.0));
-    let (rect, response) = left_ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    let (rect, mut response) = left_ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    // The bridge's cover is round (.lv-cover: 50 %), with a faint light ring: only its circle answers.
+    let corner = if bridge.is_some() { side / 2.0 } else { t.radius_large };
+    if bridge.is_some() {
+        crate::looks::future::trim(&mut response, |p| p.distance(rect.center()) <= side / 2.0);
+        left_ui.painter().circle_filled(rect.center(), side / 2.0 + 1.0, egui::Color32::from_white_alpha(36));
+    }
     if let Some(r) = &room {
         // The record, standing still, its label the cover (.lv-cover).
         crate::looks::vinyl::paint_record(&left_ui, rect.center(), side / 2.0, r, t.accent, song.cover, &crate::looks::vinyl::IN_VIEW);
     } else {
         match song.cover {
             Some(texture) => {
-                egui::Image::new(texture).corner_radius(t.radius_large).paint_at(&left_ui, rect);
+                egui::Image::new(texture).corner_radius(corner).paint_at(&left_ui, rect);
             }
             None => {
-                left_ui.painter().rect_filled(rect, t.radius_large, t.raised);
+                left_ui.painter().rect_filled(rect, corner, t.raised);
                 let note = egui::Rect::from_center_size(rect.center(), egui::vec2(side * 0.3, side * 0.3));
                 icons::paint(left_ui.painter(), Icon::Note, note, t.muted);
             }
@@ -111,12 +124,16 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         ui.painter().rect_filled(pane, 3.0, r.paper);
     } else if let Some(c) = &club {
         crate::looks::neon::paint_glass(ui.painter(), pane, t, c);
+    } else if let Some(c) = &bridge {
+        // .lv-glass: the surface at 90 %, a 1-point border of the line colour, its corners cut.
+        ui.painter().add(egui::Shape::Vec(crate::looks::future::cut_shapes(pane, c.glass, egui::Stroke::new(1.0, t.line))));
     } else {
         ui.painter().rect_filled(pane, t.radius_large, t.surface.gamma_multiply(0.6));
     }
     let mut pane_ui = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(28.0)));
     let size = match (prompter, room.is_some(), vinyl) {
         _ if club.is_some() => &crate::looks::neon::CLUB_LYRICS,
+        _ if bridge.is_some() => &crate::looks::future::BRIDGE_LYRICS,
         (true, _, _) => &lyrics::PROMPTER,
         (_, true, _) => &crate::looks::vinyl::ROOM_LYRICS,
         (_, _, true) => &crate::looks::vinyl::VIEW_LYRICS,

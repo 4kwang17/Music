@@ -63,6 +63,8 @@ pub struct Size {
     pub upper: bool,
     /// The sung line in lit neon tube letters (Neon's sign).
     pub tube: bool,
+    /// The sung line on a band of the accent fading out, with a bar at its left (Future's readout).
+    pub band: bool,
 }
 
 /// A lyrics list's font.
@@ -73,12 +75,14 @@ pub enum Face {
     RecordText,
     /// The record font, bold (Vinyl's view on the plinth).
     Record,
+    /// The numbers font (Future's readout).
+    Numbers,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false };
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
 /// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
-pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false };
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -89,8 +93,8 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
             ui.add_space(10.0);
             if let LyricsShown::Ready(dto) = shown {
                 match dto.state {
-                    "none" => out.find = ui.button("Find lyrics…").clicked(),
-                    "unreachable" => out.retry = ui.button("Retry").clicked(),
+                    "none" => out.find = crate::looks::future::secondary(ui, t, "Find lyrics…").clicked(),
+                    "unreachable" => out.retry = crate::looks::future::secondary(ui, t, "Retry").clicked(),
                     "off" => out.settings = ui.link("Settings").clicked(),
                     _ => {}
                 }
@@ -134,6 +138,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     (Face::Ui, _) => text,
                     (Face::RecordText, false) => text.family(crate::fonts::record_text()),
                     (Face::RecordText, true) | (Face::Record, _) => text.family(crate::fonts::record()),
+                    (Face::Numbers, _) => text.family(crate::fonts::numbers()),
                 };
                 let text = if is_sung { text.strong() } else { text };
                 let label = egui::Label::new(text).wrap().sense(egui::Sense::click());
@@ -141,6 +146,13 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
                     // Lit in neon tube letters (neon.css .lv-lines .lyric.sung), steady.
                     let (at, galley, response) = label.layout_in_ui(ui);
                     crate::looks::neon::paint_tube(ui.painter(), at, galley, t);
+                    response
+                } else if is_sung && size.band {
+                    // On a band of the accent with a bar at its left, glowing at night (future.css
+                    // .lv-lines .lyric.sung): the band is the line's box, its padding included.
+                    let (at, galley, response) = label.layout_in_ui(ui);
+                    let band = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), response.rect.y_range().expand(size.gap / 2.0));
+                    crate::looks::future::paint_sung(ui.painter(), band, at, galley, t, color);
                     response
                 } else if is_sung && size.pencil {
                     // Underlined in red pencil, a wavy line under each of its rows (vinyl.css .lyric.sung).

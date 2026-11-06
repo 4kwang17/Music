@@ -34,6 +34,9 @@ pub struct Bar<'a> {
 }
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
+    if t.look == music_backend::settings::Look::Future {
+        return future_bar(ui, t, bar);
+    }
     let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
     let mut out = Output::default();
     // Neon's club: the signs centred as one row, 14 apart (neon.css .topbar, wide), as wide as
@@ -125,6 +128,70 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
             ui.label(RichText::new(status).color(t.muted).size(12.5).family(crate::looks::studio::numbers_font(t)));
         });
+    });
+    out
+}
+
+/// Future's bar (future.css, styles.css .topbar), every width: the folder, the tabs as targeting
+/// brackets (plain capitals on a narrow window), then at the right the cut search field, the
+/// status in the numbers font and Settings. It never runs off the edge: the search gives way
+/// first (flex: 0 1 360px), then the folder's name is cut short.
+fn future_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
+    use crate::looks::future;
+    let Bar { folder, tab, page, query, status, focus_search, show_tabs, writing } = *bar;
+    let mut out = Output::default();
+    let brackets = ui.ctx().viewport_rect().width() >= future::WIDE;
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let painter = ui.painter().clone();
+        let folder_label = folder.unwrap_or("Choose folder");
+        let name_format = egui::TextFormat { font_id: egui::FontId::new(19.0, crate::fonts::record()), extra_letter_spacing: 0.38, ..Default::default() };
+        // The name, the button's padding and the gap before its (empty) right text.
+        let name_width = painter.layout_job(egui::text::LayoutJob::single_section(folder_label.to_string(), name_format)).size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 2.0;
+        let tabs: f32 = if show_tabs { 10.0 + Tab::ALL.iter().map(|each| future::tab_width(&painter, each.label(), brackets) + 2.0).sum::<f32>() } else { 0.0 };
+        let status_text = future::readout(&painter, status, 12.0, 0.0, f32::INFINITY);
+        // The folder icon's place, the tabs, the status, Settings and the gaps between them.
+        // The search keeps 36 (its padding and a letter) and grows to 360.
+        let fixed = 26.0 + tabs + status_text.size().x + 36.0 + 5.0 * 6.0 + 8.0 + 36.0;
+        let (folder_width, more) = future::fit_bar(ui.available_width(), fixed, name_width.min(240.0), 360.0 - 36.0);
+        let search_width = 36.0 + more;
+        ui.add_space(26.0); // the folder icon's place
+        let name = RichText::new(folder_label).size(19.0).family(crate::fonts::record()).color(t.text).extra_letter_spacing(0.38);
+        let folder_button = egui::Button::new(name).fill(egui::Color32::TRANSPARENT).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
+        let response = ui.scope(|ui| {
+            ui.set_max_width(folder_width);
+            ui.add_enabled(!writing, folder_button.right_text("").truncate())
+        }).inner.on_hover_text("Choose music folder");
+        let icon = egui::Rect::from_center_size(egui::pos2(response.rect.left() - 2.0, response.rect.center().y), egui::vec2(20.0, 20.0));
+        icons::paint(ui.painter(), Icon::Folder, icon, t.text);
+        if response.clicked() {
+            out.choose_folder = true;
+        }
+        if show_tabs {
+            ui.add_space(10.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for each in Tab::ALL {
+                let selected = each == tab;
+                if future::bracket_tab(ui, t, each.label(), selected, brackets).clicked() && !selected {
+                    out.tab = Some(each);
+                }
+            }
+            ui.spacing_mut().item_spacing.x = 6.0;
+        }
+        // The search is pushed to the right (margin-left: auto).
+        let after = search_width + 6.0 + status_text.size().x + 6.0 + 36.0;
+        ui.add_space((ui.available_width() - after - 2.0).max(0.0));
+        let mut text = query.to_string();
+        let response = future::search(ui, t, &mut text, placeholder(tab, page), search_width);
+        if focus_search {
+            response.request_focus();
+        }
+        if response.changed() {
+            out.query = Some(text);
+        }
+        let (rect, _) = ui.allocate_exact_size(status_text.size(), egui::Sense::hover());
+        ui.painter().galley_with_override_text_color(rect.min, status_text, t.muted);
+        out.settings = icons::button(ui, Icon::Settings, 36.0, t.muted, egui::Color32::TRANSPARENT, "Settings").clicked();
     });
     out
 }

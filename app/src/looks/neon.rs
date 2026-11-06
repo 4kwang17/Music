@@ -789,7 +789,7 @@ pub fn paint_glass(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors) 
 
 /// The lyrics view's lines in the club (.lv-lines .lyric: 700 30px record capitals at 38 %, the
 /// sung one in tube letters).
-pub const CLUB_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 30.0, gap: 9.0, rest: 0.38, after: 0.38, sung: None, pencil: false, face: crate::ui::lyrics::Face::Record, upper: true, tube: true };
+pub const CLUB_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 30.0, gap: 9.0, rest: 0.38, after: 0.38, sung: None, pencil: false, face: crate::ui::lyrics::Face::Record, upper: true, tube: true, band: false };
 
 #[cfg(test)]
 mod tests {

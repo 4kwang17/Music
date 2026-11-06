@@ -48,6 +48,9 @@ pub fn show<R: ListRow>(
     // Neon: each song a jukebox title strip, 56 tall with 8 under it (neon.css .row).
     let strips = t.look == music_backend::settings::Look::Neon;
     let neon_colors = crate::looks::neon::colors(t.dark, t.accent);
+    // Future: each song a telemetry line, 32 tall with no gap (future.css .row), every width.
+    let telemetry = t.look == music_backend::settings::Look::Future;
+    let future_colors = crate::looks::future::colors(t);
     let saved_spacing = ui.spacing().item_spacing;
     if printed {
         // The grid's column gap.
@@ -71,6 +74,11 @@ pub fn show<R: ListRow>(
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing = egui::vec2(0.0, crate::looks::neon::STRIP_GAP);
     }
+    if telemetry {
+        clicked_header = telemetry_heads(ui, t, &headers, sort);
+        // The lines one under the other, a row height apart (as the keys and pages count them).
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    }
     let text_width = (ui.available_width() - NUMBER - TIME - 24.0).max(200.0);
     let total: f32 = SHARES.iter().sum();
     let mut table = TableBuilder::new(ui)
@@ -79,7 +87,7 @@ pub fn show<R: ListRow>(
         .sense(egui::Sense::click())
         .animate_scrolling(false)
         .cell_layout(Layout::left_to_right(Align::Center));
-    if strips {
+    if strips || telemetry {
         table = table.column(Column::remainder());
     } else if printed {
         // mark, no, the title to the leader, time (vinyl.css grid-template-columns).
@@ -138,8 +146,8 @@ pub fn show<R: ListRow>(
             let playing = found && current == song.track_id();
             let selected = model.is_selected(r) || playing;
             // Lanes and strips paint their own background.
-            row.set_selected(selected && !lanes && !strips);
-            if lanes || strips {
+            row.set_selected(selected && !lanes && !strips && !telemetry);
+            if lanes || strips || telemetry {
                 row.set_hovered(false);
             }
             let color = if playing { t.accent } else { t.text };
@@ -148,7 +156,7 @@ pub fn show<R: ListRow>(
             let (mut mark, mut time) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
             // The strip's cell: painted once the row knows whether it's hovered.
             let mut strip_cell = None;
-            if strips {
+            if strips || telemetry {
                 row.col(|ui| strip_cell = Some((ui.max_rect(), ui.painter().clone())));
             } else if printed {
                 let text = |key| song.sort_text(key).unwrap_or("");
@@ -199,7 +207,12 @@ pub fn show<R: ListRow>(
                 });
             }
             let response = row.response();
-            if let Some((rect, painter)) = strip_cell {
+            if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| telemetry) {
+                let text = |key| song.sort_text(key).unwrap_or("");
+                let time = format_time(song.duration_ms());
+                let line = crate::looks::future::Line { n: numbers.n, title: text(SortKey::Title), artist: text(SortKey::Artist), album: text(SortKey::Album), time: &time, playing, selected: model.is_selected(r), hovered: response.hovered(), found };
+                crate::looks::future::paint_line(painter, *rect, t, &future_colors, &line);
+            } else if let Some((rect, painter)) = strip_cell {
                 let text = |key| song.sort_text(key).unwrap_or("");
                 let time = format_time(song.duration_ms());
                 let line = crate::looks::neon::StripLine { index: r, title: text(SortKey::Title), artist: text(SortKey::Artist), time: &time, playing, selected: model.is_selected(r), hovered: response.hovered(), found };
@@ -228,14 +241,14 @@ pub fn show<R: ListRow>(
             if response.secondary_clicked() {
                 right_click = Some(r);
             }
-            response.context_menu(|ui| menu(ui, r, found));
+            crate::ui::menu::context(&response, t, |ui| menu(ui, r, found));
             if response.clicked() || response.double_clicked() {
                 let mods = response.ctx.input(|i| i.modifiers);
                 clicks.push((r, mods, response.double_clicked()));
             }
         });
     };
-    if printed || strips {
+    if printed || strips || telemetry {
         table.body(body);
     } else {
         table.header(t.row_height, heads).body(body);
@@ -311,6 +324,46 @@ fn jukebox_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey
         }
         x = pill.right() + 8.0;
     }
+    clicked
+}
+
+/// Future's column heads (future.css .tl-head): over the telemetry line's columns, capitals of
+/// the numbers font, 11 points, spaced 0.1em; Genre over the dotted run, Time at the right; the
+/// sorted one and a hovered one in the text colour; a line under them. Each answers across its
+/// column, 26 tall. Gives the one clicked.
+fn telemetry_heads(ui: &mut egui::Ui, t: &Tokens, headers: &[(&str, Option<SortKey>)], sort: Option<(SortKey, bool)>) -> Option<SortKey> {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+    let cols = crate::looks::future::telemetry(rect.left(), rect.right());
+    let mut clicked = None;
+    for &(label, key) in headers {
+        let Some(key) = key else { continue };
+        let column = match key {
+            SortKey::Title => cols.title,
+            SortKey::Artist => cols.artist,
+            SortKey::Album => cols.album,
+            SortKey::Genre => cols.run,
+            _ => cols.time,
+        };
+        let arrow = match sort {
+            Some((s, up)) if s == key => if up { " ▲" } else { " ▼" },
+            _ => "",
+        };
+        let spaced = egui::TextFormat { font_id: egui::FontId::new(11.0, crate::fonts::numbers()), color: egui::Color32::PLACEHOLDER, extra_letter_spacing: 1.1, ..Default::default() };
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&label.to_uppercase(), 0.0, spaced);
+        job.append(arrow, 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.0), egui::Color32::PLACEHOLDER));
+        job.wrap = egui::text::TextWrapping::truncate_at_width(column.span().max(1.0));
+        let galley = ui.painter().layout_job(job);
+        let cell = egui::Rect::from_x_y_ranges(column, egui::Rangef::new(rect.center().y - 13.0, rect.center().y + 13.0));
+        let response = ui.interact(cell, ui.scope_id().with(("telemetry-head", label)), egui::Sense::click());
+        let lit = response.hovered() || !arrow.is_empty();
+        let x = if key == SortKey::Duration { column.max - galley.size().x } else { column.min };
+        ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, if lit { t.text } else { t.muted });
+        if response.clicked() {
+            clicked = Some(key);
+        }
+    }
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, t.line));
     clicked
 }
 

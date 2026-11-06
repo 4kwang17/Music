@@ -94,9 +94,11 @@ pub enum Answer {
 
 fn modal(ctx: &egui::Context, id: &str, t: &Tokens, content: impl FnOnce(&mut egui::Ui) -> Answer) -> Answer {
     let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
-    let shown = egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
-        ui.set_width(360.0);
-        content(ui)
+    let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique(id)), t, frame).show(ctx, |ui| {
+        crate::looks::future::cut_panel(ui, t, egui::Margin::same(24), |ui| {
+            ui.set_width(360.0);
+            content(ui)
+        })
     });
     if shown.should_close() && shown.inner == Answer::Waiting { Answer::Cancel } else { shown.inner }
 }
@@ -107,10 +109,10 @@ fn buttons(ui: &mut egui::Ui, t: &Tokens, action: &str, enabled: bool, focus_can
     ui.add_space(16.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let primary = egui::Button::new(RichText::new(action).color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-        if crate::looks::neon::glowing(ui, t, |ui| ui.add_enabled(enabled, primary)).clicked() {
+        if crate::looks::neon::glowing(ui, t, |ui| crate::looks::future::cut_button(ui, t, primary, t.accent, enabled)).clicked() {
             answer = Answer::Done;
         }
-        let cancel = ui.add(egui::Button::new("Cancel").fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0)));
+        let cancel = crate::looks::future::cut_button(ui, t, egui::Button::new("Cancel").corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0)), t.raised, true);
         if focus_cancel {
             cancel.request_focus();
         }

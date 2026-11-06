@@ -75,3 +75,30 @@ cargo run --release -p music-app -- --look studio --dark --play --size 900x700
 | 15 | Short window | A short wide window (1100×520): the marquee keeps its 216 points, the songs get what's left | ✓ | | |
 | 16 | Narrow | Below 980 points: the shared layout (no marquee, wall or chrome) with Neon's colours, strips, heads, tabs, Play, seek line and volume | ✓ | | |
 | 17 | Other looks | Material, Glass, Studio and Vinyl look as before | ✓ (Material, Glass, Studio, Vinyl, Vinyl's view) | | |
+
+## Future (branch `egui-look-future`)
+
+The CSS's bridge starts at 981 points; here it needs 1160 × 570 (the data feed keeps room for a page's
+header beside the 420 and 300 columns, and the viewport for its rings). Narrower or shorter windows keep the
+shared layout with Future's colours (from 981 points with the tabs' brackets).
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | The bridge | Wide window (1160 × 570 points or more): the status bar across the top (the surface see-through, a line under it) with ▸ SYS in the accent; DATA FEED (the library) on the left; the radial viewport, 420 wide, between two hairlines with a faint accent light; TRAJECTORY (Up next / Lyrics), 300 wide, on the right; the control strip along the bottom with an accent line along its top; a faint 24-point grid behind everything | ✓ | | |
+| 2 | Viewport | A round 230-point cover on the raised colour with a hairline ring (glowing at night); the progress ring around it in the accent as far as the song was last heard to be, the line colour after (it moves on with each position update, no faster); the scan ring's 40 ticks outside it, standing still from the top; the title in spaced capitals (two lines at most), the artist and the album in the mono font. Nothing loaded: the note and STANDBY in the accent. Clicking the cover (only its circle) opens the lyrics view | ✓ (looks; clicks unchecked) | | |
+| 3 | Nothing moves | The scan ring never turns; the playing line has no sweeping scanline; the window redraws only as before | ✓ (looks) | | |
+| 4 | Telemetry lines | Every width: each song is "› 1" in the mono font, the playing song's still bars, the title, the artist, the album, a dotted run where the genre was, and the length in the mono font, 32 apart; the playing line faintly lit with a 2-point accent bar at its left and its title bold in the accent; a selected line in the see-through accent, a hovered one raised; a playlist song not found muted, its title in italics, "Not found" | ✓ (looks; hover, selection and not-found unchecked) | | |
+| 5 | Lines and keys | Arrow keys, Page Up/Down, Home/End and a song played elsewhere keep the right line in view; double-click plays, right-click gives the menu | | | |
+| 6 | Column heads | TITLE ARTIST ALBUM GENRE TIME in spaced mono capitals over their columns (GENRE over the run, TIME at the right), a line under them; the sorted one and a hovered one in the text colour; clicking a head sorts, the gaps between them don't | ✓ (looks; clicks unchecked) | | |
+| 7 | Brackets | From 981 points: the tabs read [ SONGS ] [ ALBUMS ] … in spaced mono capitals, the chosen one in the accent with its brackets, glowing at night; narrower: the capitals without brackets | ✓ | | |
+| 8 | Status bar fits | The search is at the right, the status in the mono font; on a narrow window or with a long folder name the search gives way first, then the name is cut short with …; at 981 points with a long folder name Settings stays in the window | ✓ | | |
+| 9 | Cut corners | The search, the buttons (Play and Shuffle on a page, the dialogs' buttons, New playlist, Find lyrics…), the dialogs, square pictures (albums, genres, playlists, a page's picture) have their top left and bottom right corners cut by 8 points; a dialog's border runs along its straight sides only; a cut corner doesn't answer a click; a square picture shows no hover outline (the cut clips it away) | ✓ (looks; clicks unchecked) | | |
+| 10 | Menus | Right-click menus, a page's ⋯ and Add to playlist ▸ stand on the surface with their corners cut and a line along their straight sides | | | |
+| 11 | Trajectory | On the bridge: Up next's section names in spaced mono capitals; its songs numbered 01, 02, … through both sections; the one next marked ›NEXT in the accent with an accent bar at its left; double-click, remove and Clear still work | ✓ (looks; clicks unchecked) | | |
+| 12 | Control strip | Play is round in the text colour with the surface's mark (only its circle answers); the seek line 3 points (5 hovered), its played part the accent fading in from 40 %, the rest the line colour, a tick every 24 points on the bridge, an accent thumb with a ring on hover; click or drag seeks. The volume: a 4-point track, the muted colour up to the level, a round thumb; dimmed with Lossless | ✓ (looks; drags unchecked) | | |
+| 13 | Lyrics view | Wide: on the grid, the round cover, the lines in mono capitals on a see-through panel with cut corners and a line border, the sung line on a band of the accent fading out with a 3-point accent bar (glowing at night); the control strip stays under it. Narrow: the shared view in Future's colours | ✓ | | |
+| 14 | Numbers | The lengths, the times, the track count, card, list and page counts in the mono font (Cascadia Mono on Windows) | ✓ | | |
+| 15 | Short windows | 1100 × 520 and 1000 × 600 with a page open: the shared layout, the page's header and songs in view; 1160 × 600: the bridge with the page's header whole | ✓ | | |
+| 16 | Narrow | At 980 points or less: the shared layout with Future's colours, grid, telemetry lines, heads, tabs, cut search and buttons, round Play and seek line | ✓ | | |
+| 17 | Day and night | By day a pale instrument panel with deep cyan; with Dark deep blue-black with bright cyan and the glows | ✓ | | |
+| 18 | Other looks | Material, Glass, Studio, Vinyl and Neon look as before | ✓ (pixel-identical to `main` in 23 screenshots) | | |
