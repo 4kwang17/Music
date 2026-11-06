@@ -65,8 +65,10 @@ pub struct MusicApp {
     /// Cards or a list, per browse tab.
     views: music_backend::settings::Views,
     lyrics: crate::nowplaying::LyricsLoader,
-    /// The song whose lyrics were asked for (`None` inside: nothing playing).
-    lyrics_for: Option<Option<music_core::TrackId>>,
+    /// The song (and its tags) whose lyrics were asked for (`None` inside: nothing playing).
+    lyrics_for: Option<Option<crate::nowplaying::LyricsKey>>,
+    /// The playing song's names the OS media controls were last told.
+    shown_names: Option<music_backend::media::ShownNames>,
     panel_lines: crate::ui::lyrics::Lines,
     view_lines: crate::ui::lyrics::Lines,
     /// The full-window lyrics view is open.
@@ -177,7 +179,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -971,7 +973,7 @@ impl MusicApp {
                 // Playback couldn't go on (a file gone, the sound device lost): say why (main.js).
                 Event::PlayerError(error) => self.show_toast(ctx, &error.message),
                 // The song's lyrics were found or chosen: ask again.
-                Event::LyricsChanged(changed) if Some(Some(changed.track_id)) == self.lyrics_for => self.lyrics_for = None,
+                Event::LyricsChanged(changed) if self.lyrics_for.as_ref().and_then(Option::as_ref).is_some_and(|key| key.track() == changed.track_id) => self.lyrics_for = None,
                 _ => {}
             }
         }
@@ -1317,13 +1319,23 @@ impl eframe::App for MusicApp {
                 self.play_list(ids, start);
             }
         }
-        // The playing song's lyrics, asked for when the song changes.
+        // The playing song's lyrics, asked for when the song or its tags change.
         let current = self.player.as_ref().and_then(|p| p.current);
-        if self.lyrics_for != Some(current) {
-            self.lyrics_for = Some(current);
+        let song = current.and_then(|id| self.model.track(id));
+        let tags = song.map(|s| &s.track);
+        if crate::nowplaying::lyrics_wanted(&self.lyrics_for, current, tags) {
+            self.lyrics_for = Some(current.map(|id| crate::nowplaying::LyricsKey::of(id, tags)));
             self.lyrics.request(current, &self.backend, ctx);
         }
         self.lyrics.take();
+        // The OS media controls show the song's names as this window does, told when they change
+        // (off the UI thread: telling them waits on the player).
+        if let Some(id) = current
+            && let Some(names) = crate::nowplaying::shown_names_to_send(self.shown_names.as_ref(), id, self.model.track(id))
+        {
+            self.shown_names = Some(names.clone());
+            self.playback.run(move |b| b.set_shown_names(names.track_id, names.title, names.artist, names.album));
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
