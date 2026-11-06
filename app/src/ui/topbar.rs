@@ -81,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             let selected = each == tab;
             if let Some(g) = &tape {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if crate::looks::studio::tape_tab(ui, t, g, each.label(), selected, index).clicked() && !selected {
+                if crate::looks::studio::tape_tab(ui, t, g, each.label(), selected, index).clicked() {
                     out.tab = Some(each);
                 }
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -89,14 +89,14 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             }
             if neon {
                 // Neon: the tabs are signs, the chosen one lit.
-                if crate::looks::neon::sign_tab(ui, t, each.label(), selected, club).clicked() && !selected {
+                if crate::looks::neon::sign_tab(ui, t, each.label(), selected, club).clicked() {
                     out.tab = Some(each);
                 }
                 continue;
             }
             let fill = if selected { t.container } else { egui::Color32::TRANSPARENT };
             let button = egui::Button::new(RichText::new(each.label()).color(t.text)).fill(fill).corner_radius(t.pill()).min_size(egui::vec2(0.0, 32.0));
-            if ui.add(button).clicked() && !selected {
+            if ui.add(button).clicked() {
                 out.tab = Some(each);
             }
         }
@@ -172,7 +172,7 @@ fn future_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
             ui.spacing_mut().item_spacing.x = 2.0;
             for each in Tab::ALL {
                 let selected = each == tab;
-                if future::bracket_tab(ui, t, each.label(), selected, brackets).clicked() && !selected {
+                if future::bracket_tab(ui, t, each.label(), selected, brackets).clicked() {
                     out.tab = Some(each);
                 }
             }

@@ -102,3 +102,29 @@ shared layout with Future's colours (from 981 points with the tabs' brackets).
 | 16 | Narrow | At 980 points or less: the shared layout with Future's colours, grid, telemetry lines, heads, tabs, cut search and buttons, round Play and seek line | ✓ | | |
 | 17 | Day and night | By day a pale instrument panel with deep cyan; with Dark deep blue-black with bright cyan and the glows | ✓ | | |
 | 18 | Other looks | Material, Glass, Studio, Vinyl and Neon look as before | ✓ (pixel-identical to `main` in 23 screenshots) | | |
+
+## DJ (branch `egui-look-dj`)
+
+The CSS's booth starts at 980 points; here it also needs 600 points of height (the deck, the transport and
+the browser's bar take 324, and the browser keeps room for a page's header and a few songs). Shorter windows
+keep the shared layout with DJ's colours and rows.
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | The booth | Wide window (980 × 600 points or more): the deck across the top (176 tall) on a dark plate (dark in both modes), the transport under it (96 tall) on the plate too, the browser's bar (folder, search, status, Settings) between two lines, the crates down the left (184 wide) and the songs beside them | ✓ | | |
+| 2 | Deck A | DECK A in orange over the title (big), the artist and the album; at its left a jog wheel 140 across: a grooved grey platter with a dark ring near its edge, rims of black and grey, a drop shadow, the cover round in its middle and an orange marker glowing at the top. Nothing loaded: NO TRACK spaced in grey and the note in the middle | ✓ | | |
+| 3 | The wheel stands still | The jog wheel never turns, playing or not; its marker stays at the top; the window redraws only as before | ✓ (looks) | | |
+| 4 | Wheel opens the view | Clicking the jog wheel (only its circle, not the square round it) opens the lyrics view | | | |
+| 5 | Deck B | Up next / Lyrics on the right 360 of the deck, a shade darker with a faint line at its left; the tabs small capitals of the numbers font, the chosen one raised. The next song cued: taller, its title bigger and bold, in a box of the accent at half strength, CUED in orange at its corner; the others one line each, the title and the artist side by side; the section names in small capitals; nothing to play: "Queue empty". Double-click plays, the × (shown on hover) removes, Clear clears | ✓ (looks; clicks unchecked) | | |
+| 6 | Waveform | Across the transport, 24 in from each side: bars of different heights (the same pattern every 40 points, never changing), the played part in the accent and the rest the accent under a faint white (as the CSS layers them, so the two differ only slightly); a white playhead 40 tall where the song was last heard (it moves with each position update, no faster). Nothing loaded: a thin grey dotted line. Click or drag seeks | ✓ (looks; drags unchecked) | | |
+| 7 | Transport and LCD | The song with its cover at the left; Shuffle, Previous, a round light Play with a dark mark, Next, Repeat in the middle beside the LCD: dark glass with an amber ring, the time played and the time left ("-1:56", fainter) in a bold mono font; the volume at the right (drag changes it; dimmed with Lossless) | ✓ (looks; clicks unchecked) | | |
+| 8 | Crates | CRATES over the five tabs, each with a coloured square (red, orange, green, cyan, blue, dimmed); the chosen one raised, bold, with an accent bar at its left and its square lit and glowing; clicking one changes tab | ✓ (looks; clicks unchecked) | | |
+| 9 | Dense table | Every width: each song its place number, the playing one's still bars, the title, artist, album, the genre after a small square in its hot-cue colour, the length in the numbers font, and ◀ DECK A in the accent beside the playing song; the row's left edge in the genre's cue colour (none without a genre); the playing row lit with the accent at 10 %, its title bold in the accent; selected rows in the selection colour, hovered ones raised | ✓ (looks; hover and selection unchecked) | | |
+| 10 | Rows and keys | Arrow keys, Page Up/Down, Home/End and a song played elsewhere keep the right row in view (32 a row); double-click plays, right-click gives the menu; clicking a column head (capitals of the numbers font, spaced) sorts | | | |
+| 11 | Hot cues in genres | Genres tab, cards and list: a small square in the genre's cue colour before each name (none for No genre); the same genre always the same colour | ✓ | | |
+| 12 | Lyrics view | Wide: black over the whole window (the deck and the transport too), the cover as a jog wheel, the names light, the lines on black glass with a thin border in a mono font: grey, the sung one white and bigger, the next one lighter and a little bigger; clicking the wheel (only its circle) or Esc closes it. Narrow: the shared view with DJ's colours | ✓ (looks) | | |
+| 13 | Numbers | The lengths, the track count, card, list and page counts in the numbers font (Bahnschrift on Windows); the narrow player's times larger in the text colour | ✓ | | |
+| 14 | Short windows | 1100 × 520 with a page open: the shared layout; 1000 × 600 and 980 × 700: the booth with the page's header and its first songs in view | ✓ | | |
+| 15 | Narrow | Below 980 points: the shared layout with DJ's colours, dense table, hot cues, heads, round Play, waveform (its playhead only on hover) and times | ✓ | | |
+| 16 | Day and night | By day a light grey browser under the dark hardware with a burnt-orange accent; with Dark everything dark with a bright orange accent and brighter cue colours | ✓ | | |
+| 17 | Other looks | Material, Glass, Studio, Vinyl, Neon and Future look as before | ✓ (pixel-identical to `main` in 14 screenshots; 6 more differ only where the desktop's pointer hovered a row or a list's scroll bar was showing) | | |

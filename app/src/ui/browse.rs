@@ -77,10 +77,33 @@ pub fn ring(ui: &egui::Ui, t: &Tokens, rect: egui::Rect, round: bool, corner: f3
     }
 }
 
+/// A genre's hot-cue colour beside its name, in DJ (dj.css .genre-card[data-cue] .card-title,
+/// .group-row[data-cue] .group-name); none for "No genre" and in other looks.
+fn cue(t: &Tokens, genres: bool, name: &str) -> Option<egui::Color32> {
+    if !genres || t.look != music_backend::settings::Look::Dj || name == music_backend::view::groups::NO_GENRE {
+        return None;
+    }
+    crate::looks::dj::cue_color(&crate::looks::dj::hardware(t.dark), Some(music_backend::view::groups::cue_of(name)))
+}
+
+/// `name` at `at` (aligned by `align`) in `font`, after its hot-cue marker (8 square, 6 before
+/// the name) when it has one.
+fn name_with_cue(painter: &egui::Painter, at: egui::Pos2, align: egui::Align2, name: &str, font: egui::FontId, color: egui::Color32, cue: Option<egui::Color32>) {
+    let Some(marker) = cue else {
+        painter.text(at, align, name, font, color);
+        return;
+    };
+    let galley = painter.layout_no_wrap(name.to_string(), font, color);
+    let size = galley.size() + egui::vec2(14.0, 0.0);
+    let rect = align.anchor_size(at, size);
+    crate::looks::dj::paint_marker(painter, egui::pos2(rect.left(), rect.center().y), marker);
+    painter.galley(egui::pos2(rect.left() + 14.0, rect.top()), galley, color);
+}
+
 /// Draw `entries` as cards or a list; `menu` draws an entry's right-click menu. `albums`: they're
-/// albums (Vinyl draws them as sleeves).
+/// albums (Vinyl draws them as sleeves); `genres`: they're genres (DJ marks each with its hot cue).
 #[allow(clippy::too_many_arguments)]
-pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, albums: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
+pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty: &str, playlists: bool, albums: bool, genres: bool, source: &mut dyn Pictures, menu: &mut dyn FnMut(&mut egui::Ui, usize)) -> Output {
     let mut out = Output::default();
     if playlists {
         ui.add_space(8.0);
@@ -114,7 +137,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 let text_at = egui::pos2(avatar.right() + 14.0, rect.center().y);
                 let width = rect.right() - text_at.x - 12.0;
                 let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(egui::pos2(text_at.x, rect.top()), egui::vec2(width, rect.height())));
-                painter.text(text_at - egui::vec2(0.0, 9.0), egui::Align2::LEFT_CENTER, &entry.title, egui::FontId::proportional(14.0), t.text);
+                name_with_cue(&painter, text_at - egui::vec2(0.0, 9.0), egui::Align2::LEFT_CENTER, &entry.title, egui::FontId::proportional(14.0), t.text, cue(t, genres, &entry.title));
                 painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, crate::looks::future::meta_font(t, 12.5), t.muted);
                 clicked(response, i);
             }
@@ -159,7 +182,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let align = if entry.picture.round { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
                     let x = if entry.picture.round { cell.center().x } else { cell.left() };
                     let painter = ui.painter().with_clip_rect(cell);
-                    painter.text(egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text);
+                    name_with_cue(&painter, egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text, cue(t, genres, &entry.title));
                     painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, crate::looks::future::meta_font(t, 12.5), t.muted);
                     clicked(response, i);
                 }

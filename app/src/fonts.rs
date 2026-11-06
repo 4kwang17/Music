@@ -201,6 +201,17 @@ pub const TAPE_FONTS: &[&str] = &["Ink Free", "Segoe Print", "Bradley Hand", "Co
 /// (600) in other looks.
 pub const RECORD_TEXT: &str = "record-text";
 
+/// DJ's monospaced font at 600 (`--font-mono`: the LCD, the lyrics view's lines); the numbers
+/// font in other looks.
+pub const MONO: &str = "mono";
+
+/// DJ's mono font list (dj.css `--font-mono`, without the Korean and Japanese fonts).
+pub const MONO_FONTS: &[&str] = &["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "monospace"];
+
+pub fn mono() -> FontFamily {
+    FontFamily::Name(MONO.into())
+}
+
 pub fn record_text() -> FontFamily {
     FontFamily::Name(RECORD_TEXT.into())
 }
@@ -283,9 +294,10 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
     // Read from disk only for Studio; every look has the family, so asking for it never fails.
     let tape = if look == music_backend::settings::Look::Studio { faces(TAPE, TAPE_FONTS, 600) } else { bold.clone() };
     let record_text = if look == music_backend::settings::Look::Vinyl { faces(RECORD_TEXT, lists.record, 400) } else { record.clone() };
+    let mono = if look == music_backend::settings::Look::Dj { faces(MONO, MONO_FONTS, 600) } else { numbers.clone() };
     let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
     let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold), (TAPE, tape), (RECORD_TEXT, record_text)] {
+    for (family, faces) in [(RECORD, record), (NUMBERS, numbers), (BOLD, bold), (TAPE, tape), (RECORD_TEXT, record_text), (MONO, mono)] {
         definitions.families.insert(FontFamily::Name(family.into()), faces.into_iter().chain(egui_own.iter().cloned()).collect());
     }
     let proportional = definitions.families.entry(FontFamily::Proportional).or_default();
@@ -373,6 +385,7 @@ mod tests {
         let face = ttf_parser::Face::parse(&font.bytes, font.index).unwrap();
         assert!(face.weight().to_number() >= 600, "{} at {}", font.family, face.weight().to_number());
         assert!(pick(&db, look_fonts(Look::Future).numbers, 400).is_some(), "a mono font");
+        assert!(pick(&db, MONO_FONTS, 600).is_some(), "DJ's mono font");
     }
 
     #[test]

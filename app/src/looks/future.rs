@@ -747,7 +747,7 @@ pub fn paint_sung(painter: &egui::Painter, band: Rect, at: Pos2, galley: std::sy
 
 /// The lyrics view's lines on the bridge (.lv-lines .lyric: 600 24px numbers capitals at 45 %, 9
 /// above and below each; the sung one on its band).
-pub const BRIDGE_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 24.0, gap: 18.0, rest: 0.45, after: 0.45, sung: None, pencil: false, face: crate::ui::lyrics::Face::Numbers, upper: true, tube: false, band: true };
+pub const BRIDGE_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 24.0, gap: 18.0, rest: 0.45, after: 0.45, sung: None, pencil: false, face: crate::ui::lyrics::Face::Numbers, upper: true, tube: false, band: true, tints: None };
 
 #[cfg(test)]
 mod tests {

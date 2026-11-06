@@ -64,11 +64,30 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
 /// Up next | Lyrics (and, on Lyrics, the button for the full-window lyrics).
 pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
     let mut out = Output::default();
+    let deck = crate::looks::dj::in_booth(t, ui.ctx());
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         // Vinyl's booklet: the tabs in small capitals of the record font (vinyl.css .panel-tab).
         let booklet = crate::looks::vinyl::in_room(t, ui.ctx());
-        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
+        if deck {
+            // DJ's Deck B: 24 tall, capitals of the numbers font, 11 points spaced 0.08em, padded
+            // 0 10, 4 apart; the chosen one raised in the text colour, the others muted (dj.css
+            // .panel-tab, wide).
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")] {
+                let galley = crate::looks::dj::words(ui.painter(), &label.to_uppercase(), 11.0, crate::fonts::numbers(), 0.88, f32::INFINITY);
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 20.0, 24.0), egui::Sense::click());
+                if each == tab {
+                    ui.painter().rect_filled(rect, t.radius, t.raised);
+                }
+                let color = if each == tab || response.hovered() { t.text } else { t.muted };
+                ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, color);
+                if response.clicked() && each != tab {
+                    out.tab = Some(each);
+                }
+            }
+        }
+        for (each, label) in [(PanelTab::UpNext, "Up next"), (PanelTab::Lyrics, "Lyrics")].into_iter().filter(|_| !deck) {
             let fill = if each == tab { t.container } else { egui::Color32::TRANSPARENT };
             let text: egui::WidgetText = if booklet {
                 let color = if each == tab { t.text } else { t.muted };
@@ -90,6 +109,6 @@ pub fn tabs(ui: &mut egui::Ui, t: &Tokens, tab: PanelTab) -> Output {
             });
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(if deck { 0.0 } else { 6.0 });
     out
 }
