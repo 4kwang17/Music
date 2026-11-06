@@ -163,6 +163,9 @@ The project is a Cargo workspace:
   `src/app/layouts.rs`, and each look's colours and drawings in `src/theme.rs` and `src/looks/`.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are
   never committed.
+- `documents/`: the design specs, implementation plans and test checklists
+  ([index](documents/README.md)). The checklists say what to check by hand on Windows, macOS and
+  Linux.
 
 Until November 2026 the app was a Tauri app with an HTML, CSS and JavaScript interface; the egui
 app was matched to it, and comments in `app/` cite its files (`styles.css`, `looks/vinyl.css`,
@@ -174,6 +177,8 @@ The app keeps its settings and caches (tags, lyrics) under `com.musicplayer.desk
 on macOS, and `~/.config` and `~/.cache` on Linux (the same folders the Tauri app used, so
 settings carry over).
 
-Earlier versions could time lyrics on the PC, cut out pictures for the looks and host a page for phones.
-Those features are gone. The files they left can be deleted to free space: the `models` folder in the cache
-folder (up to about 600 MB) and the `pictures` folder in the settings folder.
+Earlier versions could time lyrics on the PC, cut out pictures for the looks, host a page for
+phones and show names in other languages through aliases (Settings → Language). Those features are
+gone. The files they left can be deleted to free space: the `models` folder in the cache folder (up
+to about 600 MB), the `pictures` folder in the settings folder, and `aliases.json` there if you no
+longer want your aliases.
