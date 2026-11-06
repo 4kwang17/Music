@@ -239,10 +239,10 @@ pub fn on_desk(t: &Tokens, ctx: &egui::Context) -> bool {
     on_desk_at(t, ctx.viewport_rect().width())
 }
 
-/// The font of numbers that line up (studio.css: times, counts, metas): the numbers font in
-/// Studio, the UI font elsewhere.
+/// The font of numbers that line up (studio.css, dj.css: times, counts, metas): the numbers font
+/// in Studio and DJ, the UI font elsewhere.
 pub fn numbers_font(t: &Tokens) -> egui::FontFamily {
-    if t.look == music_backend::settings::Look::Studio { crate::fonts::numbers() } else { egui::FontFamily::Proportional }
+    if t.look == music_backend::settings::Look::Studio || crate::looks::dj::numbers_here(t) { crate::fonts::numbers() } else { egui::FontFamily::Proportional }
 }
 
 /// The console's tokens: its text and muted colours are the desk's.

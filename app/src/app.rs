@@ -1005,7 +1005,7 @@ impl MusicApp {
                 chosen = Some((choice, group));
             }
         };
-        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, tab == Tab::Albums, &mut source, &mut menu);
+        let out = crate::ui::browse::show(ui, t, &entries, view == View::List, &empty, tab == Tab::Playlists, tab == Tab::Albums, tab == Tab::Genres, &mut source, &mut menu);
         if let Some(index) = out.open {
             self.model.open_page(tab, index);
             self.scroll_to = Some(0);
@@ -1144,7 +1144,9 @@ impl MusicApp {
     /// The panel's chosen tab: Up next or the lyrics.
     fn panel_body(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
         use music_backend::settings::PanelTab;
-        let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4));
+        // Deck B's cue list is padded 0 8 8 (dj.css .upnext-list, wide).
+        let margin = if crate::looks::dj::in_booth(t, ui.ctx()) { egui::Margin { left: 8, right: 8, top: 0, bottom: 8 } } else { egui::Margin::symmetric(10, 4) };
+        let inner = egui::Frame::new().inner_margin(margin);
         inner.show(ui, |ui| match self.panel_tab {
             PanelTab::UpNext => {
                 let rows = crate::nowplaying::up_next_rows(self.player.as_ref(), &self.context_label);
@@ -1267,7 +1269,9 @@ impl eframe::App for MusicApp {
         let club = crate::looks::neon::in_club_at(&tokens, viewport.size());
         // Future's bridge: the lyrics view is a readout on the grid, no cover behind it.
         let bridge = crate::looks::future::in_bridge_at(&tokens, viewport.size());
-        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge);
+        // DJ's booth: the lyrics view is a booth display, black, no cover behind it.
+        let booth = crate::looks::dj::in_booth_at(&tokens, viewport.size());
+        let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge && !booth);
         let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {

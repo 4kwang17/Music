@@ -256,6 +256,331 @@ pub fn cue_row_height(row: CueRow) -> f32 {
     }
 }
 
+/// The crates' tabs in `crates` (dj.css .tabs, wide: padded 10 8, CRATES 10.5 points at 1.45
+/// with 6 under it, then the tabs 32 tall, all 2 apart).
+pub fn crate_tabs(crates: Rect, count: usize) -> Vec<Rect> {
+    let first = crates.top() + 10.0 + 10.5 * 1.45 + 6.0 + 2.0;
+    let x = egui::Rangef::new(crates.left() + 8.0, crates.right() - 8.0);
+    (0..count).map(|i| Rect::from_x_y_ranges(x, egui::Rangef::new(first + 34.0 * i as f32, first + 34.0 * i as f32 + 32.0))).collect()
+}
+
+/// `top` over `below` (CSS layers: a see-through colour over another).
+pub fn over(top: Color32, below: Color32) -> Color32 {
+    let keep = 1.0 - top.a() as f32 / 255.0;
+    let c = |a: u8, b: u8| (a as f32 + b as f32 * keep).round().min(255.0) as u8;
+    Color32::from_rgba_premultiplied(c(top.r(), below.r()), c(top.g(), below.g()), c(top.b(), below.b()), c(top.a(), below.a()))
+}
+
+// ---- Painting ----
+
+fn is_dj(t: &Tokens) -> bool {
+    t.look == music_backend::settings::Look::Dj
+}
+
+/// `color` at `alpha` (CSS `color-mix(in srgb, color a%, transparent)`).
+fn faded(color: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0).round() as u8)
+}
+
+/// White at `alpha` (`rgba(255, 255, 255, alpha)`).
+fn white(alpha: f32) -> Color32 {
+    faded(Color32::WHITE, alpha)
+}
+
+/// The tokens on the plate (dj.css .panel, .player, wide): the plate's text colours, a see-through
+/// raised colour (white at 8 %, also what's hovered) and lines (white at `line`: 0.12 on the deck,
+/// 0.14 on the transport). Play's mark (--surface): the plate's dark by day, where the CSS's
+/// light surface would vanish on the light disc; --surface at night.
+pub fn plate_tokens(t: &Tokens, hw: &Hardware, line: f32) -> Tokens {
+    let raised = white(0.08);
+    Tokens { text: hw.on_plate, muted: hw.on_plate_muted, raised, container: raised, line: white(line), surface: if t.dark { t.surface } else { hw.plate[1] }, ..*t }
+}
+
+/// The plate: its gradient over `rect`.
+pub fn paint_plate(painter: &egui::Painter, rect: Rect, hw: &Hardware) {
+    crate::looks::studio::gradient(painter, rect, &[(0.0, hw.plate[0]), (1.0, hw.plate[1])], true);
+}
+
+/// Words in `family` at `size`, letters `spacing` apart, cut with … at `width`.
+pub fn words(painter: &egui::Painter, text: &str, size: f32, family: egui::FontFamily, spacing: f32, width: f32) -> std::sync::Arc<egui::Galley> {
+    crate::looks::neon::line(painter, text, egui::FontId::new(size, family), spacing, false, width)
+}
+
+/// A jog wheel (dj.css .np-cover, .lv-cover, wide), standing still: its drop shadow and rims, the
+/// platter's grooves (a 2° sector of each grey in turn) and dark ring, the cover in its circle
+/// (else the note, `note` across in `muted`) and the accent marker at the top, glowing.
+pub fn paint_jog(ui: &egui::Ui, painter: &egui::Painter, j: &Jog, accent: Color32, cover: Option<&egui::TextureHandle>, note: f32, muted: Color32) {
+    let disc = Rect::from_center_size(j.center, vec2(2.0 * j.radius, 2.0 * j.radius));
+    let round = egui::CornerRadius::same(j.radius.min(255.0) as u8);
+    painter.add(egui::epaint::Shadow { offset: [0, 10], blur: 24, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(disc, round));
+    painter.circle_filled(j.center, j.radius + 6.0, hex(0x3a3d44));
+    painter.circle_filled(j.center, j.radius + 2.0, hex(0x0b0b0c));
+    let mut mesh = egui::Mesh::default();
+    let (a, b) = (hex(0x33363c), hex(0x2a2d32));
+    for k in 0..180u32 {
+        let i = mesh.vertices.len() as u32;
+        let color = if k % 2 == 0 { a } else { b };
+        mesh.colored_vertex(j.center, color);
+        mesh.colored_vertex(crate::looks::future::at_turn(j.center, j.radius, k as f32 / 180.0), color);
+        mesh.colored_vertex(crate::looks::future::at_turn(j.center, j.radius, (k + 1) as f32 / 180.0), color);
+        mesh.add_triangle(i, i + 1, i + 2);
+    }
+    painter.add(mesh);
+    let (inner, outer) = j.ring;
+    painter.circle_stroke(j.center, (inner + outer) / 2.0, egui::Stroke::new(outer - inner, hex(0x0b0b0c)));
+    let label = Rect::from_center_size(j.center, vec2(2.0 * j.label, 2.0 * j.label));
+    match cover {
+        Some(texture) => egui::Image::new(texture).corner_radius(j.label.min(255.0)).paint_at(ui, label),
+        None => crate::ui::icons::paint(painter, crate::ui::icons::Icon::Note, Rect::from_center_size(j.center, vec2(note, note)), muted),
+    }
+    crate::looks::neon::paint_glow(painter, j.marker, 2.0, crate::looks::neon::Glow { blur: 6.0, color: accent }, true);
+    painter.rect_filled(j.marker, 2.0, accent);
+}
+
+/// What Deck A shows: the playing song (none when nothing is loaded).
+pub struct Playing<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub loaded: bool,
+    pub cover: Option<&'a egui::TextureHandle>,
+}
+
+/// Deck A in `rect` (dj.css .np, wide): the jog wheel, DECK A, the title big (NO TRACK spaced
+/// in the numbers font when nothing is loaded), the artist and the album. `t`: the plate's
+/// tokens. True when the wheel (only its circle) was clicked: the full-window lyrics.
+pub fn paint_deck_a(ui: &mut egui::Ui, t: &Tokens, hw: &Hardware, rect: Rect, song: &Playing) -> bool {
+    let d = deck_a(rect);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let j = jog(d.wheel.center(), d.wheel.width());
+    paint_jog(ui, &painter, &j, t.accent, song.cover, 30.0, t.muted);
+    let width = d.words.span().max(1.0);
+    let at = |row: usize, galley: &egui::Galley| pos2(d.words.min, d.rows[row] + (DECK_A_ROWS[row] - galley.size().y) / 2.0);
+    let label = words(&painter, "DECK A", 11.0, crate::fonts::numbers(), 1.54, width);
+    painter.galley_with_override_text_color(at(0, &label), label, hw.plate_label);
+    let (title, color) = if song.loaded {
+        (words(&painter, song.title, 30.0, crate::fonts::record(), 0.0, width), t.text)
+    } else {
+        (words(&painter, "NO TRACK", 30.0, crate::fonts::numbers(), 2.4, width), t.muted)
+    };
+    painter.galley_with_override_text_color(at(1, &title), title, color);
+    for (row, text, size, color) in [(2, song.artist, 15.0, t.text), (3, song.album, 13.0, t.muted)] {
+        if !text.is_empty() {
+            let galley = words(&painter, text, size, egui::FontFamily::Proportional, 0.0, width);
+            painter.galley_with_override_text_color(at(row, &galley), galley, color);
+        }
+    }
+    let mut response = ui.interact(d.wheel.intersect(rect), ui.scope_id().with("dj-jog"), egui::Sense::click());
+    crate::looks::future::trim(&mut response, |p| p.distance(j.center) <= j.radius);
+    let clicked = response.clicked();
+    if response.hovered() {
+        response.on_hover_text("Full-window lyrics (L)");
+    }
+    clicked
+}
+
+/// The waveform across `track`: bars of the CSS's tile, `share` of them (to where the song was
+/// last heard) in `played`, the rest in `rest`; all in `rest` with nothing to play (`None`).
+pub fn paint_waveform(painter: &egui::Painter, track: Rect, share: Option<f32>, played: Color32, rest: Color32) {
+    let bars = wave_bars(track);
+    let x = share.map_or(track.left(), |s| track.left() + track.width() * s.clamp(0.0, 1.0));
+    let (before, after) = split_bars(&bars, x);
+    let mut mesh = egui::Mesh::default();
+    for (rects, color) in [(before, played), (after, rest)] {
+        for r in rects {
+            let i = mesh.vertices.len() as u32;
+            for p in [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()] {
+                mesh.colored_vertex(p, color);
+            }
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
+        }
+    }
+    painter.add(mesh);
+}
+
+/// The playback line as the waveform (dj.css .horizon, every width) in `response`'s rect: a
+/// track `track_height` tall (3 with nothing to play), the played part in the accent and the
+/// rest `line` over it (--horizon under the track's gradient), and the playhead, `head` tall in
+/// `thumb` (shown only hovered or dragged unless `always`). `share`: how far.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_horizon(ui: &egui::Ui, rect: Rect, hot: bool, t: &Tokens, share: Option<f32>, track_height: f32, head: f32, thumb: Color32, always: bool) {
+    let painter = ui.painter();
+    let Some(share) = share else {
+        let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0));
+        paint_waveform(painter, track, None, t.line, t.line);
+        return;
+    };
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), track_height));
+    paint_waveform(painter, track, Some(share), t.accent, over(t.line, t.accent));
+    if always || hot {
+        painter.rect_filled(playhead(track, share, head), 1.0, thumb);
+    }
+}
+
+/// The LCD's words in the mono font: the time played in --lcd-text, the time left at 75 %.
+pub fn lcd_words(painter: &egui::Painter, hw: &Hardware, elapsed: &str, remaining: &str) -> [std::sync::Arc<egui::Galley>; 2] {
+    let font = egui::FontId::new(20.0, crate::fonts::mono());
+    [painter.layout_no_wrap(elapsed.to_string(), font.clone(), hw.lcd_text), painter.layout_no_wrap(remaining.to_string(), font, faded(hw.lcd_text, 0.75))]
+}
+
+/// The LCD's size round its words (padded 3 12, 14 between them).
+pub fn lcd_size(words: &[std::sync::Arc<egui::Galley>; 2]) -> egui::Vec2 {
+    vec2(12.0 + words[0].size().x + 14.0 + words[1].size().x + 12.0, words[0].size().y.max(words[1].size().y) + 6.0)
+}
+
+/// The LCD (dj.css .times, wide): dark glass, 4 round, a faint ring of its amber, the words.
+pub fn paint_lcd(painter: &egui::Painter, rect: Rect, hw: &Hardware, words: [std::sync::Arc<egui::Galley>; 2]) {
+    painter.rect_filled(rect, 4.0, hw.lcd);
+    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 179, 102, 46)), egui::StrokeKind::Inside);
+    let [elapsed, remaining] = words;
+    let top = rect.top() + 3.0;
+    let x = rect.left() + 12.0 + elapsed.size().x + 14.0;
+    painter.galley(pos2(rect.left() + 12.0, top), elapsed, hw.lcd_text);
+    painter.galley(pos2(x, top), remaining, hw.lcd_text);
+}
+
+/// The crates (dj.css .tabs, wide): the surface with a line at its right, CRATES over the tabs.
+pub fn paint_crates(painter: &egui::Painter, crates: Rect, t: &Tokens) {
+    painter.rect_filled(crates, 0.0, t.surface);
+    painter.vline(crates.right() - 0.5, crates.y_range(), egui::Stroke::new(1.0, t.line));
+    let label = words(painter, "CRATES", 10.5, crate::fonts::numbers(), 1.26, crates.width() - 32.0);
+    let middle = crates.top() + 10.0 + 10.5 * 1.45 / 2.0;
+    painter.galley_with_override_text_color(pos2(crates.left() + 16.0, middle - label.size().y / 2.0), label, t.muted);
+}
+
+/// A crate (a tab) in `rect`: its swatch in its cue colour (dimmed unless chosen, the chosen one
+/// glowing), the label muted (the text colour hovered); the chosen one raised, bolder, with a bar
+/// of the accent at its left.
+pub fn crate_tab(ui: &mut egui::Ui, t: &Tokens, hw: &Hardware, rect: Rect, label: &str, selected: bool, index: usize) -> egui::Response {
+    let response = ui.interact(rect, ui.scope_id().with(("dj-crate", index)), egui::Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 3.0, t.raised);
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, t.accent);
+    }
+    let color = hw.cues[crate_cue(index)];
+    let swatch = Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - 5.0), vec2(10.0, 10.0));
+    if selected {
+        crate::looks::neon::paint_glow(painter, swatch, 2.0, crate::looks::neon::Glow { blur: 8.0, color }, true);
+    }
+    painter.rect_filled(swatch, 2.0, if selected { color } else { color.gamma_multiply(0.55) });
+    let ink = if selected || response.hovered() { t.text } else { t.muted };
+    let family = if selected { crate::fonts::bold() } else { egui::FontFamily::Proportional };
+    let galley = words(painter, label, 14.0, family, 0.0, rect.right() - swatch.right() - 22.0);
+    painter.galley_with_override_text_color(pos2(swatch.right() + 10.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    response
+}
+
+/// What a row of the browser shows.
+pub struct Row<'a> {
+    /// Its place in the list, from 1.
+    pub n: usize,
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub genre: &'a str,
+    pub time: &'a str,
+    /// Its genre's hot cue (none without a genre).
+    pub cue: Option<u8>,
+    pub playing: bool,
+    pub selected: bool,
+    pub hovered: bool,
+    pub found: bool,
+}
+
+/// A hot-cue marker beside a genre's name: 8 square, 2 round, its middle at `left_middle`'s height.
+pub fn paint_marker(painter: &egui::Painter, left_middle: Pos2, color: Color32) {
+    painter.rect_filled(Rect::from_min_size(pos2(left_middle.x, left_middle.y - 4.0), vec2(8.0, 8.0)), 2.0, color);
+}
+
+/// A song as a row of the browser (dj.css .row, every width): its place, the playing one's still
+/// bars, the title, the artist, the album, the genre after its hot-cue marker and the length in
+/// the numbers font, ◀ DECK A beside the playing song; the row's edge in its genre's cue colour.
+/// The playing row lit with the accent at 10 %, a selected one in --select, a hovered one raised;
+/// a song not found muted, its title in italics, "Not found".
+pub fn paint_row(painter: &egui::Painter, rect: Rect, t: &Tokens, hw: &Hardware, row: &Row) {
+    let background = if row.playing {
+        Some(faded(t.accent, 0.10))
+    } else if row.selected {
+        Some(t.select)
+    } else if row.hovered {
+        Some(t.raised)
+    } else {
+        None
+    };
+    if let Some(color) = background {
+        painter.rect_filled(rect, 0.0, color);
+    }
+    let cue = cue_color(hw, row.cue);
+    if let Some(color) = cue {
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, color);
+    }
+    let cols = columns(rect.left(), rect.right());
+    let middle = rect.center().y;
+    let put = |range: egui::Rangef, galley: std::sync::Arc<egui::Galley>, color: Color32| {
+        painter.galley_with_override_text_color(pos2(range.min, middle - galley.size().y / 2.0), galley, color);
+    };
+    put(cols.no, words(painter, &row.n.to_string(), 12.0, crate::fonts::numbers(), 0.0, cols.no.span()), t.muted);
+    if row.playing {
+        crate::looks::studio::paint_bars(painter, pos2(cols.mark.center(), middle), t.accent);
+    }
+    let (title_color, family) = match (row.found, row.playing) {
+        (false, _) => (t.muted, egui::FontFamily::Proportional),
+        (true, true) => (t.accent, crate::fonts::bold()),
+        (true, false) => (t.text, egui::FontFamily::Proportional),
+    };
+    put(cols.title, crate::looks::neon::line(painter, row.title, egui::FontId::new(14.0, family), 0.0, !row.found, cols.title.span()), title_color);
+    let album = if row.found { row.album } else { "Not found" };
+    for (range, text) in [(cols.artist, row.artist), (cols.album, album)] {
+        if !text.is_empty() {
+            put(range, words(painter, text, 14.0, egui::FontFamily::Proportional, 0.0, range.span()), t.muted);
+        }
+    }
+    let mut genre = cols.genre;
+    if let Some(color) = cue.filter(|_| genre.span() >= 8.0) {
+        paint_marker(painter, pos2(genre.min, middle), color);
+        genre.min += 14.0;
+    }
+    if !row.genre.is_empty() && genre.span() > 0.0 {
+        put(genre, words(painter, row.genre, 14.0, egui::FontFamily::Proportional, 0.0, genre.span()), t.muted);
+    }
+    let time = words(painter, row.time, 14.0, crate::fonts::numbers(), 0.0, cols.time.span());
+    painter.galley_with_override_text_color(pos2(cols.time.max - time.size().x, middle - time.size().y / 2.0), time, t.muted);
+    if row.playing {
+        put(cols.deck, words(painter, "◀ DECK A", 11.0, crate::fonts::numbers(), 0.66, cols.deck.span()), t.accent);
+    }
+}
+
+/// The font of counts, times and the status (dj.css .cell.time, .library-status, .card-meta,
+/// .page-meta): the numbers font in DJ.
+pub fn numbers_here(t: &Tokens) -> bool {
+    is_dj(t)
+}
+
+/// The lyrics view in the booth (dj.css .lv-lines .lyric, wide): 600 22 points of the mono font,
+/// 9 above and below each line; the lines grey, the sung one white at 34, the next one lighter
+/// at 26.
+pub const BOOTH_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size {
+    text: 22.0,
+    gap: 18.0,
+    rest: 1.0,
+    after: 1.0,
+    sung: None,
+    pencil: false,
+    face: crate::ui::lyrics::Face::Mono,
+    upper: false,
+    tube: false,
+    band: false,
+    tints: Some(crate::ui::lyrics::Tints { rest: Color32::from_rgb(0x6b, 0x71, 0x7b), sung: Color32::WHITE, after: Color32::from_rgb(0xb3, 0xb9, 0xc2), sung_size: 34.0, after_size: 26.0 }),
+};
+
+/// The booth display's tokens (dj.css .lyrics-view, wide): black glass, the names and messages
+/// in the plate's light colours, whatever the mode.
+pub fn display_tokens(t: &Tokens) -> Tokens {
+    Tokens { bg: hex(0x050506), surface: hex(0x0a0b0c), raised: hex(0x1e2125), line: hex(0x222222), text: hex(0xeef1f5), muted: hex(0xa9b0bb), container: hex(0x1e2125), ..*t }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +754,26 @@ mod tests {
         assert_eq!(cue_row_height(CueRow::Section { clear: false }), 24.0, "6 + 10.5 at 1.45 + 2");
         assert_eq!(cue_row_height(CueRow::Section { clear: true }), 30.0, "Clear is taller");
         assert_eq!(cue_row_height(CueRow::Empty), 34.0);
+    }
+
+    #[test]
+    fn the_crates_stand_under_their_label() {
+        let tabs = crate_tabs(Rect::from_min_max(pos2(0.0, 324.0), pos2(184.0, 720.0)), 5);
+        assert_eq!(tabs.len(), 5);
+        let first = 324.0 + 10.0 + 10.5 * 1.45 + 6.0 + 2.0;
+        assert!(close(tabs[0].top(), first) && close(tabs[0].height(), 32.0));
+        assert_eq!((tabs[0].left(), tabs[0].right()), (8.0, 176.0), "padded 8 either side");
+        assert!(close(tabs[1].top(), tabs[0].bottom() + 2.0), "2 apart");
+    }
+
+    #[test]
+    fn a_see_through_colour_lies_over_another() {
+        let accent = hex(0xff6a00);
+        // rgba(255, 255, 255, 0.14) over the accent: the waveform's part still to play on the plate.
+        let line = Color32::from_rgba_unmultiplied(255, 255, 255, 36);
+        assert_eq!(over(line, accent), Color32::from_rgb(255, 127, 36));
+        assert_eq!(over(hex(0x2a2e33), accent), hex(0x2a2e33), "an opaque line hides it");
+        assert_eq!(over(Color32::TRANSPARENT, accent), accent);
     }
 
     #[test]

@@ -65,6 +65,19 @@ pub struct Size {
     pub tube: bool,
     /// The sung line on a band of the accent fading out, with a bar at its left (Future's readout).
     pub band: bool,
+    /// Each line's own colour and size (DJ's booth display), else the text colour faded.
+    pub tints: Option<Tints>,
+}
+
+/// The colours of lines not sung, the sung one and the one after it, and the sung one's and the
+/// next one's sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tints {
+    pub rest: egui::Color32,
+    pub sung: egui::Color32,
+    pub after: egui::Color32,
+    pub sung_size: f32,
+    pub after_size: f32,
 }
 
 /// A lyrics list's font.
@@ -77,12 +90,14 @@ pub enum Face {
     Record,
     /// The numbers font (Future's readout).
     Numbers,
+    /// The mono font (DJ's booth display).
+    Mono,
 }
 
-pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
-pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
+pub const PANEL: Size = Size { text: 15.0, gap: 6.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
+pub const VIEW: Size = Size { text: 30.0, gap: 9.0, rest: 0.4, after: 0.4, sung: None, pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
 /// Studio's teleprompter (studio.css `.lv-lines`): the lines dimmed less, the next one more lit.
-pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false, band: false };
+pub const PROMPTER: Size = Size { text: 30.0, gap: 9.0, rest: 0.6, after: 0.78, sung: Some(egui::Color32::WHITE), pencil: false, face: Face::Ui, upper: false, tube: false, band: false, tints: None };
 
 pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64, state: &mut Lines, size: &Size, id: &str) -> Output {
     let mut out = Output::default();
@@ -127,18 +142,22 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, shown: &LyricsShown, position_ms: u64
             for (i, line) in lines.iter().enumerate() {
                 let is_sung = Some(i) == sung;
                 let after = sung.is_some_and(|s| i == s + 1);
-                let color = match (is_sung, after) {
-                    (true, _) => size.sung.unwrap_or(t.text),
-                    (false, true) => t.text.gamma_multiply(size.after),
-                    (false, false) => t.text.gamma_multiply(size.rest),
+                let (color, text_size) = match (size.tints, is_sung, after) {
+                    (Some(tints), true, _) => (tints.sung, tints.sung_size),
+                    (Some(tints), false, true) => (tints.after, tints.after_size),
+                    (Some(tints), false, false) => (tints.rest, size.text),
+                    (None, true, _) => (size.sung.unwrap_or(t.text), size.text),
+                    (None, false, true) => (t.text.gamma_multiply(size.after), size.text),
+                    (None, false, false) => (t.text.gamma_multiply(size.rest), size.text),
                 };
                 let words = if line.text.is_empty() { "♪".to_string() } else if size.upper { line.text.to_uppercase() } else { line.text.clone() };
-                let text = RichText::new(words).color(color).size(size.text);
+                let text = RichText::new(words).color(color).size(text_size);
                 let text = match (size.face, is_sung) {
                     (Face::Ui, _) => text,
                     (Face::RecordText, false) => text.family(crate::fonts::record_text()),
                     (Face::RecordText, true) | (Face::Record, _) => text.family(crate::fonts::record()),
                     (Face::Numbers, _) => text.family(crate::fonts::numbers()),
+                    (Face::Mono, _) => text.family(crate::fonts::mono()),
                 };
                 let text = if is_sung { text.strong() } else { text };
                 let label = egui::Label::new(text).wrap().sense(egui::Sense::click());

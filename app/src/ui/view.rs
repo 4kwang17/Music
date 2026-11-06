@@ -29,8 +29,18 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     // Studio: a teleprompter in a dark room, at every width (studio.css .lyrics-view).
     let prompter = t.look == music_backend::settings::Look::Studio;
     let prompter_tokens = crate::looks::studio::prompter_tokens(t);
-    let t = if prompter { &prompter_tokens } else { t };
-    if prompter {
+    // DJ's booth: a booth display over the whole window, black, the cover a jog wheel (dj.css
+    // .lyrics-view, min-width 980px).
+    let booth = crate::looks::dj::in_booth(t, ui.ctx());
+    let display_tokens = crate::looks::dj::display_tokens(t);
+    let t = if prompter {
+        &prompter_tokens
+    } else if booth {
+        &display_tokens
+    } else {
+        t
+    };
+    if prompter || booth {
         // The prompter's own accent for its link and buttons (studio.css .lyrics-view --accent).
         let visuals = ui.visuals_mut();
         visuals.hyperlink_color = t.accent;
@@ -60,13 +70,16 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         ui.painter().rect_filled(area, 0.0, t.bg);
         crate::looks::future::paint_grid(ui.painter(), area, c.grid);
     }
-    match backdrop.filter(|_| !prompter && room.is_none() && club.is_none() && bridge.is_none()) {
+    if booth {
+        ui.painter().rect_filled(area, 0.0, t.bg);
+    }
+    match backdrop.filter(|_| !prompter && !booth && room.is_none() && club.is_none() && bridge.is_none()) {
         Some(texture) => {
             let uv = crate::app::cover_uv(texture.size_vec2(), area.size());
             ui.painter().image(texture.id(), area, uv, egui::Color32::WHITE);
             ui.painter().rect_filled(area, 0.0, t.bg.gamma_multiply(0.55));
         }
-        None if room.is_some() || club.is_some() || bridge.is_some() => {}
+        None if room.is_some() || club.is_some() || bridge.is_some() || booth => {}
         None => {
             ui.painter().rect_filled(area, 0.0, t.bg);
         }
@@ -92,7 +105,12 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         crate::looks::future::trim(&mut response, |p| p.distance(rect.center()) <= side / 2.0);
         left_ui.painter().circle_filled(rect.center(), side / 2.0 + 1.0, egui::Color32::from_white_alpha(36));
     }
-    if let Some(r) = &room {
+    if booth {
+        // The jog wheel: only its circle answers.
+        crate::looks::future::trim(&mut response, |p| p.distance(rect.center()) <= side / 2.0);
+        let jog = crate::looks::dj::jog(rect.center(), side);
+        crate::looks::dj::paint_jog(&left_ui, left_ui.painter(), &jog, t.accent, song.cover, 72.0, t.muted);
+    } else if let Some(r) = &room {
         // The record, standing still, its label the cover (.lv-cover).
         crate::looks::vinyl::paint_record(&left_ui, rect.center(), side / 2.0, r, t.accent, song.cover, &crate::looks::vinyl::IN_VIEW);
     } else {
@@ -124,6 +142,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
         ui.painter().rect_filled(pane, 3.0, r.paper);
     } else if let Some(c) = &club {
         crate::looks::neon::paint_glass(ui.painter(), pane, t, c);
+    } else if booth {
+        // .lv-glass: black glass, 8 round, a 1-point border.
+        ui.painter().rect(pane, 8.0, t.surface, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
     } else if let Some(c) = &bridge {
         // .lv-glass: the surface at 90 %, a 1-point border of the line colour, its corners cut.
         ui.painter().add(egui::Shape::Vec(crate::looks::future::cut_shapes(pane, c.glass, egui::Stroke::new(1.0, t.line))));
@@ -134,6 +155,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, song: &Song, backdrop: Option<&egui::
     let size = match (prompter, room.is_some(), vinyl) {
         _ if club.is_some() => &crate::looks::neon::CLUB_LYRICS,
         _ if bridge.is_some() => &crate::looks::future::BRIDGE_LYRICS,
+        _ if booth => &crate::looks::dj::BOOTH_LYRICS,
         (true, _, _) => &lyrics::PROMPTER,
         (_, true, _) => &crate::looks::vinyl::ROOM_LYRICS,
         (_, _, true) => &crate::looks::vinyl::VIEW_LYRICS,

@@ -40,6 +40,10 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
         });
         return out;
     }
+    // DJ's booth: the transport on the plate, the waveform across it.
+    if crate::looks::dj::in_booth(t, ui.ctx()) {
+        return booth(ui, t, line, state, cover, drag, lossless);
+    }
     let width = ui.available_width();
     // Studio's desk: hardware keys, a timeline ruler and a channel fader.
     let console = crate::looks::studio::on_desk(t, ui.ctx()).then(|| crate::looks::studio::gear(t.dark));
@@ -53,6 +57,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     // accent thumb; ticks every 24 on the bridge) and the volume as .volume.
     let future = (t.look == music_backend::settings::Look::Future).then(|| crate::looks::future::colors(t));
     let bridge = crate::looks::future::on_bridge(t, ui.ctx());
+    // DJ, every width: the round Play (.play-button), the waveform (dj.css .horizon), the times
+    // in the numbers font, the volume as .volume.
+    let dj = t.look == music_backend::settings::Look::Dj;
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
@@ -94,7 +101,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if console.is_some() {
                     return;
                 }
-                let play_width = if neon.is_some() || future.is_some() { 42.0 + 8.0 } else { 48.0 };
+                let play_width = if neon.is_some() || future.is_some() || dj { 42.0 + 8.0 } else { 48.0 };
                 let row = 5.0 * 36.0 + play_width + 4.0 * 8.0;
                 ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -110,7 +117,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                     if crate::looks::vinyl::play_button(ui, playing).clicked() {
                         out.toggle_play = true;
                     }
-                } else if future.is_some() {
+                } else if future.is_some() || dj {
                     // .play-button's margin: 6 more either side than the transport's gap of 6.
                     ui.add_space(4.0);
                     if crate::looks::future::play_button(ui, t, playing) {
@@ -146,11 +153,21 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 let position = state.map_or(0, |s| s.position_ms);
                 let duration = state.and_then(|s| s.duration_ms);
                 let shown = drag.seeking.map_or(position, |ms| ms as u64);
-                ui.label(RichText::new(format_time(state.map(|_| shown))).color(t.muted).size(12.0).family(crate::fonts::numbers()));
+                // DJ's times read large, like a deck's display (dj.css .times).
+                let times = |text: String| if dj { RichText::new(text).color(t.text).size(13.0).family(crate::fonts::numbers()).extra_letter_spacing(0.26) } else { RichText::new(text).color(t.muted).size(12.0).family(crate::fonts::numbers()) };
+                ui.label(times(format_time(state.map(|_| shown))));
                 let mut value = drag.seeking.unwrap_or(position as f64);
                 let max = duration.unwrap_or(0).max(1) as f64;
                 ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
                 let response = match (&console, &plinth) {
+                    (None, None) if dj => {
+                        let size = egui::vec2(ui.spacing().slider_width, 14.0);
+                        let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 1.5, duration.is_some());
+                        let share = duration.map(|_| (value / max) as f32);
+                        let hot = response.hovered() || response.dragged();
+                        crate::looks::dj::paint_horizon(ui, response.rect, hot, t, share, 10.0, 14.0, t.text, false);
+                        response
+                    }
                     (None, None) if let Some(c) = &future => {
                         let size = egui::vec2(ui.spacing().slider_width, 14.0);
                         let response = crate::looks::studio::slide(ui, &mut value, 0.0..=max, size, 6.5, duration.is_some());
@@ -190,7 +207,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 if response.drag_stopped() || (response.changed() && !response.dragged()) {
                     out.seek = drag.seeking.take().map(|ms| ms as u64);
                 }
-                ui.label(RichText::new(format_time(duration)).color(t.muted).size(12.0).family(crate::fonts::numbers()));
+                ui.label(times(format_time(duration)));
             });
         });
         // The volume, and how the song reaches the speakers.
@@ -200,7 +217,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             ui.spacing_mut().slider_width = 96.0;
             let full = "Lossless plays at full volume. Set the loudness on your speakers or DAC.";
             let slider = match (&console, &plinth) {
-                (None, None) if neon.is_some() || future.is_some() => {
+                (None, None) if neon.is_some() || future.is_some() || dj => {
                     let mut level = value as f64;
                     let response = crate::looks::studio::slide(ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
                     value = level as f32;
@@ -224,7 +241,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 (None, None) => ui.add_enabled(!lossless, egui::Slider::new(&mut value, 0.0..=1.0).show_value(false).trailing_fill(true)),
             };
             // The desk's and the plinth's faders are drawn dimmed in an enabled ui, so their note shows on hover.
-            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some() || future.is_some()) {
+            let slider = match (lossless, console.is_some() || plinth.is_some() || neon.is_some() || future.is_some() || dj) {
                 (true, true) => slider.on_hover_text(full),
                 (true, false) => slider.on_disabled_hover_text(full),
                 _ => slider,
@@ -246,6 +263,117 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
             }
         });
     });
+    out
+}
+
+/// DJ's transport on the plate (dj.css .player, wide; `t`: the plate's tokens): the waveform
+/// across the full width, 24 in (34 tall, the white playhead always shown, 40 tall), then the
+/// song at the left, the transport with the LCD (elapsed and remaining) in the middle and the
+/// volume at the right (padded 48 24 4).
+fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&PlayerState>, cover: Option<egui::TextureHandle>, drag: &mut Drag, lossless: bool) -> Output {
+    use crate::looks::dj;
+    let mut out = Output::default();
+    let area = ui.max_rect();
+    let hw = dj::hardware(t.dark);
+    // The waveform: the range input is 36 tall at 10; its playhead reaches 2 beyond it, and all
+    // that's drawn answers.
+    let wave = egui::Rect::from_min_max(egui::pos2(area.left() + 24.0, area.top() + 8.0), egui::pos2(area.right() - 24.0, area.top() + 48.0));
+    let position = state.map_or(0, |s| s.position_ms);
+    let duration = state.and_then(|s| s.duration_ms);
+    let mut value = drag.seeking.unwrap_or(position as f64);
+    let max = duration.unwrap_or(0).max(1) as f64;
+    let mut wave_ui = ui.new_child(egui::UiBuilder::new().max_rect(wave));
+    let response = crate::looks::studio::slide(&mut wave_ui, &mut value, 0.0..=max, wave.size(), 1.5, duration.is_some());
+    let share = duration.map(|_| (value / max) as f32);
+    let hot = response.hovered() || response.dragged();
+    dj::paint_horizon(&wave_ui, response.rect, hot, t, share, 34.0, 40.0, egui::Color32::WHITE, true);
+    if response.dragged() || response.changed() {
+        drag.seeking = Some(value);
+    }
+    if response.drag_stopped() || (response.changed() && !response.dragged()) {
+        out.seek = drag.seeking.take().map(|ms| ms as u64);
+    }
+    let row = egui::Rect::from_min_max(egui::pos2(area.left() + 24.0, area.top() + 48.0), egui::pos2(area.right() - 24.0, area.bottom() - 4.0));
+    // The LCD shows where the song is (as dragged, while seeking).
+    let shown = drag.seeking.map_or(position, |ms| ms as u64);
+    let loaded = state.is_some_and(|s| s.current.is_some());
+    let (elapsed, remaining) = dj::lcd(shown, duration, loaded);
+    let words = dj::lcd_words(ui.painter(), &hw, &elapsed, &remaining);
+    let lcd = dj::lcd_size(&words);
+    // The transport: four buttons 36 across and Play 42 with 6 either side, 6 apart; 18 to the LCD.
+    let transport = 4.0 * 36.0 + 42.0 + 12.0 + 4.0 * 6.0;
+    let middle = transport + 18.0 + lcd.x;
+    let side = ((row.width() - middle - 32.0) / 2.0).max(0.0);
+    let left = egui::Rect::from_min_max(row.min, egui::pos2(row.left() + side, row.bottom()));
+    let center = egui::Rect::from_min_max(egui::pos2(left.right() + 16.0, row.top()), egui::pos2(left.right() + 16.0 + middle, row.bottom()));
+    let right = egui::Rect::from_min_max(egui::pos2(center.right() + 16.0, row.top()), row.max);
+    // The song (.player-track: padded 2 8 2 4, the cover 38 across, 12 before the words).
+    let painter = ui.painter().with_clip_rect(left.intersect(ui.clip_rect()));
+    let picture = egui::Rect::from_min_size(egui::pos2(left.left() + 4.0, left.center().y - 19.0), egui::vec2(38.0, 38.0));
+    painter.rect_filled(picture, t.radius_small, t.raised);
+    if let Some(texture) = &cover {
+        egui::Image::new(texture).corner_radius(t.radius_small).paint_at(ui, picture);
+    }
+    let width = (left.right() - 8.0 - picture.right() - 12.0).max(1.0);
+    let title = dj::words(&painter, &line.title, 14.0, crate::fonts::bold(), 0.0, width);
+    let artist = dj::words(&painter, &line.artist, 12.5, egui::FontFamily::Proportional, 0.0, width);
+    let top = left.center().y - (title.size().y + artist.size().y) / 2.0;
+    let x = picture.right() + 12.0;
+    let below = title.size().y;
+    painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
+    painter.galley_with_override_text_color(egui::pos2(x, top + below), artist, t.muted);
+    // The transport and the LCD side by side.
+    let mut middle_ui = ui.new_child(egui::UiBuilder::new().max_rect(center).layout(Layout::left_to_right(Align::Center)));
+    middle_ui.spacing_mut().item_spacing.x = 6.0;
+    let playing = state.is_some_and(|s| s.playing);
+    let shuffle = state.is_some_and(|s| s.shuffle);
+    let toggled = |on: bool| if on { t.accent } else { t.muted };
+    if icons::button(&mut middle_ui, Icon::Shuffle, 36.0, toggled(shuffle), egui::Color32::TRANSPARENT, "Shuffle").clicked() {
+        out.shuffle = Some(!shuffle);
+    }
+    if icons::button(&mut middle_ui, Icon::Previous, 36.0, t.text, egui::Color32::TRANSPARENT, "Previous").clicked() {
+        out.previous = true;
+    }
+    middle_ui.add_space(6.0);
+    if crate::looks::future::play_button(&mut middle_ui, t, playing) {
+        out.toggle_play = true;
+    }
+    middle_ui.add_space(6.0);
+    if icons::button(&mut middle_ui, Icon::Next, 36.0, t.text, egui::Color32::TRANSPARENT, "Next").clicked() {
+        out.next = true;
+    }
+    let repeat = state.map(|s| s.repeat).unwrap_or_default();
+    let icon = if repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
+    if icons::button(&mut middle_ui, icon, 36.0, toggled(repeat != Repeat::Off), egui::Color32::TRANSPARENT, repeat_label(repeat)).clicked() {
+        out.repeat = Some(next_repeat(repeat));
+    }
+    middle_ui.add_space(18.0 - 6.0);
+    let (lcd_rect, _) = middle_ui.allocate_exact_size(lcd, egui::Sense::hover());
+    dj::paint_lcd(middle_ui.painter(), lcd_rect, &hw, words);
+    // The volume (.player-volume: Mute and .volume, 4 apart, at the right).
+    let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
+    right_ui.set_clip_rect(right.intersect(ui.clip_rect()));
+    right_ui.spacing_mut().item_spacing.x = 4.0;
+    let volume = if lossless { 1.0 } else { state.map_or(0.7, |s| s.volume) };
+    let mut level = volume as f64;
+    let slider = crate::looks::studio::slide(&mut right_ui, &mut level, 0.0..=1.0, egui::vec2(112.0, 16.0), 6.0, !lossless);
+    crate::looks::neon::paint_volume(&right_ui, slider.rect, t, level as f32, !lossless);
+    let slider = if lossless { slider.on_hover_text("Lossless plays at full volume. Set the loudness on your speakers or DAC.") } else { slider };
+    if slider.changed() {
+        out.volume = Some(level as f32);
+    }
+    let muted = volume <= 0.0;
+    if !lossless && icons::button(&mut right_ui, if muted { Icon::Mute } else { Icon::Volume }, 36.0, t.muted, egui::Color32::TRANSPARENT, if muted { "Unmute" } else { "Mute" }).clicked() {
+        if muted {
+            out.volume = Some(drag.unmuted.take().unwrap_or(0.7));
+        } else {
+            drag.unmuted = Some(volume);
+            out.volume = Some(0.0);
+        }
+    }
+    if let Some(output) = state.and_then(|s| s.output.as_ref()) {
+        right_ui.label(RichText::new(badge(output)).color(t.muted).size(12.0));
+    }
     out
 }
 

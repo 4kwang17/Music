@@ -19,6 +19,7 @@ impl MusicApp {
             (Look::Vinyl, _) if crate::looks::vinyl::in_room_at(t, width) => self.room(ui, t, current, offset),
             (Look::Neon, _) if crate::looks::neon::in_club_at(t, ui.ctx().viewport_rect().size()) => self.club(ui, t, current, offset),
             (Look::Future, _) if crate::looks::future::in_bridge_at(t, ui.ctx().viewport_rect().size()) => self.bridge(ui, t, current, offset),
+            (Look::Dj, _) if crate::looks::dj::in_booth_at(t, ui.ctx().viewport_rect().size()) => self.booth(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -42,6 +43,11 @@ impl MusicApp {
     /// window, else the shared bar filled with `fill`.
     pub(super) fn console(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, fill: egui::Color32, current: Option<music_core::TrackId>) {
         use crate::looks::studio;
+        // DJ's booth has its transport at the top, under the deck (and the lyrics view covers
+        // the whole window): nothing along the bottom.
+        if crate::looks::dj::in_booth(t, ui.ctx()) {
+            return;
+        }
         if studio::on_desk(t, ui.ctx()) {
             let g = studio::gear(t.dark);
             let bottom = egui::Panel::bottom("player").exact_size(studio::CONSOLE).frame(egui::Frame::new());
@@ -167,6 +173,69 @@ impl MusicApp {
             let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab);
             self.apply_panel_top(tabs);
             self.panel_body(&mut body_ui, t);
+        });
+    }
+
+    /// DJ on a wide window (dj.css, min-width 980px): the deck across the top on the plate (Deck A
+    /// the playing song in its jog wheel, Deck B Up next or the lyrics), the transport under it
+    /// with the waveform, the browser's bar, then the crates down the left and the songs.
+    fn booth(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::dj;
+        let hw = dj::hardware(t.dark);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
+            let b = dj::booth(ui.max_rect());
+            // The deck: Deck A and Deck B on one plate.
+            let deck = dj::plate_tokens(t, &hw, 0.12);
+            dj::paint_plate(ui.painter(), b.deck_a.union(b.deck_b), &hw);
+            let (title, artist, album) = self.panel_names(current);
+            let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+            let song = dj::Playing { title: &title, artist: &artist, album: &album, loaded: current.is_some(), cover: cover.as_ref() };
+            if dj::paint_deck_a(ui, &deck, &hw, b.deck_a, &song) {
+                self.open_view();
+            }
+            // Deck B: a shade darker, a faint line at its left; Up next (or the lyrics) as a cue list.
+            ui.painter().rect_filled(b.deck_b, 0.0, egui::Color32::from_black_alpha(46));
+            ui.painter().vline(b.deck_b.left() + 0.5, b.deck_b.y_range(), egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26)));
+            let mut deck_ui = ui.new_child(egui::UiBuilder::new().max_rect(b.deck_b));
+            deck_ui.set_clip_rect(b.deck_b);
+            deck_ui.visuals_mut().widgets.hovered.bg_fill = deck.raised;
+            // egui fades a list's cut edge into the window's background, not the plate's: none.
+            deck_ui.spacing_mut().scroll.fade.strength = 0.0;
+            deck_ui.add_space(8.0);
+            let tabs = crate::ui::panel::tabs(&mut deck_ui, &deck, self.panel_tab);
+            self.apply_panel_top(tabs);
+            self.panel_body(&mut deck_ui, &deck);
+            // The transport: the plate again, a faint line along its top.
+            dj::paint_plate(ui.painter(), b.transport, &hw);
+            ui.painter().hline(b.transport.x_range(), b.transport.top() + 0.5, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20)));
+            let transport = dj::plate_tokens(t, &hw, 0.14);
+            let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(b.transport));
+            player_ui.set_clip_rect(b.transport);
+            // A button hovered on the plate lights up faintly (.icon-button:hover, --raised).
+            player_ui.visuals_mut().widgets.hovered.bg_fill = transport.raised;
+            self.player_bar(&mut player_ui, &transport, current);
+            // The browser's bar: lines above and below it, padded 0 16 0 10.
+            let edge = egui::Stroke::new(1.0, t.line);
+            ui.painter().hline(b.top.x_range(), b.top.top() + 0.5, edge);
+            ui.painter().hline(b.top.x_range(), b.top.bottom() - 0.5, edge);
+            let bar = egui::Rect::from_min_max(egui::pos2(b.top.left() + 10.0, b.top.top() + 1.0), egui::pos2(b.top.right() - 16.0, b.top.bottom() - 1.0));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            bar_ui.set_clip_rect(bar);
+            self.top_bar(&mut bar_ui, t, false);
+            // The crates: the tabs down the left.
+            dj::paint_crates(ui.painter(), b.crates, t);
+            for (i, (tab, rect)) in Tab::ALL.into_iter().zip(dj::crate_tabs(b.crates, Tab::ALL.len())).enumerate() {
+                let selected = tab == self.tab;
+                if dj::crate_tab(ui, t, &hw, rect, tab.label(), selected, i).clicked() && !selected {
+                    self.tab = tab;
+                    self.model.close_page();
+                }
+            }
+            // The songs, with the shared layout's margins.
+            let list = b.library.shrink2(egui::vec2(12.0, 4.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
         });
     }
 
