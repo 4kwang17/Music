@@ -27,6 +27,9 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
     ui.vertical_centered(|ui| {
         ui.add_space(20.0);
         let side = (ui.available_width() - 64.0).clamp(120.0, 240.0);
+        // Blue Archive: at most 40 % of the window's height (.np-cover: min(100%, 40vh)), so a
+        // short window keeps room for Up next.
+        let side = if crate::looks::bluearchive::is_bluearchive(t) { side.min(0.4 * ui.ctx().viewport_rect().height()) } else { side };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
         crate::looks::bluearchive::picture_shade(ui.painter(), t, rect, t.radius_large);
         match cover {

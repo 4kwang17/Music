@@ -594,8 +594,10 @@ pub fn paint_chip(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors, g
 /// 3-point ring of the yellow and a soft glow of it at 55 %; 4 % bigger hovered. The button and
 /// its ring answer.
 pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool) -> bool {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let (rect, _) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::hover());
     let center = rect.center();
+    // The ring reaches 3 beyond the button's square: it answers too.
+    let mut response = ui.interact(rect.expand(3.0), ui.scope_id().with("ba-play"), egui::Sense::click());
     crate::looks::future::trim(&mut response, |p| p.distance(center) <= 24.0);
     let scale = if response.hovered() { 1.04 } else { 1.0 };
     let radius = 21.0 * scale;
@@ -893,6 +895,64 @@ mod tests {
 
     fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
         Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8)
+    }
+
+    fn click_at(at: Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        vec![vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]]
+    }
+
+    /// Whether a click at `at` on what `draw` draws (at the window's top left) lands.
+    fn lands(at: Pos2, mut draw: impl FnMut(&mut egui::Ui) -> bool) -> bool {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx, Look::Bluearchive);
+        let mut clicked = false;
+        for events in click_at(at) {
+            let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| clicked |= draw(ui)).textures_delta.clear();
+        }
+        clicked
+    }
+
+    #[test]
+    fn a_column_tab_answers_only_on_its_leaning_layer() {
+        let t = crate::theme::tokens(Look::Bluearchive, false, Accent::Own);
+        let c = colors(&t);
+        let rect = Rect::from_min_size(pos2(12.0, 64.0), vec2(144.0, 44.0));
+        let tab = |ui: &mut egui::Ui| column_tab(ui, &t, &c, rect, "Songs", false, 0).clicked();
+        assert!(lands(rect.center(), tab));
+        assert!(!lands(rect.min + vec2(1.0, 1.0), tab), "the box's top left is off the layer");
+        assert!(lands(pos2(rect.right() + 3.0, rect.top() + 2.0), tab), "the layer leans out past the box's top right");
+        assert!(!lands(pos2(rect.center().x, rect.bottom() + 4.0), tab), "the halo's gap under it");
+    }
+
+    #[test]
+    fn play_answers_on_its_circle_and_ring() {
+        let t = crate::theme::tokens(Look::Bluearchive, false, Accent::Own);
+        let play = |ui: &mut egui::Ui| {
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                play_button(ui, &t, false)
+            })
+            .inner
+        };
+        // The button's square, where the layout put it.
+        let ctx = egui::Context::default();
+        let mut square = Rect::NOTHING;
+        ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() }, |ui| {
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                square = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::hover()).0;
+            });
+        })
+        .textures_delta
+        .clear();
+        let center = square.center();
+        assert!(lands(center, play));
+        assert!(lands(center + vec2(0.0, -22.5), play), "the yellow ring, past the square's edge");
+        assert!(!lands(square.min + vec2(1.0, 1.0), play), "the square's corner");
     }
 
     #[test]
