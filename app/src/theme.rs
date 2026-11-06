@@ -35,6 +35,8 @@ pub struct Tokens {
     pub look: Look,
     /// The window is dark (the look's night palette).
     pub dark: bool,
+    /// Konosuba's character, whose colours and motifs it draws (the default in other looks).
+    pub character: music_backend::settings::Character,
 }
 
 impl Tokens {
@@ -83,6 +85,11 @@ pub fn tokens_of(a: music_backend::settings::Appearance, dark: bool) -> Tokens {
     };
     t.look = a.look;
     t.dark = dark;
+    if a.look == Look::Konosuba {
+        t.character = a.character;
+        // Songs are quest notices pinned to the board (konosuba.css .tl-scroll --row-height: 64px).
+        t.row_height = crate::looks::konosuba::ROW;
+    }
     // Neon's songs are jukebox title strips (neon.css .tl-scroll --row-height: 64px).
     if a.look == Look::Neon {
         t.row_height = crate::looks::neon::ROW;
@@ -170,6 +177,7 @@ fn from_palette(p: Palette, dark: bool, accent: Accent) -> Tokens {
         radius_dialog: 0.0,
         look: Look::Material,
         dark,
+        character: Default::default(),
     }
 }
 
@@ -209,6 +217,7 @@ fn glass(dark: bool, accent: Accent) -> Tokens {
         radius_dialog: 0.0,
         look: Look::Material,
         dark,
+        character: Default::default(),
     }
 }
 
@@ -240,6 +249,7 @@ fn material(dark: bool, accent: Accent) -> Tokens {
         radius_dialog: 0.0,
         look: Look::Material,
         dark,
+        character: Default::default(),
     }
 }
 
@@ -312,6 +322,12 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, dark: bool) {
     visuals.widgets.hovered = widget(t.container, t.text);
     visuals.widgets.active = widget(t.accent, t.on_accent);
     visuals.widgets.open = widget(t.container, t.text);
+    if t.look == Look::Konosuba {
+        // --menu-shadow, under menus and dialogs.
+        let shadow = crate::looks::konosuba::menu_shadow(dark);
+        visuals.popup_shadow = shadow;
+        visuals.window_shadow = shadow;
+    }
     ctx.set_visuals(visuals);
     crate::app::still_style(ctx);
 }
@@ -415,6 +431,17 @@ mod tests {
         // A chosen accent replaces the look's own in every look.
         let a = music_backend::settings::Appearance { look: Look::Neon, accent: Accent::Teal, ..Default::default() };
         assert_eq!(tokens_of(a, false).accent, hex(0x0f766e));
+    }
+
+    #[test]
+    fn konosuba_keeps_its_character_and_pins_notices_64_apart() {
+        use music_backend::settings::Character;
+        let a = music_backend::settings::Appearance { look: Look::Konosuba, character: Character::Aqua, ..Default::default() };
+        let t = tokens_of(a, true);
+        assert_eq!((t.character, t.row_height), (Character::Aqua, 64.0));
+        // Another look keeps the default, so a character chosen there changes nothing.
+        let other = tokens_of(music_backend::settings::Appearance { look: Look::Vinyl, ..a }, true);
+        assert_eq!((other.character, other.row_height), (Character::Megumin, 32.0));
     }
 
     #[test]

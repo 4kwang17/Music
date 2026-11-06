@@ -236,7 +236,7 @@ pub fn bold() -> FontFamily {
 /// Archive's record font (Blue Archive's at 700).
 pub fn card_title(look: music_backend::settings::Look) -> FontFamily {
     use music_backend::settings::Look;
-    if matches!(look, Look::Neon | Look::Vinyl | Look::Bluearchive) { record() } else { bold() }
+    if matches!(look, Look::Neon | Look::Vinyl | Look::Bluearchive | Look::Konosuba) { record() } else { bold() }
 }
 
 /// Whether `look`'s numbers are in its UI font (`--font-numbers: var(--font-ui)`). The CSS
@@ -295,7 +295,9 @@ pub fn install(ctx: &egui::Context, look: music_backend::settings::Look) {
     let bold = faces(BOLD, lists.ui, 600);
     // Read from disk only for Studio; every look has the family, so asking for it never fails.
     let tape = if look == music_backend::settings::Look::Studio { faces(TAPE, TAPE_FONTS, 600) } else { bold.clone() };
-    let record_text = if look == music_backend::settings::Look::Vinyl { faces(RECORD_TEXT, lists.record, 400) } else { record.clone() };
+    // Vinyl's and Konosuba's record font at its normal weight too (vinyl.css .row .title;
+    // konosuba.css .tl-head, the signboards, "Reward").
+    let record_text = if matches!(look, music_backend::settings::Look::Vinyl | music_backend::settings::Look::Konosuba) { faces(RECORD_TEXT, lists.record, 400) } else { record.clone() };
     let mono = if look == music_backend::settings::Look::Dj { faces(MONO, MONO_FONTS, 600) } else { numbers.clone() };
     let ui_faces: Vec<String> = ui_name.clone().into_iter().chain(cjk_names.iter().cloned()).collect();
     let egui_own = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
@@ -398,6 +400,7 @@ mod tests {
         assert_eq!(card_title(Look::Material), bold());
         assert_eq!(card_title(Look::Neon), record());
         assert_eq!(card_title(Look::Bluearchive), record(), "bluearchive.css: .card-title in the record font at 700");
+        assert_eq!(card_title(Look::Konosuba), record(), "konosuba.css: .card-title in the record font");
         // Where --font-numbers is the UI font, times keep a font whose digits are all one width.
         assert!(numbers_are_the_ui_font(Look::Material));
         assert!(numbers_are_the_ui_font(Look::Vinyl));

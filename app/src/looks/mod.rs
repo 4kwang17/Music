@@ -5,6 +5,7 @@
 pub mod bluearchive;
 pub mod dj;
 pub mod future;
+pub mod konosuba;
 pub mod neon;
 pub mod studio;
 pub mod vinyl;

@@ -21,6 +21,7 @@ impl MusicApp {
             (Look::Future, _) if crate::looks::future::in_bridge_at(t, ui.ctx().viewport_rect().size()) => self.bridge(ui, t, current, offset),
             (Look::Dj, _) if crate::looks::dj::in_booth_at(t, ui.ctx().viewport_rect().size()) => self.booth(ui, t, current, offset),
             (Look::Bluearchive, _) => self.lobby(ui, t, current, offset),
+            (Look::Konosuba, _) if crate::looks::konosuba::in_guild_at(t, ui.ctx().viewport_rect().size()) => self.guild(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -115,8 +116,93 @@ impl MusicApp {
             });
             return;
         }
+        if crate::looks::konosuba::in_guild(t, ui.ctx()) {
+            // The counter: the controls on the oak, a dark edge along its top (konosuba.css
+            // .player, wide: 84 tall, padded 6 20 4 12 inside its 3-point border).
+            use crate::looks::konosuba as kono;
+            let w = kono::wood(t.dark);
+            let bottom = egui::Panel::bottom("player").exact_size(kono::COUNTER).frame(egui::Frame::new());
+            bottom.show(ui, |ui| {
+                let counter = ui.max_rect();
+                kono::paint_wood(ui, ui.painter(), counter, &w);
+                kono::paint_edge(ui.painter(), counter, 0);
+                let inner = egui::Rect::from_min_max(counter.min + egui::vec2(12.0, kono::EDGE + 6.0), counter.max - egui::vec2(20.0, 4.0));
+                let wood = kono::counter_tokens(t, &w);
+                let mut player_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                // A button hovered on the oak lights up faintly (.icon-button:hover, --raised).
+                player_ui.visuals_mut().widgets.hovered.bg_fill = wood.raised;
+                self.player_bar(&mut player_ui, &wood, current);
+            });
+            return;
+        }
         let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(16, 8)));
         bottom.show(ui, |ui| self.player_bar(ui, t, current));
+    }
+
+    /// Konosuba on a wide window (konosuba.css, min-width 981px): the sign board across the top
+    /// with the tabs as signboards, the wall on the left with the character's motif, the
+    /// adventurer card and the quest log, the quest board (the library) on the right and the
+    /// counter along the bottom, all of oak.
+    fn guild(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::konosuba as kono;
+        let w = kono::wood(t.dark);
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let g = kono::guild(ui.max_rect());
+            // The sign board: padded 0 16 0 10, its dark edge along its bottom.
+            kono::paint_wood(ui, ui.painter(), g.top, &w);
+            kono::paint_edge(ui.painter(), g.top, 2);
+            let bar = egui::Rect::from_min_max(g.top.min + egui::vec2(10.0, 0.0), g.top.max - egui::vec2(16.0, kono::EDGE));
+            let bar_t = kono::bar_tokens(t, &w);
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            bar_ui.set_clip_rect(g.top);
+            {
+                let v = bar_ui.visuals_mut();
+                v.override_text_color = Some(bar_t.text);
+                v.text_edit_bg_color = Some(bar_t.raised);
+                v.widgets.inactive.bg_fill = bar_t.raised;
+                v.widgets.inactive.weak_bg_fill = bar_t.raised;
+                v.widgets.hovered.bg_fill = bar_t.raised;
+                v.widgets.hovered.weak_bg_fill = bar_t.raised;
+            }
+            self.top_bar(&mut bar_ui, &bar_t, true);
+            // The quest board: the library on the oak, its lines darker.
+            kono::paint_wood(ui, ui.painter(), g.library, &w);
+            let board = kono::board_tokens(t);
+            // The notices 10 in from the board's sides (.tl-scroll padding), the heads at its top.
+            let list = egui::Rect::from_min_max(g.library.min + egui::vec2(10.0, 0.0), g.library.max - egui::vec2(10.0, 0.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(g.library);
+            // egui fades a list's cut edge into the window's background, not the oak: none.
+            list_ui.spacing_mut().scroll.fade.strength = 0.0;
+            self.library(&mut list_ui, &board, current, offset);
+            self.wall(ui, t, &w, g.panel, current);
+        });
+    }
+
+    /// The guild's wall: the oak, the character's motif behind the adventurer card, the card and
+    /// the quest log (Up next or the lyrics) under it.
+    fn wall(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, w: &crate::looks::konosuba::Wood, panel: egui::Rect, current: Option<music_core::TrackId>) {
+        use crate::looks::konosuba as kono;
+        kono::paint_wood(ui, ui.painter(), panel, w);
+        kono::paint_edge(ui.painter(), panel, 1);
+        kono::paint_motif(ui, panel, t);
+        let (title, artist, album) = self.panel_names(current);
+        let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+        let song = kono::Playing { title: &title, artist: &artist, album: &album, loaded: current.is_some(), cover: cover.as_ref(), progress: self.progress() };
+        if kono::paint_card(ui, t, panel, &song) {
+            self.open_view();
+        }
+        let log = kono::quest_log(panel, &kono::card(panel));
+        kono::paint_quest_log(ui.painter(), log, t);
+        let mut log_ui = ui.new_child(egui::UiBuilder::new().max_rect(log));
+        log_ui.set_clip_rect(log.intersect(ui.clip_rect()));
+        log_ui.spacing_mut().scroll.fade.strength = 0.0;
+        // .panel-tabs: 10 from the top.
+        log_ui.add_space(10.0);
+        let tabs = crate::ui::panel::tabs(&mut log_ui, t, self.panel_tab);
+        self.apply_panel_top(tabs);
+        self.panel_body(&mut log_ui, t);
     }
 
     /// Blue Archive at every width (bluearchive.css): the lobby bar across the top with its
