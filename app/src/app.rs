@@ -105,6 +105,8 @@ pub struct MusicApp {
     alias_editor: Option<crate::aliasedit::AliasEditor>,
     /// The look whose fonts are installed.
     fonts_for: Option<music_backend::settings::Look>,
+    /// What the window's title bar was last told to be: light, dark or the system's.
+    title_bar: Option<egui::SystemTheme>,
 }
 
 /// Nothing moves on its own: no animations, instant scrolling, a steady caret.
@@ -179,7 +181,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -212,6 +214,13 @@ impl MusicApp {
             a.color_mode = music_backend::settings::ColorMode::Dark;
         }
         let dark = crate::theme::is_dark(a.color_mode, ctx.system_theme());
+        // The title bar the system draws is light or dark with the window (webview.rs), told
+        // once per change.
+        let title_bar = crate::theme::title_bar(a.color_mode);
+        if self.title_bar != Some(title_bar) {
+            self.title_bar = Some(title_bar);
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title_bar));
+        }
         let tokens = crate::theme::tokens_of(a, dark);
         // The look's fonts, read again only when the look changes.
         if self.fonts_for != Some(a.look) {
