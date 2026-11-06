@@ -45,6 +45,17 @@ fn rescan(ui: &mut egui::Ui, t: &Tokens, bar: &Bar, out: &mut Output) {
     out.rescan = icons::button_enabled(ui, Icon::Refresh, 36.0, t.muted, egui::Color32::TRANSPARENT, "Rescan folder", bar.can_rescan).clicked();
 }
 
+/// Ctrl/⌘+F: the keyboard to the search field, its words selected (main.js search.focus();
+/// search.select()).
+fn focus_and_select(ui: &egui::Ui, field: &egui::Response, text: &str) {
+    field.request_focus();
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field.id) {
+        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), field.id);
+    }
+}
+
 /// The status line's width as the bar draws it.
 fn status_width(ui: &egui::Ui, t: &Tokens, status: &str) -> f32 {
     ui.painter().layout_no_wrap(status.to_string(), egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), egui::Color32::PLACEHOLDER).size().x
@@ -152,7 +163,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         let response = ui.add(field);
         let search_used = response.rect.width();
         if focus_search {
-            response.request_focus();
+            focus_and_select(ui, &response, &text);
         }
         if response.changed() {
             out.query = Some(text);
@@ -239,7 +250,7 @@ fn future_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         let mut text = query.to_string();
         let response = future::search(ui, t, &mut text, placeholder(tab, page), search_width);
         if focus_search {
-            response.request_focus();
+            focus_and_select(ui, &response, &text);
         }
         if response.changed() {
             out.query = Some(text);
@@ -315,7 +326,7 @@ fn lobby_bar(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         let field = egui::TextEdit::singleline(&mut text).hint_text(placeholder(tab, page)).desired_width((search_width - 24.0).max(0.0)).margin(egui::vec2(12.0, 9.0));
         let response = ui.add(field);
         if focus_search {
-            response.request_focus();
+            focus_and_select(ui, &response, &text);
         }
         if response.changed() {
             out.query = Some(text);
@@ -390,7 +401,7 @@ fn sign_board(ui: &mut egui::Ui, t: &Tokens, bar: &Bar) -> Output {
         let field = egui::TextEdit::singleline(&mut text).hint_text(hint).text_color(t.text).desired_width((search_width - 24.0).max(0.0)).margin(egui::vec2(12.0, 9.0));
         let response = ui.add(field);
         if focus_search {
-            response.request_focus();
+            focus_and_select(ui, &response, &text);
         }
         if response.changed() {
             out.query = Some(text);
@@ -444,6 +455,26 @@ mod tests {
             let out = click_on(look, "Rescan folder", true);
             assert!(out.rescan && !out.choose_folder && !out.settings, "{look:?}");
             assert!(!click_on(look, "Rescan folder", false).rescan, "{look:?}: off with no folder, or while files are written");
+        }
+    }
+
+    #[test]
+    fn ctrl_f_selects_the_search_in_every_bar() {
+        // main.js: search.focus(); search.select().
+        for look in [Look::Material, Look::Neon, Look::Future, Look::Bluearchive, Look::Konosuba] {
+            let ctx = egui::Context::default();
+            crate::app::still_style(&ctx);
+            let t = crate::theme::tokens(look, false, Accent::Own);
+            for focus_search in [false, true, false, false] {
+                let bar = Bar { folder: Some("music"), folder_tip: "", can_rescan: true, tab: Tab::Songs, page: false, query: "rain", status: "1 of 263 tracks", focus_search, show_tabs: true, writing: false };
+                testing::frame(&ctx, egui::vec2(1180.0, 760.0), vec![], |ui| {
+                    egui::Panel::top("bar").exact_size(56.0).show(ui, |ui| show(ui, &t, &bar));
+                });
+            }
+            let field = ctx.memory(|m| m.focused()).unwrap_or_else(|| panic!("{look:?}: the search has the keyboard"));
+            let range = egui::TextEdit::load_state(&ctx, field).and_then(|state| state.cursor.char_range());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(4));
+            assert_eq!(range.map(|r| r.sorted_cursors()), Some(all.sorted_cursors()), "{look:?}: its words selected");
         }
     }
 }
