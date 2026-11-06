@@ -32,7 +32,7 @@ Cards or a list per tab come from Settings' views: set them in the Tauri app's S
 | 11 | Move and remove | On a playlist page, unsorted and unsearched: Alt+↑/↓ moves the selected songs one place (they stay selected; nothing at the ends); dragging songs shows a line where they'll go, scrolls when held near the top or bottom, and drops them there (Esc cancels); sorted or searched, nothing moves; Delete and Remove from playlist take them out | | | |
 | 12 | Photos | Change photo… on an artist, genre or playlist picks an image and it shows on the card and the page; Remove photo takes it away (off when there's none); on an album it saves into the songs ("Saved the photo in 4 songs") | | | |
 | 13 | Drop a photo | Drag an image onto a page's picture: a dashed outline, then it's the photo (Windows, macOS, X11; not Wayland) | | | |
-| 14 | Korean and Japanese names | Groups named in Korean or Japanese show and sort by the system's language | ✓ (Korean) | | |
+| 14 | Korean and Japanese names | Groups named in Korean or Japanese show as tagged and sort by the system's language | ✓ (Korean) | | |
 | 15 | Typing a name in Korean or Japanese | In the name dialog, an IME conversion's Enter only ends the conversion, it doesn't create | | | |
 | 16 | Show in library | Click the playing song's cover or name in the player: the Songs tab shows it selected and in view (a search hiding it is cleared); "Show in library" on hover | | | |
 | 17 | Rescan folder | The ⟳ beside the folder button (every look's top bar) reads the folder again; "Rescan folder" on hover; off with no folder or while songs are being saved; the bar never runs off the window's edge (try 820 wide) | ✓ (look, 9 looks at 820/981/1180) | | |

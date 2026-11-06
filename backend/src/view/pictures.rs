@@ -112,8 +112,8 @@ mod tests {
         PhotoKeys::default()
     }
 
-    fn artist(name: &str, names: &[&str], cover_id: TrackId) -> ArtistGroup {
-        ArtistGroup { key: name_key(name), name: name.into(), names: names.iter().map(|n| n.to_string()).collect(), track_ids: vec![cover_id], album_count: 1, cover_id }
+    fn artist(name: &str, cover_id: TrackId) -> ArtistGroup {
+        ArtistGroup { key: name_key(name), name: name.into(), track_ids: vec![cover_id], album_count: 1, cover_id }
     }
 
     fn playlist(name: &str, cover_ids: Vec<TrackId>) -> PlaylistGroup {
@@ -132,16 +132,16 @@ mod tests {
 
     #[test]
     fn artists_use_their_photo_else_a_songs_cover() {
-        let ada = artist("Ada Lin", &["Ada Lin"], 7);
+        let ada = artist("Ada Lin", 7);
         assert_eq!(picture_of(&ada, &photos(&["ada lin"], &[], &[])), picture(true, Some("ada lin"), vec![7]));
         assert_eq!(picture_of(&ada, &none()), picture(true, None, vec![7]));
-        let album = AlbumGroup { key: "k".into(), title: "Elma".into(), artist: "Yorushika".into(), names: vec!["Elma".into()], track_ids: vec![5], cover_id: 5, duration_ms: 0 };
+        let album = AlbumGroup { key: "k".into(), title: "Elma".into(), artist: "Yorushika".into(), track_ids: vec![5], cover_id: 5, duration_ms: 0 };
         assert_eq!(picture_of(&album, &none()), picture(false, None, vec![5]));
     }
 
     #[test]
     fn genres_use_their_photo_else_nothing() {
-        let rock = GenreGroup { key: "rock".into(), name: "Rock".into(), names: vec!["Rock".into()], track_ids: vec![1] };
+        let rock = GenreGroup { key: "rock".into(), name: "Rock".into(), track_ids: vec![1] };
         assert_eq!(picture_of(&rock, &photos(&[], &["rock"], &[])), picture(false, Some("rock"), vec![]));
         assert_eq!(picture_of(&rock, &none()), picture(false, None, vec![]));
     }
@@ -176,12 +176,12 @@ mod tests {
 
     #[test]
     fn a_groups_photo_is_under_its_name_whatever_the_case_or_form() {
-        let ojisan = artist("yoshimoto ojisan", &["yoshimoto ojisan", "Yoshimoto Ojisan"], 1);
+        let ojisan = artist("yoshimoto ojisan", 1);
         assert_eq!(picture_of(&ojisan, &photos(&["yoshimoto ojisan"], &[], &[])).photo.as_deref(), Some("yoshimoto ojisan"));
-        let bada = artist("\u{1107}\u{1161}\u{1103}\u{1161}", &["\u{1107}\u{1161}\u{1103}\u{1161}", "바다"], 2);
+        let bada = artist("\u{1107}\u{1161}\u{1103}\u{1161}", 2);
         assert_eq!(picture_of(&bada, &photos(&["바다"], &[], &[])).photo.as_deref(), Some("바다"));
         // Another name's photo isn't this group's, even one of the same thing in another script.
-        let miku = artist("Hatsune Miku", &["Hatsune Miku"], 3);
+        let miku = artist("Hatsune Miku", 3);
         assert_eq!(picture_of(&miku, &photos(&["初音ミク"], &[], &[])).photo, None);
     }
 }

@@ -369,18 +369,17 @@ impl Model {
     }
 
     /// Whether a group shows under the groups tab's search: by its shown names and its spellings.
-    fn group_shown(&self, shown: &[&str], names: &[String]) -> bool {
-        let words: Vec<&str> = shown.iter().copied().chain(names.iter().map(String::as_str)).collect();
-        group_matches(&words, &self.group_query)
+    fn group_shown(&self, shown: &[&str]) -> bool {
+        group_matches(shown, &self.group_query)
     }
 
     /// `tab`'s groups after its search (Songs: none).
     pub fn groups(&self, tab: Tab) -> GroupsView<'_> {
         match tab {
-            Tab::Albums => GroupsView::Albums(self.albums.iter().filter(|g| self.group_shown(&[&g.title, &g.artist], &g.names)).collect()),
-            Tab::Artists => GroupsView::Artists(self.artists.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
-            Tab::Genres => GroupsView::Genres(self.genres.iter().filter(|g| self.group_shown(&[&g.name], &g.names)).collect()),
-            Tab::Playlists | Tab::Songs => GroupsView::Playlists(self.playlists.iter().filter(|g| self.group_shown(&[&g.name], &[])).collect()),
+            Tab::Albums => GroupsView::Albums(self.albums.iter().filter(|g| self.group_shown(&[&g.title, &g.artist])).collect()),
+            Tab::Artists => GroupsView::Artists(self.artists.iter().filter(|g| self.group_shown(&[&g.name])).collect()),
+            Tab::Genres => GroupsView::Genres(self.genres.iter().filter(|g| self.group_shown(&[&g.name])).collect()),
+            Tab::Playlists | Tab::Songs => GroupsView::Playlists(self.playlists.iter().filter(|g| self.group_shown(&[&g.name])).collect()),
         }
     }
 

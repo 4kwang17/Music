@@ -1,4 +1,4 @@
-# Checklist: Edit, Find lyrics, Find genres, Edit aliases and the report (branch `egui-dialogs`)
+# Checklist: Edit, Find lyrics, Find genres and the report (branch `egui-dialogs`; Edit aliases removed 2026-11-06)
 
 `music-app` now has every dialog of the Tauri app. Nothing says "Coming in a later version" any more.
 Phase 2's, 3's, 4a's and 4b's lists still apply.
