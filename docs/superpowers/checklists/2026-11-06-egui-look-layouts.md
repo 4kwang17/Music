@@ -158,4 +158,4 @@ no game logos, characters or artwork.
 | 18 | Pictures | Album cards, the page's cover and the panel's cover have a soft shadow; card, page and dialog titles are bold (700) | ✓ | | |
 | 19 | Short windows | 1100 × 520 and 1000 × 600 with a page open: the column, the page's header and its first cards in view; 900 × 700: the column and no panel | ✓ | | |
 | 20 | Day and night | By day white panes on a light sky with a blue accent; with Dark navy panes on a dark sky, a bright blue accent, darker shadows; the yellow stays the same | ✓ | | |
-| 21 | Other looks | Material, Glass, Studio, Vinyl, Neon, Future and DJ look as before | ✓ (see the branch's report) | | |
+| 21 | Other looks | Material, Glass, Studio, Vinyl, Neon, Future and DJ look as before | ✓ (pixel-identical to `main` in 15 of 36 screenshots — songs, dark and playing, a page, 900 × 700, the lyrics view, Settings; the rest differ only where the desktop's pointer hovered a row, a list's scroll bar showed, or the playing position moved between runs) | | |
