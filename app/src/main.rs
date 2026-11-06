@@ -25,6 +25,7 @@ mod perf;
 mod prefs;
 mod photos;
 mod songlist;
+mod toasts;
 mod place;
 mod theme;
 mod ui;

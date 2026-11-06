@@ -76,8 +76,8 @@ pub struct MusicApp {
     context_label: String,
     /// When the player's position last arrived, to tell where the song is between updates.
     position_at: std::time::Instant,
-    /// A short note at the bottom of the window, and until when it shows.
-    toast: Option<(String, std::time::Instant)>,
+    /// The notes at the bottom of the window.
+    toasts: crate::toasts::Toasts,
     /// Playback calls, off the UI thread (they open files and the sound device).
     playback: crate::worker::Worker<Arc<Backend>>,
     /// The playing song's cover, blurred: the lyrics view's background (and Glass's).
@@ -176,7 +176,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toast: None, backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -432,8 +432,10 @@ impl MusicApp {
                     if names.is_empty() { vec![self.model.photo_target(&group, generation, None)] } else { names.iter().map(|n| self.model.photo_target(&group, generation, Some(n))).collect() }
                 };
                 let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
+                // An album's photo is written into its songs: its toast stays until that's done.
+                let lasting = self.toasts.key();
                 if album {
-                    self.show_toast(ctx, &format!("Removing the photo from {songs}…"));
+                    self.toasts.show_lasting(lasting, &format!("Removing the photo from {songs}…"));
                     self.writes += 1;
                 }
                 self.jobs.run_free(ctx, move |b| {
@@ -448,6 +450,7 @@ impl MusicApp {
                     };
                     if album {
                         done.writing = Some(false);
+                        done.closes = Some(lasting);
                     }
                     done
                 });
@@ -484,11 +487,13 @@ impl MusicApp {
         let target = self.model.photo_target(group, self.model.generation(), None);
         let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
         let notify = self.jobs.notifier(ctx);
+        // An album's photo is written into its songs: its toast stays until that's done.
+        let lasting = self.toasts.key();
         self.jobs.run_free(ctx, move |b| {
             let picked = path.or_else(|| rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file());
             let Some(path) = picked else { return crate::jobs::Done::default() };
             if album {
-                notify.send(crate::jobs::Done { writing: Some(true), ..crate::jobs::Done::toast(format!("Saving the photo into {songs}…")) });
+                notify.send(crate::jobs::Done { writing: Some(true), lasting: Some((lasting, format!("Saving the photo into {songs}…"))), ..Default::default() });
             }
             let mut done = match b.set_photo(target, path.display().to_string()) {
                 Err(error) => crate::jobs::Done::toast(error),
@@ -497,6 +502,7 @@ impl MusicApp {
             };
             if album {
                 done.writing = Some(false);
+                done.closes = Some(lasting);
             }
             done
         });
@@ -760,6 +766,13 @@ impl MusicApp {
                 Some(false) => self.writes = self.writes.saturating_sub(1),
                 None => {}
             }
+            // The write's lasting toast goes before what it says when done (main.js writingAlbum).
+            if let Some((key, text)) = &done.lasting {
+                self.toasts.show_lasting(*key, text);
+            }
+            if let Some(key) = done.closes {
+                self.toasts.close(key);
+            }
             if let Some(text) = done.toast {
                 self.show_toast(ctx, &text);
             }
@@ -787,11 +800,10 @@ impl MusicApp {
         player.duration_ms.map_or(at, |d| at.min(d))
     }
 
-    /// Show `text` at the bottom of the window for a few seconds.
+    /// Show `text` at the bottom of the window for a few seconds (under any shown already).
     fn show_toast(&mut self, ctx: &egui::Context, text: &str) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        self.toast = Some((text.to_string(), until));
-        ctx.request_repaint_after(std::time::Duration::from_secs(4));
+        self.toasts.show(text, std::time::Instant::now());
+        ctx.request_repaint();
     }
 
     /// Do what was clicked in the lyrics.
@@ -955,6 +967,8 @@ impl MusicApp {
                         self.position_at = std::time::Instant::now();
                     }
                 }
+                // Playback couldn't go on (a file gone, the sound device lost): say why (main.js).
+                Event::PlayerError(error) => self.show_toast(ctx, &error.message),
                 // The song's lyrics were found or chosen: ask again.
                 Event::LyricsChanged(changed) if Some(Some(changed.track_id)) == self.lyrics_for => self.lyrics_for = None,
                 _ => {}
@@ -1160,17 +1174,22 @@ impl MusicApp {
 
     /// The toast and the perf numbers, over everything.
     fn draw_overlays(&mut self, ui: &mut egui::Ui, tokens: &crate::theme::Tokens) {
-        if let Some((text, until)) = &self.toast {
-            if std::time::Instant::now() < *until {
-                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast")));
-                let at = ui.ctx().viewport_rect().center_bottom() - egui::vec2(0.0, 110.0);
-                let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
-                let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(28.0, 16.0));
-                painter.rect_filled(rect, 999.0, tokens.accent);
-                painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
-            } else {
-                self.toast = None;
-            }
+        // The toasts stacked 8 apart, the newest at the bottom, 96 above the window's foot
+        // (styles.css .toasts); the window wakes only when one's time is up.
+        let now = std::time::Instant::now();
+        if let Some(next) = self.toasts.expire(now) {
+            ui.ctx().request_repaint_after(next.saturating_duration_since(now));
+        }
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toasts")));
+        let viewport = ui.ctx().viewport_rect();
+        let mut bottom = viewport.bottom() - 96.0;
+        for toast in self.toasts.shown().iter().rev() {
+            let galley = painter.layout_no_wrap(toast.text.clone(), egui::FontId::proportional(14.0), tokens.on_accent);
+            let size = galley.size() + egui::vec2(28.0, 16.0);
+            let rect = egui::Rect::from_min_size(egui::pos2(viewport.center().x - size.x / 2.0, bottom - size.y), size);
+            painter.rect_filled(rect, 999.0, tokens.accent);
+            painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.on_accent);
+            bottom = rect.top() - 8.0;
         }
         if self.overlay {
             let summary = self.stats.summary(std::time::Instant::now());

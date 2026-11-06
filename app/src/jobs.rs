@@ -31,6 +31,10 @@ pub struct Done {
     pub relookup: bool,
     /// A write of music files started (true) or ended (false): no folder change meanwhile.
     pub writing: Option<bool>,
+    /// Show a toast with this key until `closes` names it (an album photo's write).
+    pub lasting: Option<(u64, String)>,
+    /// Take the lasting toast with this key down.
+    pub closes: Option<u64>,
     /// An answer for a dialog.
     pub reply: Option<Reply>,
 }
