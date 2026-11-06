@@ -293,9 +293,6 @@ pub fn show<R: ListRow>(
             }
             let mut response = row.response();
             spans.push((r, response.rect.y_range()));
-            if response.drag_started() {
-                drag_started = Some(r);
-            }
             if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| tasks) {
                 // Only the card answers, not the gap under it or its rounded corners.
                 let card = crate::looks::bluearchive::card(*rect, 0.0).card;
@@ -386,6 +383,12 @@ pub fn show<R: ListRow>(
                 };
                 painter.set(index, crate::looks::studio::lane_shapes(t, &lane));
             }
+            // Read once the row is trimmed to what it draws: a drag from a gap between cards or
+            // notices, or from Blue Archive's ▶ (which plays), isn't a drag of the row.
+            let from_go = go_button.as_ref().is_some_and(|g| response.ctx.input(|i| i.pointer.press_origin()).is_some_and(|p| g.rect.contains(p)));
+            if response.drag_started() && !from_go {
+                drag_started = Some(r);
+            }
             if response.secondary_clicked() {
                 right_click = Some(r);
             }
@@ -402,9 +405,7 @@ pub fn show<R: ListRow>(
         table.header(t.row_height, heads).body(body);
     }
     ui.spacing_mut().item_spacing = saved_spacing;
-    if movable {
-        drag_rows(ui, t, model, id, &spans, drag_started, &mut out);
-    }
+    drag_rows(ui, t, model, id, movable, &spans, drag_started, &mut out);
     if let Some(key) = clicked_header {
         model.click_header(key);
     }
@@ -427,9 +428,19 @@ pub fn show<R: ListRow>(
 /// A drag of the selected rows (tracklist.js): a drag from a row not selected selects just it;
 /// a line shows the gap it would drop into; held near the list's top or bottom edge it brings the
 /// row past it into view; Esc drops nothing; letting go drops the rows into the gap.
-fn drag_rows<R: ListRow>(ui: &mut egui::Ui, t: &Tokens, model: &mut SongList<R>, id: &str, spans: &[(usize, egui::Rangef)], started: Option<usize>, out: &mut Output) {
+#[allow(clippy::too_many_arguments)]
+fn drag_rows<R: ListRow>(ui: &mut egui::Ui, t: &Tokens, model: &mut SongList<R>, id: &str, movable: bool, spans: &[(usize, egui::Rangef)], started: Option<usize>, out: &mut Output) {
     let state_id = egui::Id::unique(("song-drag", id));
+    // A list that can't be reordered now (searched or sorted meanwhile) ends the drag: nothing
+    // drops, then or later.
+    if !movable {
+        ui.data_mut(|d| d.remove::<Dragging>(state_id));
+        return;
+    }
     let mut state: Option<Dragging> = ui.data(|d| d.get_temp(state_id));
+    // A press with Shift, Ctrl or ⌘ held changes the selection; it never drags (tracklist.js).
+    let mods = ui.input(|i| i.modifiers);
+    let started = started.filter(|_| !(mods.shift || mods.ctrl || mods.command));
     if let Some(row) = started {
         if !model.is_selected(row) {
             model.click_row(row, false, false);
@@ -453,19 +464,23 @@ fn drag_rows<R: ListRow>(ui: &mut egui::Ui, t: &Tokens, model: &mut SongList<R>,
         if let (Some(&(first, top)), Some(&(last, bottom))) = (spans.first(), spans.last()) {
             if p.y < top.min + top.span() && first > 0 {
                 out.scroll_to = Some(first - 1);
-            } else if p.y > bottom.max - bottom.span() {
+            } else if p.y > bottom.max - bottom.span() && last + 1 < model.visible().len() {
                 out.scroll_to = Some(last + 1);
             }
+            // A row at a time, about 20 a second while held (the web UI's 12 px a frame).
             if out.scroll_to.is_some() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
     }
-    if ui.input(|i| i.pointer.primary_down()) {
+    // It drops on the frame the button is let go; a drag found with the button up otherwise
+    // (let go where this list didn't see it) is forgotten.
+    let (down, released) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+    if down {
         ui.data_mut(|d| d.insert_temp(state_id, drag));
     } else {
         ui.data_mut(|d| d.remove::<Dragging>(state_id));
-        if !drag.cancelled {
+        if released && !drag.cancelled {
             out.drop = Some(drag.gap);
         }
     }
@@ -796,5 +811,78 @@ mod tests {
         ];
         let got = drag_frames(&mut list, frames);
         assert!(got.iter().all(Option::is_none));
+    }
+
+    /// One frame per item: the query to set before it (when Some), then its events; the keys held
+    /// are those of its pointer button events (Shift held for the whole press, as a window has it).
+    fn frames_with_queries(list: &mut SongList<music_backend::view::playlists::PlaylistRow>, frames: Vec<(Option<&str>, Vec<egui::Event>)>) -> Vec<Option<usize>> {
+        let mut held = egui::Modifiers::NONE;
+        let ctx = egui::Context::default();
+        let t = crate::theme::tokens(music_backend::settings::Look::Material, false, music_backend::settings::Accent::Own);
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0)));
+        frames
+            .into_iter()
+            .enumerate()
+            .map(|(i, (query, events))| {
+                if let Some(query) = query {
+                    list.set_query(query);
+                }
+                let mut events = events;
+                let pressed = events.iter().find_map(|e| match e {
+                    egui::Event::PointerButton { pressed, modifiers, .. } => Some(if *pressed { *modifiers } else { egui::Modifiers::NONE }),
+                    _ => None,
+                });
+                if let Some(now) = pressed.filter(|now| *now != held) {
+                    held = now;
+                    events.insert(0, egui::Event::ModifiersChanged(now));
+                }
+                let mut got = None;
+                let input = egui::RawInput { events, screen_rect: screen, time: Some(i as f64 * 0.1), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    got = show(ui, list, &t, None, 0.0, None, None, "page", &mut |_, _, _| {}, &mut |_, _| None).drop;
+                })
+                .textures_delta
+                .clear();
+                got
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_drag_cut_short_by_a_search_drops_nothing_later() {
+        // Typing during a drag filters the list (it can't be reordered then): the drag is over,
+        // and clearing the search later doesn't drop it.
+        let row = |r: f32| egui::pos2(200.0, 32.0 + 16.0 + r * 32.0);
+        let mut list = five();
+        let frames = vec![
+            (None, pointer(row(0.0), None)),
+            (None, pointer(row(0.0), Some(true))),
+            (None, pointer(row(0.0) + egui::vec2(0.0, 10.0), None)),
+            (None, pointer(row(3.3), None)),
+            (Some("song"), pointer(row(3.3), None)),
+            (Some("song"), pointer(row(3.3), Some(false))),
+            (Some(""), vec![]),
+            (None, vec![]),
+        ];
+        let got = frames_with_queries(&mut list, frames);
+        assert!(got.iter().all(Option::is_none), "{got:?}");
+    }
+
+    #[test]
+    fn a_drag_with_shift_or_ctrl_held_moves_nothing() {
+        // tracklist.js: a press with Shift, Ctrl or ⌘ held changes the selection, never drags.
+        let row = |r: f32| egui::pos2(200.0, 32.0 + 16.0 + r * 32.0);
+        let shift = |pressed| egui::Event::PointerButton { pos: row(0.0), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::SHIFT };
+        let mut list = five();
+        let frames = vec![
+            (None, pointer(row(0.0), None)),
+            (None, vec![egui::Event::PointerMoved(row(0.0)), shift(true)]),
+            (None, pointer(row(0.0) + egui::vec2(0.0, 10.0), None)),
+            (None, pointer(row(3.3), None)),
+            (None, vec![egui::Event::PointerMoved(row(3.3)), shift(false)]),
+            (None, vec![]),
+        ];
+        let got = frames_with_queries(&mut list, frames);
+        assert!(got.iter().all(Option::is_none), "{got:?}");
     }
 }

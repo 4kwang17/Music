@@ -312,6 +312,10 @@ pub fn trim(response: &mut egui::Response, inside: impl Fn(Pos2) -> bool) {
     if pointer.is_some_and(|p| !inside(p)) {
         response.flags.remove(Flags::CLICKED | Flags::HOVERED | Flags::CONTAINS_POINTER | Flags::IS_POINTER_BUTTON_DOWN_ON);
     }
+    // A drag starts only from inside the shape: where the press began, not where it is now.
+    if response.drag_started() && response.ctx.input(|i| i.pointer.press_origin()).is_some_and(|p| !inside(p)) {
+        response.flags.remove(Flags::DRAG_STARTED | Flags::DRAGGED);
+    }
 }
 
 /// A button with its corners cut (.button-primary, .button-secondary) in Future, filled with
