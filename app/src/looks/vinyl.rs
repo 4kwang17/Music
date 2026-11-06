@@ -598,7 +598,7 @@ pub fn play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     painter.rect_filled(face, 6.0, if response.hovered() { PLAY[1] } else { PLAY[0] });
     let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
     crate::ui::icons::paint(painter, icon, Rect::from_center_size(face.center(), vec2(22.0, 22.0)), Color32::WHITE);
-    response.on_hover_text(if playing { "Pause" } else { "Play" })
+    response.on_hover_text(crate::ui::player::PLAY_TIP)
 }
 
 /// The playback line as a brushed strip: the played part from gold to the accent, the rest

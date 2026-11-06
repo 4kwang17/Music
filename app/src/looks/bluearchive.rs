@@ -610,7 +610,7 @@ pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool) -> bool {
     crate::ui::icons::paint(painter, icon, Rect::from_center_size(center, vec2(22.0, 22.0)), t.surface);
     let clicked = response.clicked();
     if response.hovered() {
-        response.on_hover_text(if playing { "Pause" } else { "Play" });
+        response.on_hover_text(crate::ui::player::PLAY_TIP);
     }
     clicked
 }

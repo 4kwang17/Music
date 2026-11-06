@@ -901,6 +901,16 @@ impl Model {
         }
     }
 
+    /// The now-playing panel's title, artist and album for `current` (player.js np-*). Nothing
+    /// playing: no title (each look says so its own way) and how to play a song in the artist's
+    /// place.
+    pub fn panel_names(&self, current: Option<TrackId>) -> (String, String, String) {
+        let song = current.and_then(|id| self.track(id));
+        song.map_or((String::new(), "Double-click a song to play it.".into(), String::new()), |s| {
+            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
+        })
+    }
+
     /// The player bar's words for `current` (the playing song), or the reason nothing can play.
     pub fn player_line(&self, current: Option<TrackId>, audio_error: Option<&str>) -> PlayerLine {
         let song = current.and_then(|id| self.track(id));
@@ -1126,6 +1136,16 @@ mod tests {
         // main.js setLibrary: the folder's whole path, then what a click does.
         assert_eq!(folder_tip(None), "Choose your music folder");
         assert_eq!(folder_tip(Some("/home/ada/Music")), "/home/ada/Music\nClick to choose another folder");
+    }
+
+    #[test]
+    fn the_panel_says_how_to_play_a_song_while_nothing_plays() {
+        // player.js: np-title "Nothing playing" (each look says it its way), np-artist this.
+        let m = three();
+        assert_eq!(m.panel_names(None), (String::new(), "Double-click a song to play it.".into(), String::new()));
+        assert_eq!(m.panel_names(Some(99)), (String::new(), "Double-click a song to play it.".into(), String::new()), "a song not in the library");
+        assert_eq!(m.panel_names(Some(0)), ("Rain".into(), "Yorushika".into(), String::new()));
+        assert_eq!(m.panel_names(Some(2)).1, "Unknown artist");
     }
 
     #[test]

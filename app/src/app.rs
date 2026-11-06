@@ -1213,12 +1213,9 @@ impl MusicApp {
         self.panel_body(ui, t);
     }
 
-    /// The playing song's title, artist and album (all empty when nothing plays).
+    /// The playing song's title, artist and album (no title when nothing plays).
     fn panel_names(&self, current: Option<music_core::TrackId>) -> (String, String, String) {
-        let song = current.and_then(|id| self.model.track(id));
-        song.map_or((String::new(), String::new(), String::new()), |s| {
-            (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into()), s.album.clone().unwrap_or_default())
-        })
+        self.model.panel_names(current)
     }
 
     fn apply_panel_top(&mut self, ctx: &egui::Context, top: crate::ui::panel::Output) {
