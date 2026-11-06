@@ -20,6 +20,17 @@ pub struct Output {
     /// Seek here (the seek bar was let go).
     pub seek: Option<u64>,
     pub volume: Option<f32>,
+    /// The playing song was clicked: show it in the Songs list (player.js player-track).
+    pub reveal: bool,
+}
+
+/// The song's part of the bar answers a click with "Show in library" while a song is loaded.
+fn track_button(ui: &egui::Ui, rect: egui::Rect, state: Option<&PlayerState>, out: &mut Output) {
+    if state.is_none_or(|s| s.current.is_none()) {
+        return;
+    }
+    let response = ui.interact(rect, ui.scope_id().with("player-track"), egui::Sense::click()).on_hover_text("Show in library");
+    out.reveal |= response.clicked();
 }
 
 /// The seek bar's position while it's dragged, so it doesn't jump back until the seek lands.
@@ -71,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
     let side = (width * 0.28).clamp(220.0, 340.0);
     ui.horizontal_centered(|ui| {
         // The song.
-        ui.allocate_ui_with_layout(egui::vec2(side, 56.0), Layout::left_to_right(Align::Center), |ui| {
+        let track = ui.allocate_ui_with_layout(egui::vec2(side, 56.0), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(egui::vec2(side, 56.0));
             let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
             match &cover {
@@ -97,6 +108,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Pla
                 }
             });
         });
+        track_button(ui, track.response.rect, state, &mut out);
         // The controls and the seek bar.
         let middle = (width - 2.0 * side - 24.0).max(240.0);
         ui.allocate_ui_with_layout(egui::vec2(middle, 64.0), Layout::top_down(Align::Center), |ui| {
@@ -342,6 +354,8 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
     let top = left.center().y - (title.size().y + artist.size().y) / 2.0;
     let x = picture.right() + 12.0;
     let below = title.size().y;
+    // Under the names' hover areas, which only show the whole name: a click reaches it.
+    track_button(ui, left, state, &mut out);
     dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "transport-title");
     dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "transport-artist");
     painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
@@ -436,6 +450,8 @@ fn bottom_menu(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&
     let artist = crate::looks::dj::words(&painter, &line.artist, 12.5, egui::FontFamily::Proportional, 0.0, width);
     let top = m.track.center().y - (title.size().y + artist.size().y) / 2.0;
     let below = title.size().y;
+    // Under the names' hover areas, which only show the whole name: a click reaches it.
+    track_button(ui, m.track, state, &mut out);
     crate::looks::dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "menu-title");
     crate::looks::dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "menu-artist");
     track_painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
@@ -555,4 +571,38 @@ fn transport_keys(ui: &mut egui::Ui, t: &Tokens, g: &crate::looks::studio::Gear,
         }
     });
     ui.add_space(4.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music_backend::settings::{Accent, Look};
+
+    fn clicks_on_the_song(look: Look, current: Option<music_core::TrackId>) -> bool {
+        let ctx = egui::Context::default();
+        let t = crate::theme::tokens(look, false, Accent::Own);
+        let state = PlayerState { current, playing: true, position_ms: 0, duration_ms: Some(60_000), volume: 0.7, shuffle: false, repeat: music_core::Repeat::Off, queue: vec![], up_next: vec![], output: None };
+        let line = PlayerLine { title: "Rain".into(), artist: "Ada Lin".into(), error: None };
+        // The song sits at the bar's left: its cover's middle.
+        let at = egui::pos2(40.0, 40.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 80.0)));
+        let mut revealed = false;
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            let input = egui::RawInput { events, screen_rect: screen, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let mut drag = Drag::default();
+                revealed |= show(ui, &t, &line, Some(&state), None, &mut drag, false).reveal;
+            })
+            .textures_delta
+            .clear();
+        }
+        revealed
+    }
+
+    #[test]
+    fn clicking_the_playing_song_shows_it_in_the_library() {
+        assert!(clicks_on_the_song(Look::Material, Some(3)));
+        assert!(!clicks_on_the_song(Look::Material, None), "nothing loaded: nothing to show");
+    }
 }

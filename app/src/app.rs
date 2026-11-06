@@ -697,6 +697,17 @@ impl MusicApp {
         });
     }
 
+    /// The player's song was clicked: the Songs list shows it, selected (main.js onReveal).
+    fn reveal_playing(&mut self) {
+        let Some(id) = self.player.as_ref().and_then(|p| p.current) else { return };
+        if self.tab != Tab::Songs || self.model.page_open() {
+            self.set_tab(Tab::Songs);
+        }
+        if let Some(row) = self.model.reveal(id) {
+            self.scroll_to = Some(row);
+        }
+    }
+
     /// Delete on a playlist page: take the selected rows out.
     fn remove_from_playlist(&mut self, ctx: &egui::Context) {
         let Some((name, revision, positions, _)) = self.model.playlist_page() else { return };
@@ -842,6 +853,9 @@ impl MusicApp {
 
     /// Do what was clicked in the player bar.
     fn apply_player(&mut self, out: crate::ui::player::Output) {
+        if out.reveal {
+            self.reveal_playing();
+        }
         let run = |job: PlaybackJob| self.playback.run(job);
         if out.toggle_play {
             run(Box::new(|b| drop(b.toggle_play())));

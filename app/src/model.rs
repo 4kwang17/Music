@@ -451,6 +451,21 @@ impl Model {
         self.page.as_mut()
     }
 
+    /// Show the song `id` in the Songs list (main.js onReveal): selected alone, a search that
+    /// hides it cleared. Gives its row, to bring into view; None when it isn't in the library.
+    pub fn reveal(&mut self, id: TrackId) -> Option<usize> {
+        let row_of = |list: &SongList<ShownTrack>| (0..list.visible().len()).find(|&r| list.row(r).is_some_and(|s| s.track.id == id));
+        let row = match row_of(&self.songs) {
+            Some(row) => row,
+            None => {
+                self.search(Tab::Songs, "");
+                row_of(&self.songs)?
+            }
+        };
+        self.songs.select_keys(&[id as u64]);
+        Some(row)
+    }
+
     /// A tab was chosen (even the one already chosen): its page closes and the search is
     /// cleared (main.js setTab).
     pub fn choose_tab(&mut self) {
@@ -1176,6 +1191,22 @@ mod tests {
         assert!(!m.page_open());
         assert_eq!(m.search_text(Tab::Songs), "");
         assert_eq!(m.search_text(Tab::Albums), "");
+    }
+
+    #[test]
+    fn the_playing_song_is_shown_in_the_list() {
+        // main.js onReveal: the song selected alone and in view; a search that hides it is cleared.
+        let mut m = albums_library();
+        m.songs().click_row(0, false, false);
+        m.songs().click_row(1, true, false);
+        let row = m.reveal(2).expect("Lemon is in the list");
+        assert_eq!(m.songs().selected_ids(), vec![2]);
+        assert_eq!(m.songs().row(row).map(|s| s.track.id), Some(2));
+        m.search(Tab::Songs, "rain");
+        let row = m.reveal(2).expect("the search is cleared to show it");
+        assert_eq!(m.search_text(Tab::Songs), "");
+        assert_eq!(m.songs().row(row).map(|s| s.track.id), Some(2));
+        assert_eq!(m.reveal(99), None, "not in the library");
     }
 
     #[test]

@@ -34,3 +34,4 @@ Cards or a list per tab come from Settings' views: set them in the Tauri app's S
 | 13 | Drop a photo | Drag an image onto a page's picture: a dashed outline, then it's the photo (Windows, macOS, X11; not Wayland) | | | |
 | 14 | Korean and Japanese names | Groups named in Korean or Japanese show and sort by the system's language | ✓ (Korean) | | |
 | 15 | Typing a name in Korean or Japanese | In the name dialog, an IME conversion's Enter only ends the conversion, it doesn't create | | | |
+| 16 | Show in library | Click the playing song's cover or name in the player: the Songs tab shows it selected and in view (a search hiding it is cleared); "Show in library" on hover | | | |
