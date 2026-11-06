@@ -369,7 +369,7 @@ pub fn cut_panel<R>(ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin, content
 }
 
 /// A menu's style in Future: its own frame left out (the content draws a cut panel); submenus
-/// keep it.
+/// inherit the style through egui's MenuConfig and draw their own cut panel too.
 pub fn menu_style(style: &mut egui::Style) {
     egui::containers::menu::menu_style(style);
     style.visuals.window_fill = Color32::TRANSPARENT;

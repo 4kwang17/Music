@@ -145,7 +145,8 @@ impl MusicApp {
             let label = future::readout(ui.painter(), "DATA FEED", 11.0, 2.64, f32::INFINITY).size().y;
             let head = 10.0 + label + 4.0;
             future::paint_label(ui.painter(), egui::pos2(b.library.left() + 16.0, b.library.top() + 10.0 + label / 2.0), "DATA FEED", 11.0, 2.64, t.accent);
-            let list = egui::Rect::from_min_max(egui::pos2(b.library.left() + 12.0, b.library.top() + head), b.library.max - egui::vec2(12.0, 4.0));
+            // No inset of its own: the rows carry their 8/16 padding (future.css .library, .row).
+            let list = egui::Rect::from_min_max(egui::pos2(b.library.left(), b.library.top() + head), b.library.max - egui::vec2(0.0, 4.0));
             let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
             list_ui.set_clip_rect(list);
             self.library(&mut list_ui, t, current, offset);
