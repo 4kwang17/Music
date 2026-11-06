@@ -1,5 +1,8 @@
 # Native Linux UI (egui): design
 
+> **Superseded** (2026-11-06) by `2026-11-05-egui-everywhere-design.md`: one egui app on every system;
+> the Tauri app was deleted in phase 6. Kept for its measurements and reasoning.
+
 Status: the person approved the direction on 2026-11-04 after the measurements below ("approved, mac and
 windows can stay on webkit"), and this spec on 2026-11-05 ("approved"). Amended on 2026-11-05: the person
 removed every video feature, YouTube included, from the app on all three systems (§12). Amended again on
