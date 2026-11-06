@@ -448,13 +448,7 @@ impl MusicApp {
             Choice::ChangePhoto => self.change_photo(ctx, &group, None),
             Choice::RemovePhoto => {
                 let album = matches!(group, PageGroup::Album(_));
-                let targets: Vec<_> = if album {
-                    vec![self.model.photo_target(&group, generation, None)]
-                } else {
-                    // Every spelling's photo goes, so an older one doesn't show up in its place.
-                    let names = self.model.photo_names(&group);
-                    if names.is_empty() { vec![self.model.photo_target(&group, generation, None)] } else { names.iter().map(|n| self.model.photo_target(&group, generation, Some(n))).collect() }
-                };
+                let target = self.model.photo_target(&group, generation);
                 let songs = music_backend::view::text::format_count(ids.len(), "song", "songs");
                 // An album's photo is written into its songs: its toast stays until that's done.
                 let lasting = self.toasts.key();
@@ -463,14 +457,10 @@ impl MusicApp {
                     self.writes += 1;
                 }
                 self.jobs.run_free(ctx, move |b| {
-                    let mut last = None;
-                    for target in targets {
-                        last = Some(b.remove_photo(target));
-                    }
-                    let mut done = match last {
-                        Some(Err(error)) => crate::jobs::Done::toast(error),
-                        Some(Ok(report)) if album => album_photo_done(&report, "Removed the photo from"),
-                        _ => crate::jobs::Done::default(),
+                    let mut done = match b.remove_photo(target) {
+                        Err(error) => crate::jobs::Done::toast(error),
+                        Ok(report) if album => album_photo_done(&report, "Removed the photo from"),
+                        Ok(_) => crate::jobs::Done::default(),
                     };
                     if album {
                         done.writing = Some(false);
@@ -508,7 +498,7 @@ impl MusicApp {
     /// Change photo…: pick an image (or use `path`, a dropped file), then save it as the group's photo.
     fn change_photo(&mut self, ctx: &egui::Context, group: &crate::model::PageGroup, path: Option<std::path::PathBuf>) {
         let album = matches!(group, crate::model::PageGroup::Album(_));
-        let target = self.model.photo_target(group, self.model.generation(), None);
+        let target = self.model.photo_target(group, self.model.generation());
         let songs = music_backend::view::text::format_count(group.track_ids().len(), "song", "songs");
         let notify = self.jobs.notifier(ctx);
         // An album's photo is written into its songs: its toast stays until that's done.

@@ -1,10 +1,38 @@
-//! The song lists: search, sorting by a column, and the numbers some looks
-//! show on a row (tracklist.js; the group filter from main.js's renderBrowse).
+//! The song lists: songs as shown, search, sorting by a column, and the
+//! numbers some looks show on a row (tracklist.js; the group filter from
+//! main.js's renderBrowse).
 
 use std::cmp::Ordering;
 
-use crate::view::naming::{AliasIndex, ShownTrack, alias_words};
+use crate::backend::TrackDto;
+use crate::view::groups::shown_credit;
 use crate::view::text::{compare_names, name_key};
+
+/// A song as the window shows it: its names as tagged, the artists listed
+/// ("Tak feat. Ui" shows as "Tak, Ui"), and `track` as in the file.
+#[derive(Clone, Debug)]
+pub struct ShownTrack {
+    /// The song with its names as in the file.
+    pub track: TrackDto,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+}
+
+impl ShownTrack {
+    pub fn of(track: &TrackDto) -> ShownTrack {
+        ShownTrack {
+            title: track.title.clone(),
+            artist: track.artist.as_deref().map(shown_credit),
+            album: track.album.clone(),
+            album_artist: track.album_artist.as_deref().map(shown_credit),
+            genre: track.genre.clone(),
+            track: track.clone(),
+        }
+    }
+}
 
 /// What the search box holds, as songs are matched against it: trimmed, NFC, lowercase.
 pub fn normalize_query(text: &str) -> String {
@@ -13,7 +41,7 @@ pub fn normalize_query(text: &str) -> String {
 
 /// A row of a song list: a song, or a playlist entry whose song wasn't found.
 pub trait SongRow {
-    /// Everything search finds it by: shown names, the file name, the tags as in the file and alias words.
+    /// Everything search finds it by: shown names, the file name and the tags as in the file.
     fn search_parts(&self) -> Vec<&str>;
     /// Its value in a text column.
     fn sort_text(&self, key: SortKey) -> Option<&str>;
@@ -34,7 +62,6 @@ impl SongRow for ShownTrack {
             tagged.album.as_deref(),
             tagged.album_artist.as_deref(),
             tagged.genre.as_deref(),
-            Some(self.alias_terms.as_str()),
         ];
         parts.into_iter().flatten().collect()
     }
@@ -54,7 +81,7 @@ impl SongRow for ShownTrack {
     }
 }
 
-/// Every song's search text, built once per library or alias change.
+/// Every song's search text, built once per library change.
 pub struct SongSearch {
     texts: Vec<String>,
 }
@@ -99,14 +126,13 @@ pub fn compare_songs<T: SongRow + ?Sized>(a: &T, b: &T, key: SortKey, ascending:
     }
 }
 
-/// Whether a group (its `shown` names) matches `query` (as typed), by them or their alias words.
-pub fn group_matches(index: &AliasIndex, shown: &[&str], query: &str) -> bool {
+/// Whether a group (its `shown` names) matches `query` (as typed).
+pub fn group_matches(shown: &[&str], query: &str) -> bool {
     let query = normalize_query(query);
     if query.is_empty() {
         return true;
     }
-    let words = alias_words(index, shown);
-    let text: Vec<&str> = shown.iter().copied().chain(words.iter().map(String::as_str)).filter(|t| !t.is_empty()).collect();
+    let text: Vec<&str> = shown.iter().copied().filter(|t| !t.is_empty()).collect();
     name_key(&text.join("\n")).contains(&query)
 }
 
@@ -134,9 +160,6 @@ pub fn lane_length(duration_ms: Option<u64>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aliases::Alias;
-    use crate::backend::TrackDto;
-    use crate::view::naming::{Lang, shown_track};
 
     fn track(id: u32, title: &str) -> TrackDto {
         TrackDto {
@@ -154,13 +177,8 @@ mod tests {
         }
     }
 
-    fn rain_index() -> AliasIndex {
-        AliasIndex::new(&[Alias { en: Some("Rain".into()), kr: Some("비".into()), jp: Some("雨".into()) }])
-    }
-
     fn shown(tracks: &[TrackDto]) -> Vec<ShownTrack> {
-        let index = rain_index();
-        tracks.iter().map(|t| shown_track(&index, Lang::En, t)).collect()
+        tracks.iter().map(ShownTrack::of).collect()
     }
 
     #[test]
@@ -188,7 +206,6 @@ mod tests {
         let search = SongSearch::new(&songs);
         assert_eq!(search.filter("rain"), vec![0]);
         assert_eq!(search.filter("  RAIN "), vec![0], "trimmed, any case");
-        assert_eq!(search.filter("雨"), vec![0], "an alias's other name");
         assert_eq!(search.filter("elma"), vec![1], "the file name");
         assert_eq!(search.filter("yorushika"), vec![1]);
         assert_eq!(search.filter(""), vec![0, 1, 2], "the empty query keeps every song in order");
@@ -230,12 +247,33 @@ mod tests {
     }
 
     #[test]
-    fn groups_match_by_their_names_or_their_alias_words() {
-        let index = rain_index();
-        assert!(group_matches(&index, &["Rain", "Yorushika"], "rain"));
-        assert!(group_matches(&index, &["Rain"], "비"), "the alias's Korean name");
-        assert!(group_matches(&index, &["Anything"], ""), "the empty query matches all");
-        assert!(!group_matches(&index, &["Lemon"], "rain"));
+    fn a_song_shows_its_tags_with_its_artists_listed() {
+        let song = TrackDto { artist: Some("Tak feat. Ui".into()), album: Some("Elma".into()), album_artist: Some("Tak & Ui".into()), genre: Some("J-Pop".into()), ..track(1, "忘れてください") };
+        let shown = ShownTrack::of(&song);
+        assert_eq!(shown.title, "忘れてください");
+        assert_eq!((shown.artist.as_deref(), shown.album_artist.as_deref()), (Some("Tak, Ui"), Some("Tak, Ui")));
+        assert_eq!((shown.album.as_deref(), shown.genre.as_deref()), (Some("Elma"), Some("J-Pop")));
+        assert_eq!(shown.track.artist.as_deref(), Some("Tak feat. Ui"), "the tag as in the file");
+        assert_eq!(ShownTrack::of(&track(2, "Ame")).artist, None);
+    }
+
+    #[test]
+    fn search_finds_a_song_by_its_names_as_tagged_only() {
+        // No other-language names: 雨 doesn't find Rain, nor Rain 雨.
+        let songs = shown(&[track(0, "Rain"), TrackDto { artist: Some("Tak feat. Ui".into()), ..track(1, "雨") }]);
+        let search = SongSearch::new(&songs);
+        assert_eq!(search.filter("雨"), vec![1]);
+        assert_eq!(search.filter("rain"), vec![0]);
+        assert_eq!(search.filter("tak feat"), vec![1], "the artist as tagged");
+        assert_eq!(search.filter("tak, ui"), vec![1], "and as shown");
+    }
+
+    #[test]
+    fn groups_match_by_their_names() {
+        assert!(group_matches(&["Rain", "Yorushika"], "rain"));
+        assert!(!group_matches(&["Rain"], "비"), "no other-language names");
+        assert!(group_matches(&["Anything"], ""), "the empty query matches all");
+        assert!(!group_matches(&["Lemon"], "rain"));
     }
 
     #[test]

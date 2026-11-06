@@ -12,12 +12,13 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use music_core::{Engine, PlayerState, TrackId, find_cover};
+use music_core::{Engine, PlayerState, TrackId, TrackMeta, find_cover};
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
 use crate::backend::{self, Backend, lock};
+use crate::view::groups::shown_credit;
 
 /// How far the OS's plain "seek forward/backward" buttons jump.
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -30,41 +31,14 @@ thread_local! {
 #[derive(Default)]
 pub struct MediaState {
     shown_track: Mutex<Option<Option<TrackId>>>,
-    /// The names the interface shows for a song (its aliases in the chosen language).
-    shown_names: Mutex<Option<ShownNames>>,
     /// The window's part, once [`init`] made the controls.
     ui: OnceLock<MediaUi>,
 }
 
-/// A song's names as the interface shows them; `None` keeps the tag.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ShownNames {
-    pub track_id: TrackId,
-    pub title: String,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-}
-
-/// The title, artist and album to tell the OS for song `id`: the shown names
-/// when they're for that song, else its tags.
-pub fn names_for(
-    id: TrackId,
-    title: String,
-    artist: Option<String>,
-    album: Option<String>,
-    shown: Option<&ShownNames>,
-) -> (String, Option<String>, Option<String>) {
-    match shown.filter(|s| s.track_id == id) {
-        Some(s) => (s.title.clone(), s.artist.clone().or(artist), s.album.clone().or(album)),
-        None => (title, artist, album),
-    }
-}
-
-/// The interface shows song `track_id` with these names: tell the OS them.
-pub fn set_shown_names(backend: &Backend, names: ShownNames) {
-    *lock(&backend.media.shown_names) = Some(names);
-    backend.media.refresh();
-    backend::emit_state(backend);
+/// The title, artist and album to tell the OS for a song: its tags, the
+/// artists listed as the window lists them ("Tak feat. Ui" → "Tak, Ui").
+pub fn names_for(meta: &TrackMeta) -> (String, Option<String>, Option<String>) {
+    (meta.title.clone(), meta.artist.as_deref().map(shown_credit), meta.album.clone())
 }
 
 impl MediaState {
@@ -226,9 +200,7 @@ fn now_playing(backend: &Backend, id: TrackId) -> Option<NowPlaying> {
         fs::write(&path, &cover.data).ok()?;
         Some(cover_file_url(&path))
     });
-    let shown = lock(&backend.media.shown_names).clone();
-    let (title, artist, album) =
-        names_for(id, track.meta.title.clone(), track.meta.artist.clone(), track.meta.album.clone(), shown.as_ref());
+    let (title, artist, album) = names_for(&track.meta);
     Some(NowPlaying {
         title,
         artist,
@@ -267,15 +239,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shown_names_are_used_only_for_their_song() {
-        let shown = ShownNames { track_id: 7, title: "잊어주세요".into(), artist: Some("요루시카".into()), album: None };
-        let tags = ("忘れてください".to_string(), Some("Yorushika".to_string()), Some("LIVE".to_string()));
-        assert_eq!(
-            names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)),
-            ("잊어주세요".into(), Some("요루시카".into()), Some("LIVE".into()))
-        );
-        assert_eq!(names_for(8, tags.0.clone(), tags.1.clone(), tags.2.clone(), Some(&shown)), tags);
-        assert_eq!(names_for(7, tags.0.clone(), tags.1.clone(), tags.2.clone(), None), tags);
+    fn the_os_is_told_the_songs_tags_with_its_artists_listed() {
+        let meta = TrackMeta { title: "忘れてください".into(), artist: Some("Yorushika feat. n-buna".into()), album: Some("LIVE".into()), ..TrackMeta::default() };
+        assert_eq!(names_for(&meta), ("忘れてください".into(), Some("Yorushika, n-buna".into()), Some("LIVE".into())));
+        assert_eq!(names_for(&TrackMeta { title: "Rain".into(), ..TrackMeta::default() }), ("Rain".into(), None, None));
     }
 
     #[test]

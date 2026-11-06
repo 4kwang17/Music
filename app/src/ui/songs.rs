@@ -741,10 +741,10 @@ mod tests {
     /// A playlist of five songs, in its own order.
     fn five() -> SongList<music_backend::view::playlists::PlaylistRow> {
         use music_backend::backend::TrackDto;
-        use music_backend::view::naming::{AliasIndex, Lang, shown_track};
+        use music_backend::view::songs::ShownTrack;
         let song = |id: u32| {
             let dto = TrackDto { id, title: format!("Song {id}"), artist: None, album: None, album_artist: None, track_no: None, disc_no: None, duration_ms: Some(1000), genre: None, file: format!("{id}.flac"), folder: String::new() };
-            shown_track(&AliasIndex::new(&[]), Lang::En, &dto)
+            ShownTrack::of(&dto)
         };
         let rows = (0..5).map(|key| music_backend::view::playlists::PlaylistRow { key, label: String::new(), duration_ms: Some(1000), track: Some(song(key as u32)) }).collect();
         let mut list = SongList::new();

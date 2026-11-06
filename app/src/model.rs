@@ -1,9 +1,9 @@
-//! What the window shows, apart from drawing it: the library as shown (names
-//! through aliases), the Songs list after search and sort, the selection, and
-//! the status line and empty states (main.js, tracklist.js).
+//! What the window shows, apart from drawing it: the library as shown, the
+//! Songs list after search and sort, the selection, and the status line and
+//! empty states (main.js, tracklist.js).
 
 use music_backend::backend::LibraryDto;
-use music_backend::view::naming::{AliasIndex, Lang, ShownTrack, shown_track};
+use music_backend::view::songs::ShownTrack;
 #[cfg(test)]
 use music_backend::view::songs::SortKey;
 
@@ -11,7 +11,6 @@ use std::collections::HashMap;
 
 use crate::songlist::SongList;
 use music_backend::view::groups::{GroupKind, find_group, group_albums, group_artists, group_genres};
-use music_backend::view::naming::AliasNaming;
 use music_backend::view::playlists::playlist_groups;
 use music_backend::view::songs::{group_matches, normalize_query};
 use music_backend::view::text::{format_duration, name_key};
@@ -211,8 +210,6 @@ pub struct Model {
     root_name: Option<String>,
     scanning: bool,
     scan: Option<(usize, usize)>,
-    index: AliasIndex,
-    lang: Lang,
     tracks: Vec<music_backend::backend::TrackDto>,
     /// The Songs tab's list: every song as shown.
     songs: SongList<ShownTrack>,
@@ -321,8 +318,6 @@ impl Model {
             root_name: None,
             scanning: false,
             scan: None,
-            index: AliasIndex::new(&[]),
-            lang: Lang::En,
             tracks: Vec::new(),
             songs: SongList::new(),
             by_id: std::collections::HashMap::new(),
@@ -373,10 +368,10 @@ impl Model {
         changed
     }
 
-    /// Whether a group shows under the groups tab's search: by its shown names, its spellings and their aliases.
+    /// Whether a group shows under the groups tab's search: by its shown names and its spellings.
     fn group_shown(&self, shown: &[&str], names: &[String]) -> bool {
         let words: Vec<&str> = shown.iter().copied().chain(names.iter().map(String::as_str)).collect();
-        group_matches(&self.index, &words, &self.group_query)
+        group_matches(&words, &self.group_query)
     }
 
     /// `tab`'s groups after its search (Songs: none).
@@ -610,27 +605,14 @@ impl Model {
     }
 
     /// Whose photo, for set_photo and remove_photo (main.js photoTarget): an album's songs as of
-    /// scan `generation`; a merged group's photo is under `name`, else the spelling whose photo
-    /// shows, else its first.
-    pub fn photo_target(&self, group: &PageGroup, generation: u64, name: Option<&str>) -> music_backend::photos::PhotoTarget {
+    /// scan `generation`; an artist's, genre's or playlist's name.
+    pub fn photo_target(&self, group: &PageGroup, generation: u64) -> music_backend::photos::PhotoTarget {
         use music_backend::photos::PhotoTarget;
-        let named = |names: &[String], own: &str| name.map(str::to_string).or_else(|| self.photo_names(group).into_iter().next()).or_else(|| names.first().cloned()).unwrap_or_else(|| own.to_string());
         match group {
             PageGroup::Album(g) => PhotoTarget::Album { track_ids: g.track_ids.clone(), generation },
-            PageGroup::Artist(g) => PhotoTarget::Artist { name: named(&g.names, &g.name) },
-            PageGroup::Genre(g) => PhotoTarget::Genre { name: named(&g.names, &g.name) },
-            PageGroup::Playlist(g) => PhotoTarget::Playlist { name: named(&[], &g.name) },
-        }
-    }
-
-    /// The spellings of a group that have a photo (all of them go when it's removed).
-    pub fn photo_names(&self, group: &PageGroup) -> Vec<String> {
-        use music_backend::view::pictures::photo_names;
-        match group {
-            PageGroup::Album(_) => Vec::new(),
-            PageGroup::Artist(g) => photo_names(g, &self.photos),
-            PageGroup::Genre(g) => photo_names(g, &self.photos),
-            PageGroup::Playlist(g) => photo_names(g, &self.photos),
+            PageGroup::Artist(g) => PhotoTarget::Artist { name: g.name.clone() },
+            PageGroup::Genre(g) => PhotoTarget::Genre { name: g.name.clone() },
+            PageGroup::Playlist(g) => PhotoTarget::Playlist { name: g.name.clone() },
         }
     }
 
@@ -701,18 +683,17 @@ impl Model {
         if normalize_query(page.songs.query()).is_empty() { all } else { format!("{} of {all}", format_number(shown)) }
     }
 
-    /// Build the groups again (the songs, aliases, language or playlists changed), and keep the
-    /// open page on its group, or close it when the group is gone (main.js refreshPage).
+    /// Build the groups again (the songs or playlists changed), and keep the open page on its
+    /// group, or close it when the group is gone (main.js refreshPage).
     fn regroup(&mut self, renumbered: bool) {
-        let naming = AliasNaming { index: &self.index, lang: self.lang };
-        self.albums = group_albums(&self.tracks, &naming);
-        self.artists = group_artists(&self.tracks, &naming);
-        self.genres = group_genres(&self.tracks, &naming);
+        self.albums = group_albums(&self.tracks);
+        self.artists = group_artists(&self.tracks);
+        self.genres = group_genres(&self.tracks);
         self.regroup_playlists();
         self.refind_page(renumbered);
     }
 
-    /// The playlists' groups again (the playlists, songs, aliases or language changed).
+    /// The playlists' groups again (the playlists or songs changed).
     fn regroup_playlists(&mut self) {
         let shown: HashMap<TrackId, ShownTrack> = self.songs.rows().iter().map(|t| (t.track.id, t.clone())).collect();
         self.playlists = self.playlists_dto.as_ref().map(|dto| playlist_groups(dto, &shown)).unwrap_or_default();
@@ -771,9 +752,9 @@ impl Model {
         self.scan = Some((done, total));
     }
 
-    /// The songs as shown and their search text, made again after the library, aliases or language change.
+    /// The songs as shown and their search text, made again after the library changes.
     fn reshow(&mut self, renumbered: bool) {
-        let shown: Vec<ShownTrack> = self.tracks.iter().map(|t| shown_track(&self.index, self.lang, t)).collect();
+        let shown: Vec<ShownTrack> = self.tracks.iter().map(ShownTrack::of).collect();
         self.by_id = shown.iter().enumerate().map(|(i, t)| (t.track.id, i)).collect();
         self.songs.set_rows(shown, false, renumbered);
         self.regroup(renumbered);
@@ -871,13 +852,13 @@ impl Model {
     /// The songs whose covers the full lyrics view tries for `id`, first first: its own, then up
     /// to three more of its album, by the files' tags (main.js coverIdsFor).
     pub fn cover_ids_for(&self, id: TrackId) -> Vec<TrackId> {
-        use music_backend::view::groups::{Plain, album_key_of};
+        use music_backend::view::groups::album_key_of;
         let Some(track) = self.by_id.get(&id).map(|&i| &self.songs.rows()[i].track) else { return vec![id] };
         if track.album.as_deref().is_none_or(|album| album.trim().is_empty()) {
             return vec![id];
         }
-        let album = album_key_of(track, &Plain);
-        let others = self.tracks.iter().filter(|t| t.id != id && album_key_of(t, &Plain) == album).take(3);
+        let album = album_key_of(track);
+        let others = self.tracks.iter().filter(|t| t.id != id && album_key_of(t) == album).take(3);
         std::iter::once(id).chain(others.map(|t| t.id)).collect()
     }
 

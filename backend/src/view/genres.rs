@@ -5,7 +5,7 @@ use music_core::TrackId;
 
 use crate::backend::TrackDto;
 use crate::genres::GenreQuery;
-use crate::view::groups::{Plain, album_key_of, non_blank, split_artists};
+use crate::view::groups::{album_key_of, non_blank, split_artists};
 use crate::view::text::{compare_names, format_count};
 
 /// One album (or one song without an album) to look a genre up for.
@@ -30,7 +30,7 @@ pub fn genre_lookups(tracks: &[TrackDto]) -> Vec<GenreLookup> {
         }
         let album = non_blank(t.album.as_deref());
         let key = match album {
-            Some(_) => album_key_of(t, &Plain),
+            Some(_) => album_key_of(t),
             None => format!("song:{}", t.id),
         };
         if let Some(lookup) = lookups.iter_mut().find(|l| l.key == key) {

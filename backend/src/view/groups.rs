@@ -1,6 +1,6 @@
 //! The Albums, Artists and Genres tabs' groups (groups.js): credits split into
-//! artists, songs grouped as tagged or through a [`Naming`] (aliases), and an
-//! open page's group found again after a rescan.
+//! artists, songs grouped as tagged (case and Unicode form aside), and an open
+//! page's group found again after a rescan.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -13,34 +13,6 @@ use crate::view::text::{compare_names, name_key};
 pub const UNKNOWN_ALBUM: &str = "Unknown album";
 pub const UNKNOWN_ARTIST: &str = "Unknown artist";
 pub const NO_GENRE: &str = "No genre";
-
-/// How groups key and show names: as tagged ([`Plain`]), or through aliases
-/// (naming.rs). `key` and `show` take a name, `credit_key` and `show_credit`
-/// a credit ("Tak, Hatsune Miku").
-pub trait Naming {
-    fn key(&self, name: &str) -> String;
-    fn show(&self, name: &str) -> String;
-    fn credit_key(&self, credit: &str) -> String;
-    fn show_credit(&self, credit: &str) -> String;
-}
-
-/// Names as tagged.
-pub struct Plain;
-
-impl Naming for Plain {
-    fn key(&self, name: &str) -> String {
-        name_key(name)
-    }
-    fn show(&self, name: &str) -> String {
-        name.to_string()
-    }
-    fn credit_key(&self, credit: &str) -> String {
-        name_key(credit)
-    }
-    fn show_credit(&self, credit: &str) -> String {
-        credit.to_string()
-    }
-}
 
 /// The text trimmed, or `None` when it's missing or only spaces.
 pub(crate) fn non_blank(text: Option<&str>) -> Option<&str> {
@@ -113,11 +85,31 @@ pub fn split_artists(credit: &str) -> Vec<String> {
         .collect()
 }
 
-/// What makes songs one album: the album and its album artist (else artist).
-pub fn album_key_of(t: &TrackDto, naming: &dyn Naming) -> String {
+/// A credit as the window shows it: its artists in order, as a comma-separated
+/// list ("Tak feat. Ui & Miku" → "Tak, Ui, Miku").
+pub fn shown_credit(credit: &str) -> String {
+    credit_parts(credit).into_iter().map(|part| part.name).collect::<Vec<_>>().join(", ")
+}
+
+/// What a credit groups by: its artists, each once, in order ("Tak & Ui" is "Tak, Ui").
+fn credit_key(credit: &str) -> String {
+    split_artists(credit).iter().map(|name| name_key(name)).collect::<Vec<_>>().join("\u{1}")
+}
+
+/// What makes songs one album, by their tags as written: the album and its album artist (else
+/// artist), case and Unicode form aside.
+pub fn album_key_of(t: &TrackDto) -> String {
     let album = non_blank(t.album.as_deref()).unwrap_or("");
     let artist = album_artist_of(t).unwrap_or("");
-    format!("{}\0{}", naming.key(album), naming.credit_key(artist))
+    format!("{}\0{}", name_key(album), name_key(artist))
+}
+
+/// What makes songs one album on the Albums tab: as [`album_key_of`], the artist credit by its
+/// artists.
+fn album_group_key(t: &TrackDto) -> String {
+    let album = non_blank(t.album.as_deref()).unwrap_or("");
+    let artist = album_artist_of(t).unwrap_or("");
+    format!("{}\0{}", name_key(album), credit_key(artist))
 }
 
 fn album_artist_of(t: &TrackDto) -> Option<&str> {
@@ -194,16 +186,16 @@ pub struct GenreGroup {
 }
 
 /// Albums keyed by album + album artist (else artist), songs in disc/track order.
-pub fn group_albums(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<AlbumGroup> {
+pub fn group_albums(tracks: &[TrackDto]) -> Vec<AlbumGroup> {
     let mut groups: Ordered<(AlbumGroup, Vec<&TrackDto>)> = Ordered::new();
     for t in tracks {
-        let key = album_key_of(t, naming);
+        let key = album_group_key(t);
         let album = non_blank(t.album.as_deref());
         let (group, songs) = groups.entry(&key, || {
             let group = AlbumGroup {
                 key: key.clone(),
-                title: album.map_or(UNKNOWN_ALBUM.to_string(), |a| naming.show(a)),
-                artist: album_artist_of(t).map_or(UNKNOWN_ARTIST.to_string(), |a| naming.show_credit(a)),
+                title: album.unwrap_or(UNKNOWN_ALBUM).to_string(),
+                artist: album_artist_of(t).map_or(UNKNOWN_ARTIST.to_string(), shown_credit),
                 names: Vec::new(),
                 track_ids: Vec::new(),
                 cover_id: t.id,
@@ -230,7 +222,7 @@ pub fn group_albums(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<AlbumGroup>
 }
 
 /// Every credited artist, each with their songs (library order) and album count.
-pub fn group_artists(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<ArtistGroup> {
+pub fn group_artists(tracks: &[TrackDto]) -> Vec<ArtistGroup> {
     let mut groups: Ordered<(ArtistGroup, HashSet<String>)> = Ordered::new();
     for t in tracks {
         let credit = non_blank(t.artist.as_deref()).or(non_blank(t.album_artist.as_deref()));
@@ -238,21 +230,16 @@ pub fn group_artists(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<ArtistGrou
         if names.is_empty() {
             names.push(UNKNOWN_ARTIST.to_string());
         }
-        // A credit naming one artist twice (two scripts) counts once.
-        let mut counted = HashSet::new();
         for name in &names {
-            let key = naming.key(name);
+            let key = name_key(name);
             let (group, albums) = groups.entry(&key, || {
-                let group = ArtistGroup { key: key.clone(), name: naming.show(name), names: Vec::new(), track_ids: Vec::new(), album_count: 0, cover_id: t.id };
+                let group = ArtistGroup { key: key.clone(), name: name.clone(), names: Vec::new(), track_ids: Vec::new(), album_count: 0, cover_id: t.id };
                 (group, HashSet::new())
             });
             add_spelling(&mut group.names, name);
-            if !counted.insert(key) {
-                continue;
-            }
             group.track_ids.push(t.id);
             if non_blank(t.album.as_deref()).is_some() {
-                albums.insert(album_key_of(t, naming));
+                albums.insert(album_group_key(t));
             }
         }
     }
@@ -270,18 +257,18 @@ pub fn group_artists(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<ArtistGrou
 }
 
 /// Genres with their songs; songs without one go under "No genre", listed last.
-pub fn group_genres(tracks: &[TrackDto], naming: &dyn Naming) -> Vec<GenreGroup> {
+pub fn group_genres(tracks: &[TrackDto]) -> Vec<GenreGroup> {
     let mut groups: Ordered<GenreGroup> = Ordered::new();
     for t in tracks {
-        let genre = non_blank(t.genre.as_deref());
-        let key = genre.map_or(name_key(NO_GENRE), |g| naming.key(g));
+        let genre = non_blank(t.genre.as_deref()).unwrap_or(NO_GENRE);
+        let key = name_key(genre);
         let group = groups.entry(&key, || GenreGroup {
             key: key.clone(),
-            name: genre.map_or(NO_GENRE.to_string(), |g| naming.show(g)),
+            name: genre.to_string(),
             names: Vec::new(),
             track_ids: Vec::new(),
         });
-        add_spelling(&mut group.names, genre.unwrap_or(NO_GENRE));
+        add_spelling(&mut group.names, genre);
         group.track_ids.push(t.id);
     }
     let mut genres = groups.groups;
@@ -302,7 +289,6 @@ pub trait Grouping {
     fn key(&self) -> &str;
     /// The name it shows (an album's title).
     fn name(&self) -> &str;
-    fn names(&self) -> &[String];
     fn track_ids(&self) -> &[TrackId];
 }
 
@@ -312,9 +298,6 @@ impl Grouping for AlbumGroup {
     }
     fn name(&self) -> &str {
         &self.title
-    }
-    fn names(&self) -> &[String] {
-        &self.names
     }
     fn track_ids(&self) -> &[TrackId] {
         &self.track_ids
@@ -328,9 +311,6 @@ impl Grouping for ArtistGroup {
     fn name(&self) -> &str {
         &self.name
     }
-    fn names(&self) -> &[String] {
-        &self.names
-    }
     fn track_ids(&self) -> &[TrackId] {
         &self.track_ids
     }
@@ -343,17 +323,14 @@ impl Grouping for GenreGroup {
     fn name(&self) -> &str {
         &self.name
     }
-    fn names(&self) -> &[String] {
-        &self.names
-    }
     fn track_ids(&self) -> &[TrackId] {
         &self.track_ids
     }
 }
 
-/// `open` (an open page's group) among `groups` built anew: by its key, else,
-/// when its names changed (aliases), an album by its first song and an artist
-/// or genre by a spelling they share; a playlist by its name.
+/// `open` (an open page's group) among `groups` built anew: by its key, else an
+/// album by its first song (its album or artist was edited); a playlist by its
+/// name.
 pub fn find_group<G: Grouping>(kind: GroupKind, open: &G, groups: &[G]) -> Option<usize> {
     if kind == GroupKind::Playlists {
         let name = name_key(open.name());
@@ -366,49 +343,12 @@ pub fn find_group<G: Grouping>(kind: GroupKind, open: &G, groups: &[G]) -> Optio
         let first = open.track_ids().first()?;
         return groups.iter().position(|g| g.track_ids().contains(first));
     }
-    let spellings = |g: &G| -> Vec<String> {
-        if g.names().is_empty() { vec![name_key(g.name())] } else { g.names().iter().map(|n| name_key(n)).collect() }
-    };
-    let wanted = spellings(open);
-    groups.iter().position(|g| spellings(g).iter().any(|n| wanted.contains(n)))
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A naming where 初音ミク and Hatsune Miku are one and show in Korean.
-    struct Miku;
-
-    fn miku_key(name: &str) -> String {
-        let lower = name.to_lowercase();
-        if ["初音ミク", "hatsune miku"].contains(&name_key(name).as_str()) { "miku".into() } else { lower }
-    }
-
-    fn miku_show(name: &str) -> String {
-        if miku_key(name) == "miku" { "하츠네 미쿠".into() } else { name.into() }
-    }
-
-    impl Naming for Miku {
-        fn key(&self, name: &str) -> String {
-            miku_key(name)
-        }
-        fn show(&self, name: &str) -> String {
-            miku_show(name)
-        }
-        fn show_credit(&self, credit: &str) -> String {
-            split_artists(credit).iter().map(|n| miku_show(n)).collect::<Vec<_>>().join(", ")
-        }
-        fn credit_key(&self, credit: &str) -> String {
-            let mut seen = Vec::new();
-            for key in split_artists(credit).iter().map(|n| miku_key(n)) {
-                if !seen.contains(&key) {
-                    seen.push(key);
-                }
-            }
-            seen.concat()
-        }
-    }
 
     /// A track as the backend sends it, with defaults for the fields a test doesn't care about.
     fn track(id: TrackId) -> TrackDto {
@@ -483,7 +423,7 @@ mod tests {
             track(8),
         ];
 
-        let albums = group_albums(&tracks, &Plain);
+        let albums = group_albums(&tracks);
 
         let got: Vec<_> = albums.iter().map(|a| (a.title.as_str(), a.artist.as_str(), a.track_ids.clone(), a.cover_id, a.duration_ms)).collect();
         assert_eq!(
@@ -523,7 +463,7 @@ mod tests {
         };
 
         assert_eq!(
-            group_artists(&tracks, &Plain),
+            group_artists(&tracks),
             vec![
                 artist("fallback artist", "Fallback Artist", &["Fallback Artist"], vec![4], 1, 4),
                 artist("hatsune miku", "Hatsune Miku", &["Hatsune Miku"], vec![0], 1, 0),
@@ -548,7 +488,7 @@ mod tests {
         let genre = |key: &str, name: &str, names: &[&str], track_ids: Vec<TrackId>| GenreGroup { key: key.into(), name: name.into(), names: strings(names), track_ids };
 
         assert_eq!(
-            group_genres(&tracks, &Plain),
+            group_genres(&tracks),
             vec![
                 genre("piano", "Piano", &["Piano"], vec![3]),
                 genre("rock", "Rock", &["Rock", "rock"], vec![0, 1]),
@@ -569,96 +509,69 @@ mod tests {
     }
 
     #[test]
-    fn artists_merge_across_spellings_and_show_the_shown_name() {
-        let tracks = vec![TrackDto { artist: s("Tak, Hatsune Miku"), ..track(0) }, TrackDto { artist: s("初音ミク"), ..track(1) }];
-        let groups = group_artists(&tracks, &Miku);
-        let miku = groups.iter().find(|g| g.key == "miku").unwrap();
-        assert_eq!((miku.name.as_str(), miku.names.clone(), miku.track_ids.clone()), ("하츠네 미쿠", strings(&["Hatsune Miku", "初音ミク"]), vec![0, 1]));
+    fn credits_show_as_a_comma_separated_list_in_order() {
+        assert_eq!(shown_credit("Tak, Hatsune Miku & Ui"), "Tak, Hatsune Miku, Ui");
+        assert_eq!(shown_credit("Marlow & Finch"), "Marlow, Finch");
+        assert_eq!(shown_credit("Tak ft. Ui featuring Hatsune Miku"), "Tak, Ui, Hatsune Miku");
+        assert_eq!(shown_credit("Simon & Garfunkel (Live & Loud)"), "Simon, Garfunkel (Live & Loud)");
+        assert_eq!(shown_credit("Science (feat. Hatsune Miku)"), "Science (feat. Hatsune Miku)");
+        assert_eq!(shown_credit("  "), "  ");
     }
 
     #[test]
-    fn a_credit_naming_one_artist_in_two_scripts_counts_once() {
-        let groups = group_artists(&[TrackDto { artist: s("Hatsune Miku & 初音ミク"), ..track(0) }], &Miku);
-        let got: Vec<_> = groups.iter().map(|g| (g.key.as_str(), g.track_ids.clone())).collect();
-        assert_eq!(got, vec![("miku", vec![0])]);
-    }
-
-    #[test]
-    fn albums_merge_when_album_and_album_artist_both_match() {
+    fn an_albums_artist_shows_as_a_list_and_groups_by_its_artists() {
         let tracks = vec![
-            TrackDto { album: s("Album"), artist: s("Hatsune Miku"), ..track(0) },
-            TrackDto { album: s("Album"), artist: s("初音ミク"), ..track(1) },
-            TrackDto { album: s("Album"), artist: s("Tak"), ..track(2) },
+            TrackDto { album: s("Duets"), artist: s("Marlow & Finch"), ..track(0) },
+            TrackDto { album: s("Duets"), artist: s("Marlow, Finch"), ..track(1) },
+            TrackDto { album: s("Duets"), artist: s("Marlow"), ..track(2) },
         ];
-        let albums = group_albums(&tracks, &Miku);
+        let albums = group_albums(&tracks);
         let got: Vec<_> = albums.iter().map(|a| (a.title.as_str(), a.artist.as_str(), a.track_ids.clone())).collect();
-        assert_eq!(got, vec![("Album", "Tak", vec![2]), ("Album", "하츠네 미쿠", vec![0, 1])]);
+        assert_eq!(got, vec![("Duets", "Marlow", vec![2]), ("Duets", "Marlow, Finch", vec![0, 1])]);
+        // By the tags as written (Find genres, the lyrics view's covers), the two credits differ.
+        assert_ne!(album_key_of(&tracks[0]), album_key_of(&tracks[1]));
+        assert_eq!(album_key_of(&tracks[0]), album_key_of(&TrackDto { album: s("DUETS"), artist: s("marlow & finch"), ..track(3) }));
     }
 
     #[test]
-    fn genres_merge_through_the_naming() {
-        struct JPop;
-        impl Naming for JPop {
-            fn key(&self, name: &str) -> String {
-                if ["j-pop", "제이팝"].contains(&name.to_lowercase().as_str()) { "jpop".into() } else { name.to_lowercase() }
-            }
-            fn show(&self, name: &str) -> String {
-                name.into()
-            }
-            fn credit_key(&self, credit: &str) -> String {
-                Miku.credit_key(credit)
-            }
-            fn show_credit(&self, credit: &str) -> String {
-                Miku.show_credit(credit)
-            }
-        }
-        let groups = group_genres(&[TrackDto { genre: s("J-Pop"), ..track(0) }, TrackDto { genre: s("제이팝"), ..track(1) }], &JPop);
-        let got: Vec<_> = groups.iter().map(|g| (g.key.as_str(), g.name.as_str(), g.names.clone(), g.track_ids.clone())).collect();
-        assert_eq!(got, vec![("jpop", "J-Pop", strings(&["J-Pop", "제이팝"]), vec![0, 1])]);
+    fn names_in_other_scripts_are_other_groups() {
+        // Hatsune Miku and 初音ミク are two artists, their albums two albums, and J-Pop and 제이팝 two genres.
+        let tracks = vec![
+            TrackDto { artist: s("Tak, Hatsune Miku"), album: s("Album"), genre: s("J-Pop"), ..track(0) },
+            TrackDto { artist: s("初音ミク"), album: s("Album"), genre: s("제이팝"), ..track(1) },
+        ];
+        let artists: Vec<_> = group_artists(&tracks).into_iter().map(|g| (g.name, g.track_ids)).collect();
+        assert_eq!(artists, vec![("Hatsune Miku".to_string(), vec![0]), ("Tak".to_string(), vec![0]), ("初音ミク".to_string(), vec![1])]);
+        let albums: Vec<_> = group_albums(&tracks).into_iter().map(|a| (a.artist, a.track_ids)).collect();
+        assert_eq!(albums, vec![("Tak, Hatsune Miku".to_string(), vec![0]), ("初音ミク".to_string(), vec![1])]);
+        let genres: Vec<_> = group_genres(&tracks).into_iter().map(|g| (g.name, g.track_ids)).collect();
+        assert_eq!(genres, vec![("J-Pop".to_string(), vec![0]), ("제이팝".to_string(), vec![1])]);
     }
 
     #[test]
-    fn an_open_page_finds_its_group_again_after_its_names_change() {
-        let tracks = vec![TrackDto { artist: s("Yorushika"), album: s("Plagiarism"), genre: s("J-Pop"), ..track(0) }, TrackDto { artist: s("Tak"), ..track(1) }];
-        // Yorushika and J-Pop get an alias: their keys and names change.
-        struct Renamed;
-        fn renamed_key(n: &str) -> String {
-            let lower = n.to_lowercase();
-            if ["yorushika", "j-pop"].contains(&lower.as_str()) { format!("alias:{lower}") } else { lower }
-        }
-        fn renamed_show(n: &str) -> String {
-            if n.to_lowercase() == "yorushika" { "요루시카".into() } else { n.into() }
-        }
-        impl Naming for Renamed {
-            fn key(&self, name: &str) -> String {
-                renamed_key(name)
-            }
-            fn show(&self, name: &str) -> String {
-                renamed_show(name)
-            }
-            fn credit_key(&self, credit: &str) -> String {
-                renamed_key(credit)
-            }
-            fn show_credit(&self, credit: &str) -> String {
-                renamed_show(credit)
-            }
-        }
-        let before_artists = group_artists(&tracks, &Plain);
-        let before_albums = group_albums(&tracks, &Plain);
-        let before_genres = group_genres(&tracks, &Plain);
-        let after_artists = group_artists(&tracks, &Renamed);
-        let after_albums = group_albums(&tracks, &Renamed);
-        let after_genres = group_genres(&tracks, &Renamed);
+    fn a_credit_naming_one_artist_twice_counts_once() {
+        let groups = group_artists(&[TrackDto { artist: s("Tak & tak"), album: s("A"), ..track(0) }]);
+        let got: Vec<_> = groups.iter().map(|g| (g.key.as_str(), g.track_ids.clone(), g.album_count)).collect();
+        assert_eq!(got, vec![("tak", vec![0], 1)]);
+    }
 
-        let yorushika = before_artists.iter().find(|g| g.name == "Yorushika").unwrap();
-        let found = find_group(GroupKind::Artists, yorushika, &after_artists).unwrap();
-        assert_eq!(after_artists[found].name, "요루시카");
+    #[test]
+    fn an_open_page_finds_its_group_again_after_a_rescan() {
+        let before = vec![TrackDto { artist: s("Yorushika"), album: s("Plagiarism"), genre: s("J-Pop"), ..track(0) }, TrackDto { artist: s("Tak"), ..track(1) }];
+        // Song 0's album and artist were edited; its genre's spelling too.
+        let after = vec![TrackDto { artist: s("n-buna"), album: s("Plagiarism (Live)"), genre: s("j-pop"), ..track(0) }, TrackDto { artist: s("TAK"), ..track(1) }];
+        let (before_albums, after_albums) = (group_albums(&before), group_albums(&after));
         let plagiarism = before_albums.iter().find(|g| g.title == "Plagiarism").unwrap();
-        assert_eq!(after_albums[find_group(GroupKind::Albums, plagiarism, &after_albums).unwrap()].artist, "요루시카");
-        let jpop = before_genres.iter().find(|g| g.name == "J-Pop").unwrap();
+        let found = find_group(GroupKind::Albums, plagiarism, &after_albums).unwrap();
+        assert_eq!(after_albums[found].title, "Plagiarism (Live)", "an album by its first song");
+        let (before_artists, after_artists) = (group_artists(&before), group_artists(&after));
+        let tak = before_artists.iter().find(|g| g.name == "Tak").unwrap();
+        assert_eq!(after_artists[find_group(GroupKind::Artists, tak, &after_artists).unwrap()].name, "TAK", "by its key, whatever its case");
+        let yorushika = before_artists.iter().find(|g| g.name == "Yorushika").unwrap();
+        assert_eq!(find_group(GroupKind::Artists, yorushika, &after_artists), None, "no song names Yorushika now");
+        let jpop = &group_genres(&before)[0];
+        let after_genres = group_genres(&after);
         assert_eq!(after_genres[find_group(GroupKind::Genres, jpop, &after_genres).unwrap()].track_ids, vec![0]);
-        let gone = ArtistGroup { key: "gone".into(), name: "Gone".into(), names: strings(&["Gone"]), track_ids: vec![9], album_count: 0, cover_id: 9 };
-        assert_eq!(find_group(GroupKind::Artists, &gone, &after_artists), None);
         // A playlist is found by its name, whatever its case.
         let mix = GenreGroup { key: "x".into(), name: "Mix".into(), names: vec![], track_ids: vec![] };
         let open = GenreGroup { key: "y".into(), name: "mix".into(), names: vec![], track_ids: vec![] };
@@ -668,18 +581,18 @@ mod tests {
     #[test]
     fn blank_tags_count_as_missing() {
         let tracks = vec![TrackDto { album: s("  "), artist: s(""), genre: s(" "), ..track(0) }, track(1)];
-        let albums = group_albums(&tracks, &Plain);
+        let albums = group_albums(&tracks);
         assert_eq!(albums.iter().map(|a| (a.title.as_str(), a.artist.as_str(), a.track_ids.clone())).collect::<Vec<_>>(), vec![(UNKNOWN_ALBUM, UNKNOWN_ARTIST, vec![0, 1])]);
-        let artists = group_artists(&tracks, &Plain);
+        let artists = group_artists(&tracks);
         assert_eq!(artists.iter().map(|a| (a.name.as_str(), a.track_ids.clone())).collect::<Vec<_>>(), vec![(UNKNOWN_ARTIST, vec![0, 1])]);
-        let genres = group_genres(&tracks, &Plain);
+        let genres = group_genres(&tracks);
         assert_eq!(genres.iter().map(|g| (g.name.as_str(), g.track_ids.clone())).collect::<Vec<_>>(), vec![(NO_GENRE, vec![0, 1])]);
     }
 
     #[test]
     fn nfd_and_nfc_spellings_are_one_artist() {
         let tracks = vec![TrackDto { artist: s("Beyonce\u{301}"), ..track(0) }, TrackDto { artist: s("Beyoncé"), ..track(1) }];
-        let artists = group_artists(&tracks, &Plain);
+        let artists = group_artists(&tracks);
         assert_eq!(artists.len(), 1);
         assert_eq!(artists[0].names, strings(&["Beyonce\u{301}", "Beyoncé"]));
         assert_eq!(artists[0].track_ids, vec![0, 1]);
