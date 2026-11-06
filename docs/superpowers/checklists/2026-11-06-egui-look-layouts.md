@@ -159,3 +159,37 @@ no game logos, characters or artwork.
 | 19 | Short windows | 1100 × 520 and 1000 × 600 with a page open: the column, the page's header and its first cards in view; 900 × 700: the column and no panel | ✓ | | |
 | 20 | Day and night | By day white panes on a light sky with a blue accent; with Dark navy panes on a dark sky, a bright blue accent, darker shadows; the yellow stays the same | ✓ | | |
 | 21 | Other looks | Material, Glass, Studio, Vinyl, Neon, Future and DJ look as before | ✓ (pixel-identical to `main` in 15 of 36 screenshots — songs, dark and playing, a page, 900 × 700, the lyrics view, Settings; the rest differ only where the desktop's pointer hovered a row, a list's scroll bar showed, or the playing position moved between runs) | | |
+
+## Konosuba (branch `egui-look-konosuba`)
+
+Konosuba is the Adventurers' Guild in the chosen character's colours (Settings → Appearance →
+Character: Megumin, Aqua, Darkness). From 981 points wide it is the guild's oak; narrower it keeps the
+shared layout with the character's colours and the quest notices. Only what the CSS draws is drawn:
+no characters or artwork, the names are labels. Try each character without saving it:
+
+```
+cargo run --release -p music-app -- --look konosuba --character aqua --play
+cargo run --release -p music-app -- --look konosuba --character darkness --dark --play --size 900x700
+```
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | Oak | 981 points or wider: the top bar, the wall at the left, the board in the middle and the counter along the bottom are the same brown oak (darker at night) with faint rings across and grain lines down, and 3-point dark edges between them; the oak never moves | ✓ | | |
+| 2 | Sign board | The folder's name in the serif, light on the oak; at the right the search (a faint light field), the status and Settings; a long folder name is cut short with … (its whole name on hover) and the search narrows first; at 981 points nothing runs off the edge | ✓ (looks; long names unchecked) | | |
+| 3 | Signboards | The tabs are serif signboards with a dark rim hanging 6 points low from two dotted chains; the chosen one in the character's colour with a shadow; a hovered one's name white; clicking a board or its chains changes tab, its rounded corners don't | ✓ (looks; clicks unchecked) | | |
+| 4 | Quest notices | Every width: each song a paper notice 56 tall with 8 under it and a soft shadow, a pin in the character's colour at its left, the title bold in the serif, the artist under it, and at the right "Reward" in italics, the length and a gold coin lit from its top left; hovered a touch of the colour, selected more; album and genre aren't shown | ✓ (looks; hover and selection unchecked) | | |
+| 5 | Playing notice | The playing song's notice outlined in the character's colour, its title in the text colour, still bars standing on its pin | ✓ | | |
+| 6 | Notices answer | A click on a notice selects, double-click plays, right-click gives the menu; the gap under a notice answers nothing; arrow keys and Page Up/Down keep the row in view (64 a row) | | | |
+| 7 | Column heads | Title, Artist, Album, Genre, Time in small capitals of the serif, 10 apart, no line under them; light on the oak (muted on a narrow window); the sorted one in the text colour with ▲/▼; clicking one sorts | ✓ (looks; clicks unchecked) | | |
+| 8 | Adventurer card | On the wall: a card with a double border in the character's colour and a deep shadow; the cover ringed in the colour (a note when there's none; it opens the full lyrics); the title in the serif (cut with …, whole on hover), "Party" the artist, "Guild" the album, "Class Arch Wizard" / "Arch Priest" / "Crusader"; a progress bar along its bottom as far as the song has played; nothing loaded: "No quest accepted" in italics | ✓ (looks; the cover's click unchecked) | | |
+| 9 | Megumin | Crimson: a crimson magic circle (three rings, a star, eight ticks) behind the card, faint, standing still while she plays; no explosion on Play | ✓ | | |
+| 10 | Aqua | Water blue: faint white and pale blue bubbles over the wall behind the card and the quest log, standing still; no ripple on Play | ✓ | | |
+| 11 | Darkness | Gold: the card steel-lit with four rivets at its corners, a navy shield with a gold cross behind it (its point showing between the card and the quest log); no glint on Play | ✓ | | |
+| 12 | Character choice | Settings shows the Character row only in Konosuba; choosing another character changes the colours, the class and the motif at once | ✓ (the row; choosing unchecked) | | |
+| 13 | Quest log | Under the card a light sheet, 8 round with a shadow: Up next / Lyrics (the chosen one raised, bold) and the queue or the lyrics | ✓ | | |
+| 14 | Counter | The controls on the oak: the song at the left in light words, Play round in the character's colour, the playback line from gold into the colour (a white thumb with a ring on hover; click or drag seeks), the volume at the right; narrow, Play is dark round and the bar is the surface | ✓ (looks; drags unchecked) | | |
+| 15 | Lyrics view | 981 points or wider: the oak behind everything (no cover), the names light under the cover, the lines on a parchment scroll with darker rollers top and bottom, big bold serif lines, the sung one in the character's colour | ✓ | | |
+| 16 | Board's pages | Albums and a page on the oak, titles in the serif; the empty message on the window's background across the board; dialogs have brown-tinted backdrops and soft shadows, titles in the serif | ✓ | | |
+| 17 | Short windows | 1100 × 520 and 1000 × 600 with a page open: the card, the quest log's tabs, the page's header and its first notices in view; 981 × 700 the guild; 900 × 700 the shared layout | ✓ | | |
+| 18 | Day and night | Each character by day (parchment, pale water, steel) and at night (black, deep blue, navy) with her own accent; the oak and the coin the same for all three | ✓ | | |
+| 19 | Other looks | Material, Glass, Studio, Vinyl, Neon, Future, DJ and Blue Archive look as before | ✓ (pixel-identical to `main` in 36 of 40 screenshots — songs, dark and playing, a page, 900 × 700 playing for all eight; the lyrics view and Settings for four; the other four differ in 5–49 pixels on a seek line or Future's progress ring, where the playing position moved between runs) | | |

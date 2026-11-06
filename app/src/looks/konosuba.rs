@@ -502,7 +502,7 @@ fn shade(painter: &egui::Painter, rect: Rect, radius: f32, y: f32, blur: f32, co
 }
 
 /// A texture made once and kept (by `name`, at the window's pixel density): `size` points of
-/// `pixel` (a point's middle, in points, to its colour), `scale` pixels a point.
+/// `pixel` (a pixel's middle, in points, and its size, to its colour).
 fn kept_texture(ctx: &egui::Context, name: &str, size: egui::Vec2, options: egui::TextureOptions, pixel: impl Fn(f32, f32, f32) -> Color32) -> egui::TextureHandle {
     let scale = ctx.pixels_per_point().max(1.0);
     let id = egui::Id::unique(("konosuba-texture", name, scale.to_bits()));
@@ -510,7 +510,9 @@ fn kept_texture(ctx: &egui::Context, name: &str, size: egui::Vec2, options: egui
         return texture;
     }
     let (w, h) = ((size.x * scale).ceil() as usize, (size.y * scale).ceil() as usize);
-    let pixels = (0..w * h).map(|i| pixel(((i % w) as f32 + 0.5) / scale, ((i / w) as f32 + 0.5) / scale, 1.0 / scale)).collect();
+    // Each pixel's share of the `size` points, so the picture spans exactly them.
+    let (sx, sy) = (size.x / w as f32, size.y / h as f32);
+    let pixels = (0..w * h).map(|i| pixel(((i % w) as f32 + 0.5) * sx, ((i / w) as f32 + 0.5) * sy, sx.max(sy))).collect();
     let texture = ctx.load_texture(name, egui::ColorImage::new([w, h], pixels), options);
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
     texture
