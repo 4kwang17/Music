@@ -52,6 +52,11 @@ impl Toasts {
         self.shown.retain(|t| t.key != key);
     }
 
+    /// Take every lasting toast down (a job that held one failed).
+    pub fn close_lasting(&mut self) {
+        self.shown.retain(|t| t.until.is_some());
+    }
+
     /// Drop the toasts whose time is up at `now`; gives when the next one's is (wake then).
     pub fn expire(&mut self, now: Instant) -> Option<Instant> {
         self.shown.retain(|t| t.until.is_none_or(|until| now < until));
@@ -117,5 +122,16 @@ mod tests {
         }
         toasts.close(removing);
         assert_eq!(texts(&toasts), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_failed_job_takes_its_lasting_toast_down() {
+        let now = Instant::now();
+        let mut toasts = Toasts::default();
+        let key = toasts.key();
+        toasts.show_lasting(key, "Saving the photo into 4 songs…");
+        toasts.show("Added to queue: Rain", now);
+        toasts.close_lasting();
+        assert_eq!(toasts.shown().iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["Added to queue: Rain"]);
     }
 }

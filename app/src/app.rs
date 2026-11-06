@@ -801,6 +801,18 @@ impl MusicApp {
             if let Some(key) = done.closes {
                 self.toasts.close(key);
             }
+            // A job that panicked can't say what it held: let go of all of it (it shouldn't happen;
+            // a write in its right place ends its own way).
+            if done.panicked {
+                self.toasts.close_lasting();
+                self.writes = 0;
+                if let Some(form) = &mut self.edit {
+                    form.saving = false;
+                }
+                if let Some(editor) = &mut self.alias_editor {
+                    editor.saving = false;
+                }
+            }
             if let Some(text) = done.toast {
                 self.show_toast(ctx, &text);
             }
