@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn search_finds_a_song_by_its_names_as_tagged_only() {
-        // No other-language names: 雨 doesn't find Rain, nor Rain 雨.
+        // No other-language names: 雨 finds the song titled 雨 only, rain the one titled Rain.
         let songs = shown(&[track(0, "Rain"), TrackDto { artist: Some("Tak feat. Ui".into()), ..track(1, "雨") }]);
         let search = SongSearch::new(&songs);
         assert_eq!(search.filter("雨"), vec![1]);

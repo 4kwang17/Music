@@ -81,11 +81,9 @@ right-click and choose **Edit…**. You can change the title, artist, album and 
 into the music files, so other players see them too. When editing several songs, only the fields you
 fill in change. Everything else in the files (covers, track numbers, other apps' fields) stays as it
 is. If a song can't be saved (a read-only file, say), the dialog lists it and why; the others are
-saved. There's no undo, so to revert a change, edit the songs again. For one song, the dialog also
-lists its names' **aliases**: the same name in English, Korean and Japanese, used by search and by
-Settings → Language & aliases (saved in the app, not the files; **Edit aliases…** there lists them
-all). Settings → Advanced → **Find genres…** looks up genres for the songs without one (from Apple
-Music and Deezer) and saves the ones you keep.
+saved. There's no undo, so to revert a change, edit the songs again. Settings → Advanced → **Find
+genres…** looks up genres for the songs without one (from Apple Music and Deezer) and saves the ones
+you keep.
 
 ### Playlists
 
@@ -160,7 +158,7 @@ The project is a Cargo workspace:
 - `backend/`: the app's backend (crate `music-backend`): library, playback, lyrics, playlists and
   photos. A UI starts it, calls its methods (`src/api/`) and listens to its events
   (`src/events.rs`); what the window shows is worked out in `src/view/` (search, sorting, groups,
-  names and aliases, tap to sync).
+  tap to sync).
 - `app/`: the app (`music-app`, egui): the window and its screens in `src/ui/`, the layouts in
   `src/app/layouts.rs`, and each look's colours and drawings in `src/theme.rs` and `src/looks/`.
 - `music/`: the music library both players open by default. Git ignores it, so audio files are
