@@ -51,6 +51,7 @@ Options for checking (they don't change your settings):
 | 14 | Idle | `-- --seconds 30`, don't touch it, paused: the printed line's "second half" redraws/s is under 1 | ✓ (0.00) | | |
 | 15 | Firewall | Windows: no firewall prompt on start (the app listens on 127.0.0.1 only, for item 10) | — | | — |
 | 16 | Tauri app | `cargo run --release -p music-desktop` still works as before | | | |
+| 17 | Maximized kept | Maximize the window, quit, start again: maximized; un-maximize: the size it had before | ✓ (opens maximized) | | |
 
 Anything that's wrong: note the number and what happened, and I'll fix it before the next phase
 builds on it. A Korean or Japanese typing problem (item 7) is fixed in egui itself if needed (spec §4.2).

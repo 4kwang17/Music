@@ -12,15 +12,17 @@ engine.
   playlists.
 - Keyboard media keys and headset buttons work, and the song shows up in the Windows media flyout,
   the macOS Now Playing / Control Center and the Linux desktop's media controls (MPRIS).
-- Remembers your music folder, volume, shuffle, repeat and window size.
+- Remembers your music folder, volume, shuffle, repeat, the tab you were on, and the window's size
+  (and whether it was maximized).
 
 ## Using the app
 
 Run it with `cargo run --release -p music-app` (see [Building](#building)). It opens the project's
 `music` folder (next to `core/`, `tui/` and `app/`) the first time; to use a different folder, pick
 it with the folder button at the top left, or start it with the folder:
-`cargo run --release -p music-app -- <music folder>`. The app remembers your choice. Opening it a
-second time brings the open window to the front.
+`cargo run --release -p music-app -- <music folder>`. The app remembers your choice. The ⟳ button
+beside the folder button (**Rescan folder**) reads the folder again, for songs and playlists added or
+changed outside the app. Opening it a second time brings the open window to the front.
 
 | Key | Action |
 |---|---|
@@ -33,7 +35,7 @@ second time brings the open window to the front.
 | Ctrl+← / Ctrl+→ (⌘ on a Mac) | Previous / next song |
 | Page Up / Page Down, Home / End | Move the selection a page, or to the first or last song |
 | L | Open or close the full-window lyrics |
-| Ctrl+F (⌘F) | Search |
+| Ctrl+F (⌘F) | Search (what's in the field is selected, to type over) |
 | Esc | Clear the search, or go back from an album, artist, genre or playlist |
 | Alt+↑ / Alt+↓ (⌥ on a Mac) | On a playlist's page, move the selected songs up or down |
 | Delete | On a playlist's page, remove the selected songs from the playlist |
@@ -42,11 +44,11 @@ Double-click a song to play it. Playback continues through the list as it was sh
 for an album and playing its first song plays that album. Click the playing song in the player to
 show it in the Songs list.
 
-Use the tabs at the top to browse by **Songs**, **Albums**, **Artists**, **Genres** or **Playlists**.
-Click an album, artist, genre or playlist to open its page, which has **Play** and **Shuffle**
-buttons. A song credited to several artists ("Tak, Hatsune Miku") is listed under each of them. The
-⚙ button at the top right opens Settings, where the Albums, Artists, Genres and Playlists tabs can
-each show cards with pictures or a list.
+Use the tabs at the top to browse by **Songs**, **Albums**, **Artists**, **Genres** or **Playlists**;
+the app opens on the tab you left it on. Click an album, artist, genre or playlist to open its page,
+which has **Play** and **Shuffle** buttons. A song credited to several artists ("Tak, Hatsune Miku")
+is listed under each of them. The ⚙ button at the top right opens Settings, where the Albums,
+Artists, Genres and Playlists tabs can each show cards with pictures or a list.
 
 Settings also changes how the app looks, at once and remembered:
 
@@ -68,9 +70,10 @@ a song couldn't take the speakers.
 **Lyrics:** the Lyrics tab beside Up next (or the L key for a full-window view) shows the song's lyrics,
 highlighted line by line when they're synced. Lyrics come from the song file when it has them, otherwise
 from LRCLIB (lrclib.net), a free lyrics database; they're kept in the app's cache and your files aren't
-changed. Use **Find lyrics…** to pick other lyrics, paste or open your own (`.lrc` or text), or
-**Sync…** plain lyrics by pressing Space as each line starts. Settings → Lyrics turns online lookups
-off, adds NetEase as a second source, and can save lyrics as `.lrc` files beside the songs.
+changed. Use **⋯ → Find lyrics…** on the Lyrics tab to pick other lyrics, paste or open your own
+(`.lrc` or text), or **Sync…** plain lyrics by pressing Space as each line starts. Settings → Lyrics
+turns online lookups off, adds NetEase as a second source, and can save lyrics as `.lrc` files beside
+the songs.
 
 To fix song details, select one or more songs (Ctrl-click, Shift-click or Ctrl+A; ⌘ on a Mac),
 right-click and choose **Edit…**. You can change the title, artist, album and genre. Changes are saved

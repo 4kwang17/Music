@@ -29,3 +29,4 @@ cargo run --release -p music-app
 | 11 | Find genres | "Every song has a genre" or "12 songs have no genre"; the button is off with none missing or while scanning | ✓ (look) | | |
 | 12 | Short window | Settings scrolls; Close stays in view | ✓ | | |
 | 13 | Quiet | With Settings closed and lyrics checking in the background, the window doesn't redraw for it (`MUSIC_PERF=1`) | | | |
+| 14 | Title bar | Color Light or Dark: the system's title bar is light or dark with the window; Match follows the system | | | |

@@ -30,3 +30,11 @@ Set the look to Glass in the Tauri app's Settings (the egui app has no Settings 
 | 10 | Glass without a cover | Nothing playing, or a song with no cover: the blue-pink gradient only | ✓ | | |
 | 11 | Smooth | `MUSIC_PERF=1 cargo run --release -p music-app -- --play --seconds 20 --autoscroll`, window in front: your screen's refresh rate, few hitches | | | |
 | 12 | Quiet | `cargo run --release -p music-app -- --play --seconds 30`, window in front, untouched: the printed "second half" redraws/s is about 5 (the position) plus one per lyric line; paused: under 1 | | | |
+| 13 | Find lyrics from ⋯ | On the Lyrics tab, ⋯ beside the full-window button opens a menu with Find lyrics… (off while nothing plays), in every look's panel | ✓ (look, 9 looks) | | |
+| 14 | Nothing playing | "Double-click a song to play it." under the panel's "Nothing playing" (each look's own words for it) | ✓ (9 looks) | | |
+| 15 | Player tooltips | Hover Previous, Play, Next: "Previous (Ctrl+←)", "Play or pause (Space)", "Next (Ctrl+→)" (⌘ on a Mac) | | | |
+| 16 | Badge tooltip | Windows, Lossless on, a song that fell back to Shared: hovering the badge says why | — | | — |
+| 17 | Album's cover in the view | A song with no cover of its own whose album has one: the lyrics view shows (and blurs) the album's | ✓ | | |
+| 18 | Lyrics after an edit | Edit the playing song's title: its lyrics are looked up again | | | |
+| 19 | Media controls' names | With an alias and the Language set to it, the system's media controls show the playing song's names as the window does | | | |
+| 20 | Player errors | A playing song's file deleted, or the sound device unplugged: a toast says what went wrong | | | |

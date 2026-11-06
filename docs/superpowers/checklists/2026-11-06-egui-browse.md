@@ -35,3 +35,10 @@ Cards or a list per tab come from Settings' views: set them in the Tauri app's S
 | 14 | Korean and Japanese names | Groups named in Korean or Japanese show and sort by the system's language | ✓ (Korean) | | |
 | 15 | Typing a name in Korean or Japanese | In the name dialog, an IME conversion's Enter only ends the conversion, it doesn't create | | | |
 | 16 | Show in library | Click the playing song's cover or name in the player: the Songs tab shows it selected and in view (a search hiding it is cleared); "Show in library" on hover | | | |
+| 17 | Rescan folder | The ⟳ beside the folder button (every look's top bar) reads the folder again; "Rescan folder" on hover; off with no folder or while songs are being saved; the bar never runs off the window's edge (try 820 wide) | ✓ (look, 9 looks at 820/981/1180) | | |
+| 18 | Folder tooltip | Hover the folder button: the folder's whole path, then "Click to choose another folder" ("Choose your music folder" with none) | | | |
+| 19 | Empty library on every tab | An empty folder: "No music in this folder" with Choose another folder on Songs, Albums, Artists, Genres and Playlists alike (and "Choose your music folder", "Scanning your music" likewise) | ✓ (Albums, Artists, Playlists) | | |
+| 20 | Tab kept | Go to Albums, quit, start again: Albums | ✓ | | |
+| 21 | Toasts | Several at once (four unreadable playlists): three stacked, the newest at the bottom, each gone after 4 s | ✓ | | |
+| 22 | Album photo toast | Change an album's photo: "Saving the photo into N songs…" stays until it's saved, then "Saved the photo in N songs" (Remove photo likewise) | | | |
+| 23 | Ctrl+F selects | Search for something, click elsewhere, Ctrl+F (⌘F): the cursor is in the search with its words selected | | | |
