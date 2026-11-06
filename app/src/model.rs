@@ -879,6 +879,19 @@ impl Model {
         if self.filtered() { format!("{} of {total}", format_number(self.visible().len())) } else { total }
     }
 
+    /// The songs whose covers the full lyrics view tries for `id`, first first: its own, then up
+    /// to three more of its album, by the files' tags (main.js coverIdsFor).
+    pub fn cover_ids_for(&self, id: TrackId) -> Vec<TrackId> {
+        use music_backend::view::groups::{Plain, album_key_of};
+        let Some(track) = self.by_id.get(&id).map(|&i| &self.songs.rows()[i].track) else { return vec![id] };
+        if track.album.as_deref().is_none_or(|album| album.trim().is_empty()) {
+            return vec![id];
+        }
+        let album = album_key_of(track, &Plain);
+        let others = self.tracks.iter().filter(|t| t.id != id && album_key_of(t, &Plain) == album).take(3);
+        std::iter::once(id).chain(others.map(|t| t.id)).collect()
+    }
+
     /// What the library says instead of its list on `tab` (`page`: a page is open), if anything
     /// (main.js renderEmpty: #empty lies over every tab and page). No folder, a scan of a folder
     /// with no songs yet, no music in it; and on the Songs list, a search that matches nothing.
@@ -1136,6 +1149,31 @@ mod tests {
         // main.js setLibrary: the folder's whole path, then what a click does.
         assert_eq!(folder_tip(None), "Choose your music folder");
         assert_eq!(folder_tip(Some("/home/ada/Music")), "/home/ada/Music\nClick to choose another folder");
+    }
+
+    fn on_album(id: TrackId, album: Option<&str>, album_artist: Option<&str>, artist: Option<&str>) -> TrackDto {
+        TrackDto { album: album.map(Into::into), album_artist: album_artist.map(Into::into), ..track(id, &format!("song {id}"), artist) }
+    }
+
+    #[test]
+    fn a_songs_cover_can_stand_in_for_another_on_its_album() {
+        // main.js coverIdsFor: the song, then up to three more of its album (by its tags: the
+        // album and its album artist, else artist), in library order.
+        let m = model(vec![
+            on_album(0, Some("Dawn"), None, Some("Aimer")),
+            on_album(1, Some("Dawn"), None, Some("Aimer")),
+            on_album(2, Some("Dawn"), Some("Aimer"), Some("Aimer feat. X")),
+            on_album(3, Some("Dawn"), None, Some("Someone else")),
+            on_album(4, Some("dawn"), None, Some("aimer")),
+            on_album(5, Some("Dawn"), None, Some("Aimer")),
+            on_album(6, None, None, Some("Aimer")),
+            on_album(7, Some("  "), None, Some("Aimer")),
+        ]);
+        assert_eq!(m.cover_ids_for(1), vec![1, 0, 2, 4], "at most three more; another artist's Dawn isn't this album");
+        assert_eq!(m.cover_ids_for(3), vec![3], "nothing else on that album");
+        assert_eq!(m.cover_ids_for(6), vec![6], "no album: its own cover only");
+        assert_eq!(m.cover_ids_for(7), vec![7], "a blank album is no album");
+        assert_eq!(m.cover_ids_for(99), vec![99], "a song not in the library");
     }
 
     #[test]

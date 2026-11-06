@@ -73,6 +73,9 @@ pub struct MusicApp {
     view_lines: crate::ui::lyrics::Lines,
     /// The full-window lyrics view is open.
     view_open: bool,
+    /// The songs whose covers the view's picture may be, for the song playing (its own first, then
+    /// its album's); made again for another song or library.
+    view_covers: Option<(music_core::TrackId, Vec<music_core::TrackId>)>,
     panel_tab: music_backend::settings::PanelTab,
     /// Up next's heading for the list playback continues through.
     context_label: String,
@@ -181,7 +184,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, shown_names: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, view_covers: None, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look), title_bar: None };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -846,6 +849,18 @@ impl MusicApp {
         }
     }
 
+    /// The lyrics view's picture for `current`: the first of its own and its album's covers that
+    /// it has (`None` inside while that one is still being read), from the covers already kept.
+    fn view_cover(&mut self, ctx: &egui::Context, current: Option<music_core::TrackId>) -> Option<(music_core::TrackId, Option<egui::TextureHandle>)> {
+        let id = current?;
+        if self.view_covers.as_ref().is_none_or(|(of, _)| *of != id) {
+            self.view_covers = Some((id, self.model.cover_ids_for(id)));
+        }
+        let (_, ids) = self.view_covers.as_ref()?;
+        let covers = &mut self.covers;
+        crate::covers::first_cover(ids, |id| covers.lookup(ctx, id))
+    }
+
     /// Open the full-window lyrics with the sung line in view (lyrics.js openView → recenter).
     fn open_view(&mut self) {
         self.view_open = true;
@@ -937,6 +952,7 @@ impl MusicApp {
                         self.folder = library.root_name.clone();
                         self.model.set_library(library);
                         self.covers.clear();
+                        self.view_covers = None;
                         if let Some(prefs) = &mut self.settings {
                             prefs.genres_missing = self.model.songs_without_genre();
                         }
@@ -1390,7 +1406,11 @@ impl eframe::App for MusicApp {
         // Konosuba's guild: the lyrics view is a scroll on the oak, no cover behind it.
         let guild = crate::looks::konosuba::in_guild_at(&tokens, viewport.size());
         let wants_cover = tokens.glass.is_some() || (self.view_open && tokens.look != music_backend::settings::Look::Studio && !room && !club && !bridge && !booth && !guild);
-        let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, current) } else { None };
+        // The lyrics view's picture, and the cover blurred behind it: the song's own, else one of
+        // its album's (main.js coverIdsFor).
+        let view_cover = if self.view_open { self.view_cover(ui.ctx(), current) } else { None };
+        let blurred = if self.view_open { view_cover.as_ref().map(|(id, _)| *id) } else { current };
+        let cover_backdrop = if wants_cover { self.backdrop.backdrop(ui.ctx(), &self.backend, blurred) } else { None };
         let mut fills = (tokens.bg, tokens.surface);
         if tokens.look == music_backend::settings::Look::Vinyl {
             // A faint paper grain behind everything (vinyl.css body).
@@ -1423,7 +1443,7 @@ impl eframe::App for MusicApp {
         }
         if self.view_open {
             self.console(ui, &tokens, fills.1, current);
-            let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+            let cover = view_cover.and_then(|(_, cover)| cover);
             let song = current.and_then(|id| self.model.track(id));
             let (title, artist) = song.map_or((String::new(), String::new()), |s| (s.title.clone(), s.artist.clone().unwrap_or_else(|| "Unknown artist".into())));
             let position = self.position_now();
