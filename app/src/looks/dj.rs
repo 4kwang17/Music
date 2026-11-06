@@ -302,6 +302,14 @@ pub fn paint_plate(painter: &egui::Painter, rect: Rect, hw: &Hardware) {
 }
 
 /// Words in `family` at `size`, letters `spacing` apart, cut with … at `width`.
+/// When `galley` (drawn at `at`) was cut short with …, the whole of `text` shows on hover, as a
+/// truncated label's does.
+pub fn whole_on_hover(ui: &egui::Ui, galley: &egui::Galley, at: Pos2, text: &str, id: &str) {
+    if galley.elided {
+        ui.interact(Rect::from_min_size(at, galley.size()), ui.scope_id().with(("whole", id)), egui::Sense::hover()).on_hover_text(text);
+    }
+}
+
 pub fn words(painter: &egui::Painter, text: &str, size: f32, family: egui::FontFamily, spacing: f32, width: f32) -> std::sync::Arc<egui::Galley> {
     crate::looks::neon::line(painter, text, egui::FontId::new(size, family), spacing, false, width)
 }
@@ -363,11 +371,15 @@ pub fn paint_deck_a(ui: &mut egui::Ui, t: &Tokens, hw: &Hardware, rect: Rect, so
     } else {
         (words(&painter, "NO TRACK", 30.0, crate::fonts::numbers(), 2.4, width), t.muted)
     };
-    painter.galley_with_override_text_color(at(1, &title), title, color);
+    let title_at = at(1, &title);
+    whole_on_hover(ui, &title, title_at, song.title, "deck-title");
+    painter.galley_with_override_text_color(title_at, title, color);
     for (row, text, size, color) in [(2, song.artist, 15.0, t.text), (3, song.album, 13.0, t.muted)] {
         if !text.is_empty() {
             let galley = words(&painter, text, size, egui::FontFamily::Proportional, 0.0, width);
-            painter.galley_with_override_text_color(at(row, &galley), galley, color);
+            let place = at(row, &galley);
+            whole_on_hover(ui, &galley, place, text, if row == 2 { "deck-artist" } else { "deck-album" });
+            painter.galley_with_override_text_color(place, galley, color);
         }
     }
     let mut response = ui.interact(d.wheel.intersect(rect), ui.scope_id().with("dj-jog"), egui::Sense::click());

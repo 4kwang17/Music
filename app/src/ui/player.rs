@@ -320,6 +320,8 @@ fn booth(ui: &mut egui::Ui, t: &Tokens, line: &PlayerLine, state: Option<&Player
     let top = left.center().y - (title.size().y + artist.size().y) / 2.0;
     let x = picture.right() + 12.0;
     let below = title.size().y;
+    dj::whole_on_hover(ui, &title, egui::pos2(x, top), &line.title, "transport-title");
+    dj::whole_on_hover(ui, &artist, egui::pos2(x, top + below), &line.artist, "transport-artist");
     painter.galley_with_override_text_color(egui::pos2(x, top), title, t.text);
     painter.galley_with_override_text_color(egui::pos2(x, top + below), artist, t.muted);
     // The transport and the LCD side by side.

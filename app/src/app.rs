@@ -250,6 +250,13 @@ impl MusicApp {
         }
     }
 
+    /// Show `tab` (the tab bars and the keys): its page closes and the search clears, even for
+    /// the tab already shown (main.js setTab).
+    fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.model.choose_tab();
+    }
+
     /// Do what the keyboard asks (keys.rs).
     fn apply_keys(&mut self, ctx: &egui::Context) {
         use crate::keys::{Action, action};
@@ -922,8 +929,7 @@ impl MusicApp {
             self.choose_folder();
         }
         if let Some(tab) = bar.tab {
-            self.tab = tab;
-            self.model.close_page();
+            self.set_tab(tab);
         }
         if bar.settings {
             self.open_settings();
@@ -1145,7 +1151,7 @@ impl MusicApp {
     fn panel_body(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
         use music_backend::settings::PanelTab;
         // Deck B's cue list is padded 0 8 8 (dj.css .upnext-list, wide).
-        let margin = if crate::looks::dj::in_booth(t, ui.ctx()) { egui::Margin { left: 8, right: 8, top: 0, bottom: 8 } } else { egui::Margin::symmetric(10, 4) };
+        let margin = if crate::looks::dj::in_booth(t, ui.ctx()) { egui::Margin { left: 8, right: 8, top: 0, bottom: 0 } } else { egui::Margin::symmetric(10, 4) };
         let inner = egui::Frame::new().inner_margin(margin);
         inner.show(ui, |ui| match self.panel_tab {
             PanelTab::UpNext => {

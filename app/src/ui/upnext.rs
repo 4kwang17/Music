@@ -142,7 +142,8 @@ fn cue_list(ui: &mut egui::Ui, t: &Tokens, model: &Model, rows: &[UpNextRow]) ->
         tops.push(y);
         y += dj::cue_row_height(*kind);
     }
-    let total = y;
+    // The list's 8 points of bottom padding scroll with its rows (dj.css .upnext-list).
+    let total = y + 8.0;
     egui::ScrollArea::vertical().id_salt("upnext").auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
         ui.set_height(total);
         let origin = ui.max_rect().min;

@@ -439,6 +439,14 @@ impl Model {
         self.page.as_mut()
     }
 
+    /// A tab was chosen (even the one already chosen): its page closes and the search is
+    /// cleared (main.js setTab).
+    pub fn choose_tab(&mut self) {
+        self.close_page();
+        self.search(Tab::Songs, "");
+        self.set_group_query("");
+    }
+
     pub fn page_open(&self) -> bool {
         self.page.is_some()
     }
@@ -1142,6 +1150,20 @@ mod tests {
         m.set_group_query("");
         assert_eq!(m.group_empty(Tab::Playlists), "No playlists yet. Right-click songs and choose Add to playlist.");
         assert_eq!(Model::new().group_empty(Tab::Albums), "No albums yet. They appear here once your music folder has songs.");
+    }
+
+    #[test]
+    fn choosing_a_tab_closes_the_page_and_clears_the_search() {
+        // main.js setTab: even for the tab already chosen.
+        let mut m = albums_library();
+        m.search(Tab::Songs, "elma");
+        m.set_group_query("yoru");
+        m.open_page(Tab::Albums, 1);
+        m.search(Tab::Albums, "x");
+        m.choose_tab();
+        assert!(!m.page_open());
+        assert_eq!(m.search_text(Tab::Songs), "");
+        assert_eq!(m.search_text(Tab::Albums), "");
     }
 
     #[test]

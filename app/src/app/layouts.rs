@@ -226,9 +226,8 @@ impl MusicApp {
             dj::paint_crates(ui.painter(), b.crates, t);
             for (i, (tab, rect)) in Tab::ALL.into_iter().zip(dj::crate_tabs(b.crates, Tab::ALL.len())).enumerate() {
                 let selected = tab == self.tab;
-                if dj::crate_tab(ui, t, &hw, rect, tab.label(), selected, i).clicked() && !selected {
-                    self.tab = tab;
-                    self.model.close_page();
+                if dj::crate_tab(ui, t, &hw, rect, tab.label(), selected, i).clicked() {
+                    self.set_tab(tab);
                 }
             }
             // The songs, with the shared layout's margins.
@@ -369,9 +368,8 @@ impl MusicApp {
         for (i, (rect, galley)) in vinyl::dividers(library, &widths, selected, hovered).into_iter().zip(galleys).enumerate() {
             vinyl::paint_divider(ui.painter(), rect, r, i == selected, galley);
         }
-        if let Some(i) = clicked.filter(|&i| i != selected) {
-            self.tab = Tab::ALL[i];
-            self.model.close_page();
+        if let Some(i) = clicked {
+            self.set_tab(Tab::ALL[i]);
         }
     }
 
@@ -478,7 +476,7 @@ impl MusicApp {
             let label = rect.center_bottom() - egui::vec2(0.0, 10.0);
             ui.painter().text(label, egui::Align2::CENTER_CENTER, tab.label(), egui::FontId::proportional(10.5), t.text);
             if response.clicked() {
-                self.tab = tab;
+                self.set_tab(tab);
             }
         }
     }
