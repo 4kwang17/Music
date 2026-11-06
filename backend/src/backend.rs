@@ -53,8 +53,8 @@ impl Paths {
         }
     }
 
-    /// The folders Tauri gives an app called `identifier` on this system (its
-    /// `app_config_dir` and `app_cache_dir`); None where the system has none.
+    /// The app's folders on this system: `identifier` in the system's config and cache folders
+    /// (where the Tauri app kept them, so nothing moved); None where the system has none.
     pub fn for_identifier(identifier: &str) -> Option<Paths> {
         Some(Paths::in_dirs(dirs::config_dir()?.join(identifier), dirs::cache_dir()?.join(identifier)))
     }
@@ -1091,5 +1091,31 @@ mod tests {
         assert_eq!(entry.source, Some(crate::lyrics::Source::Own));
 
         assert_eq!(keep_own_lyrics(&state, id, "  \n ").err().as_deref(), Some("Add some lyrics first"));
+    }
+
+    /// The folders the app has always used (the Tauri app's `app_config_dir` and `app_cache_dir`),
+    /// pinned per system: settings, caches, aliases and lyrics stay where they are.
+    #[test]
+    fn the_apps_folders_are_where_they_always_were() {
+        let id = "com.musicplayer.desktop";
+        let paths = Paths::for_identifier(id).expect("this system has config and cache folders");
+        let home = dirs::home_dir().expect("a home folder");
+        #[cfg(target_os = "linux")]
+        let (config, cache) = {
+            let xdg = |var: &str, default: PathBuf| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(default);
+            (xdg("XDG_CONFIG_HOME", home.join(".config")), xdg("XDG_CACHE_HOME", home.join(".cache")))
+        };
+        #[cfg(target_os = "macos")]
+        let (config, cache) = (home.join("Library/Application Support"), home.join("Library/Caches"));
+        #[cfg(windows)]
+        let (config, cache) = {
+            let _ = &home;
+            (PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA")), PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")))
+        };
+        assert_eq!(paths.config_dir, config.join(id));
+        assert_eq!(paths.cache_dir, cache.join(id));
+        assert_eq!(paths.settings_file, config.join(id).join("settings.json"));
+        assert_eq!(paths.aliases_file, config.join(id).join("aliases.json"));
+        assert_eq!(paths.cache_file, cache.join(id).join("library-cache.json"));
     }
 }
