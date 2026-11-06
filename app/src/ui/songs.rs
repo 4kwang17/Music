@@ -287,7 +287,12 @@ pub fn show<R: ListRow>(
                     progress,
                     go_hovered,
                 };
-                crate::looks::bluearchive::paint_card(painter, *rect, t, &task_colors, &task);
+                // A name cut short shows whole while the pointer is on it.
+                for (at, words) in crate::looks::bluearchive::paint_card(painter, *rect, t, &task_colors, &task) {
+                    if response.hover_pos().is_some_and(|p| at.contains(p)) {
+                        response.clone().on_hover_text(words);
+                    }
+                }
                 if go_button.is_some_and(|g| g.clicked()) {
                     go = Some(r);
                 }

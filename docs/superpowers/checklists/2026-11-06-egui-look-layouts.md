@@ -128,3 +128,34 @@ keep the shared layout with DJ's colours and rows.
 | 15 | Narrow | Below 980 points: the shared layout with DJ's colours, dense table, hot cues, heads, round Play, waveform (its playhead only on hover) and times | ✓ | | |
 | 16 | Day and night | By day a light grey browser under the dark hardware with a burnt-orange accent; with Dark everything dark with a bright orange accent and brighter cue colours | ✓ | | |
 | 17 | Other looks | Material, Glass, Studio, Vinyl, Neon and Future look as before | ✓ (pixel-identical to `main` in 14 screenshots; 6 more differ only where the desktop's pointer hovered a row or a list's scroll bar was showing) | | |
+
+## Blue Archive (branch `egui-look-bluearchive`)
+
+Blue Archive has three widths: from 860 points the tabs stand in a column down the left; above 980 the
+now-playing panel stands on the right too; below 860 the tabs are back in the header. Every width has
+the sky, the see-through panes, the task cards and the bottom menu. Only what the CSS draws is drawn:
+no game logos, characters or artwork.
+
+| # | Check | What "right" looks like | Linux | Windows | macOS |
+|---|---|---|---|---|---|
+| 1 | Sky | Behind everything a sky fading from light blue at the top to near-white at the bottom (deep navy at night) with five white clouds (dark blue-grey at night) at fixed places; the clouds never drift; the panes show the sky faintly through them | ✓ | | |
+| 2 | Lobby bar | No line under the header; faint blue diagonal stripes fade in from a third of the way across; the folder on a white plate with a blue notch at its left and its right edge slanted (white hovered; dimmed while songs are written); at the right the search, the status as a slanted white stat chip with a blue note and bold words, and Settings | ✓ (looks; clicks unchecked) | | |
+| 3 | Top bar fits | A long folder name is cut short with … (its whole name on hover) and the search narrows first; at 850 points with the tabs in the bar nothing runs off the edge | ✓ | | |
+| 4 | Tasks column | 860 points or wider: Songs … Playlists down the left, 44 tall, 10 apart, each a white layer leaning 14° with a soft shadow (white hovered); the chosen one blue with white words and a yellow halo hanging under its middle; clicking one changes tab (the leaning layer answers, not the box's corners) | ✓ (looks; clicks unchecked) | | |
+| 5 | Header tabs | Below 860 points: the tabs in the bar, muted words (darker hovered); the chosen one on a white leaning layer with a shadow and the yellow halo under it | ✓ | | |
+| 6 | Panes | The library and (above 980 points) the panel are white see-through panes, 8 round, with a soft shadow and a small blue triangle in the top left corner; between 860 and 980 the library reaches the window's right edge | ✓ | | |
+| 7 | Task cards | Every song a white card 64 tall with 8 under it and a soft shadow: the title bold, "artist · album" under it, the genre on a slanted chip, the cover 40 across (a blue note on a tile when there's none), the length, and a yellow slanted ▶; hovered a touch blue, selected bluer; a song not found is grey, its title in italics, "Not found", no ▶ | ✓ (looks; hover, selection and missing songs unchecked) | | |
+| 8 | Playing card | The playing song's card has a blue edge at its left, still bars in its first column, its title in blue, and a blue gauge along its bottom as far as the song has played (moving with each position update, no faster) | ✓ | | |
+| 9 | ▶ and rows | Clicking ▶ plays from that song without selecting it; a click on a card selects, double-click plays, right-click gives the menu; the gap between cards answers nothing; arrow keys, Page Up/Down and a song played elsewhere keep the row in view (72 a row) | | | |
+| 10 | Column heads | Title, Artist, Album, Genre, Time as slanted chips 6 apart; the sorted one blue with white words and ▲/▼; clicking one sorts | ✓ (looks; clicks unchecked) | | |
+| 11 | Bottom menu | No bar: three slanted white segments on the sky: the song with its cover at the left, Shuffle, Previous, Play, Next, Repeat over "0:02 / 1:59" in the middle, Mute and the volume at the right | ✓ | | |
+| 12 | Horizon and Play | The seek line runs across the whole window at the menu's top edge: light blue into the accent as far as played, then grey; a white thumb with a ring shows on hover; click or drag seeks. Play is round and dark (light at night) with a yellow ring and a soft yellow glow that never pulses; its ring answers clicks too | ✓ (looks; drags unchecked) | | |
+| 13 | Panel | The playing title on a slanted yellow plate in dark ink ("Nothing playing" too); the cover with a soft shadow, at most 40 % of the window's height; Up next / Lyrics slanted, the chosen one blue with a yellow slash; on Lyrics the full-view button on a small white plate | ✓ | | |
+| 14 | MomoTalk lyrics | Synced lyrics in the panel and the view as chat bubbles: lines grey bubbles on the left with a tail at their bottom left, the line being sung a blue bubble on the right with a tail at its bottom right, the lines after it faded; clicking a bubble seeks there; plain lyrics stay plain | ✓ (looks; clicks unchecked) | | |
+| 15 | Lyrics view | The shared view (the cover blurred behind) with a pink strip across the top of the glass: the title bold and the artist in dark ink (not while nothing plays); the bubbles bigger, those not being sung a little smaller | ✓ | | |
+| 16 | Buttons and strips | Play, Shuffle, New playlist, Find lyrics…, Cancel, Save, Close and the like are parallelograms (only the slant answers); dialog titles sit on a blue strip with a yellow slash across the dialog's top; a dialog without a title has the blue corner triangle | ✓ (looks; clicks unchecked) | | |
+| 17 | Green checkmarks | Settings' radio choices (Color, the library views) show the chosen one as a green ring and dot; choosing still works | ✓ (looks; clicks unchecked) | | |
+| 18 | Pictures | Album cards, the page's cover and the panel's cover have a soft shadow; card, page and dialog titles are bold (700) | ✓ | | |
+| 19 | Short windows | 1100 × 520 and 1000 × 600 with a page open: the column, the page's header and its first cards in view; 900 × 700: the column and no panel | ✓ | | |
+| 20 | Day and night | By day white panes on a light sky with a blue accent; with Dark navy panes on a dark sky, a bright blue accent, darker shadows; the yellow stays the same | ✓ | | |
+| 21 | Other looks | Material, Glass, Studio, Vinyl, Neon, Future and DJ look as before | ✓ (see the branch's report) | | |

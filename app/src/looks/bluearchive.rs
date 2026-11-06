@@ -678,8 +678,15 @@ pub fn genre_galley(painter: &egui::Painter, genre: &str) -> Option<std::sync::A
 /// playing one's still bars, its title bold (the accent while playing), the artist · album
 /// under it, the genre chip, the cover (else the note on a tile), the length and the yellow ▶;
 /// the playing card with a blue edge at its left and a gauge along its bottom. A song not found
-/// is raised, muted, its title in italics, without ▶.
-pub fn paint_card(painter: &egui::Painter, row: Rect, t: &Tokens, c: &Colors, task: &Task) {
+/// is raised, muted, its title in italics, without ▶. Gives where each name cut short with … is
+/// and its whole words (shown on hover).
+pub fn paint_card(painter: &egui::Painter, row: Rect, t: &Tokens, c: &Colors, task: &Task) -> Vec<(Rect, String)> {
+    let mut cut = Vec::new();
+    let mut note_cut = |at: Pos2, galley: &egui::Galley, text: &str| {
+        if galley.elided {
+            cut.push((Rect::from_min_size(at, galley.size()), text.to_string()));
+        }
+    };
     let genre = genre_galley(painter, if task.found { task.genre } else { "" });
     let k = card(row, genre.as_ref().map_or(0.0, |g| chip_width(g.size().x)));
     let rect = k.card;
@@ -701,23 +708,32 @@ pub fn paint_card(painter: &egui::Painter, row: Rect, t: &Tokens, c: &Colors, ta
         (true, false) => (crate::fonts::record(), t.text),
     };
     let title = crate::looks::neon::line(painter, task.title, egui::FontId::new(14.0, title_family), 0.0, !task.found, k.text.span());
-    words.galley_with_override_text_color(pos2(k.text.min, k.lines[0].center() - title.size().y / 2.0), title, title_color);
+    let at = pos2(k.text.min, k.lines[0].center() - title.size().y / 2.0);
+    note_cut(at, &title, task.title);
+    words.galley_with_override_text_color(at, title, title_color);
     let font = egui::FontId::new(12.5, egui::FontFamily::Proportional);
     let artist_width = if task.artist.is_empty() { 0.0 } else { painter.layout_no_wrap(task.artist.to_string(), font.clone(), Color32::PLACEHOLDER).size().x };
     let (artist, album) = second_line(k.text, artist_width, !task.artist.is_empty());
     let middle = k.lines[1].center();
     if !task.artist.is_empty() {
         let galley = crate::looks::neon::line(painter, task.artist, font.clone(), 0.0, false, artist.span());
-        words.galley_with_override_text_color(pos2(artist.min, middle - galley.size().y / 2.0), galley, t.muted);
+        let at = pos2(artist.min, middle - galley.size().y / 2.0);
+        note_cut(at, &galley, task.artist);
+        words.galley_with_override_text_color(at, galley, t.muted);
     }
     let album_text = if !task.found { "Not found" } else { task.album };
     if !album_text.is_empty() && album.span() > 0.0 {
         let text = if task.artist.is_empty() { album_text.to_string() } else { format!("· {album_text}") };
         let galley = crate::looks::neon::line(painter, &text, font, 0.0, false, album.span());
-        words.galley_with_override_text_color(pos2(album.min, middle - galley.size().y / 2.0), galley, t.muted);
+        let at = pos2(album.min, middle - galley.size().y / 2.0);
+        note_cut(at, &galley, album_text);
+        words.galley_with_override_text_color(at, galley, t.muted);
     }
     if let (Some(chip), Some(galley)) = (k.genre, genre) {
         fill(painter, slant(chip, 5.0, 5.0).to_vec(), t.raised);
+        if galley.elided {
+            cut.push((chip, task.genre.to_string()));
+        }
         painter.galley_with_override_text_color(chip.center() - galley.size() / 2.0, galley, t.text);
     }
     match task.cover {
@@ -737,6 +753,7 @@ pub fn paint_card(painter: &egui::Painter, row: Rect, t: &Tokens, c: &Colors, ta
         fill(painter, slant(k.go, 7.0, 7.0).to_vec(), yellow);
         painter.text(k.go.center(), egui::Align2::CENTER_CENTER, "▶", egui::FontId::new(12.0, egui::FontFamily::Proportional), ON_HALO);
     }
+    cut
 }
 
 /// The column heads as slanted chips (.tl-head .sort: 24 tall, padded 0 12, 6 apart, 20 in; the
