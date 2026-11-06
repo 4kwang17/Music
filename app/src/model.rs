@@ -45,6 +45,23 @@ impl Tab {
             Tab::Playlists => "Playlists",
         }
     }
+
+    /// The tab as the settings keep it.
+    pub fn setting(self) -> music_backend::settings::LibraryTab {
+        use music_backend::settings::LibraryTab;
+        match self {
+            Tab::Songs => LibraryTab::Songs,
+            Tab::Albums => LibraryTab::Albums,
+            Tab::Artists => LibraryTab::Artists,
+            Tab::Genres => LibraryTab::Genres,
+            Tab::Playlists => LibraryTab::Playlists,
+        }
+    }
+
+    /// The tab the settings keep.
+    pub fn from_setting(tab: music_backend::settings::LibraryTab) -> Tab {
+        Tab::ALL.into_iter().find(|t| t.setting() == tab).unwrap_or(Tab::Songs)
+    }
 }
 
 /// One group as a browse tab shows it: its name, the line under it and its picture.
@@ -1109,6 +1126,13 @@ mod tests {
         // main.js setLibrary: the folder's whole path, then what a click does.
         assert_eq!(folder_tip(None), "Choose your music folder");
         assert_eq!(folder_tip(Some("/home/ada/Music")), "/home/ada/Music\nClick to choose another folder");
+    }
+
+    #[test]
+    fn every_tab_is_kept_in_the_settings_as_itself() {
+        for tab in Tab::ALL {
+            assert_eq!(Tab::from_setting(tab.setting()), tab);
+        }
     }
 
     #[test]

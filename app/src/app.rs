@@ -137,10 +137,10 @@ impl MusicApp {
         }
         let stats = Stats::new(std::time::Instant::now());
         let view_open = args.view;
-        let (appearance, language, panel_tab, views, lossless) = {
+        let (appearance, language, panel_tab, views, lossless, saved_tab, place) = {
             let settings = backend::lock(&backend.settings);
             // Exclusive output exists only on Windows (SettingsDto lossless_available).
-            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows))
+            (settings.appearance, settings.language, settings.panel_tab, settings.views.clone(), settings.lossless && cfg!(windows), settings.library_tab, settings.window)
         };
         let mut model = Model::new();
         model.set_language(resolve_language(language, &system_languages()));
@@ -154,7 +154,8 @@ impl MusicApp {
         if let Ok(photos) = backend.get_photos() {
             model.set_photos(photos);
         }
-        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::Songs);
+        // The tab left open last time (main.js savedTab); --tab before it.
+        let tab = args.tab.as_deref().and_then(|name| Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name))).unwrap_or(Tab::from_setting(saved_tab));
         let player = backend.get_state().ok();
         let overlay = perf::overlay_on();
         let covers = crate::covers::Covers::new(Arc::clone(&backend));
@@ -176,7 +177,7 @@ impl MusicApp {
         // The look's fonts before the first frame: titles ask for the record font by name.
         let look = args.look.as_deref().and_then(look_named).unwrap_or(appearance.look);
         crate::fonts::install(ctx, look);
-        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place: None, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
+        let mut app = MusicApp { backend, events, main, args, stats, overlay, appearance, theme: None, model, tab, folder, player, focus_search: false, scroll_to: None, page_rows: 15, place, placed: false, playback, lyrics: crate::nowplaying::LyricsLoader::new(), lyrics_for: None, panel_lines: Default::default(), view_lines: Default::default(), view_open, panel_tab, context_label: crate::nowplaying::context_label(""), position_at: std::time::Instant::now(), toasts: Default::default(), backdrop: crate::frost::Frost::new(), covers, photos, jobs, channel, settings: None, lossless, language, name_dialog: None, menu_group: None, picture_rect: None, confirm: None, views, drag: Default::default(), autoscroll: 0.0, writes: 0, edit: None, report: None, find_lyrics: None, find_genres: None, genre_run: Default::default(), alias_editor: None, fonts_for: Some(look) };
         app.report_unreadable(&cc.egui_ctx, unreadable);
         app
     }
@@ -1331,17 +1332,20 @@ impl eframe::App for MusicApp {
             self.bring_on_screen(ui.ctx(), frame);
         }
         // The size from the window's area in points (Wayland gives no inner rect); the position
-        // only where the system tells it.
-        self.place = ui.ctx().input(|i| {
+        // only where the system tells it. Maximized, the place before is kept to go back to.
+        let (now, maximized) = ui.ctx().input(|i| {
             let size = i.viewport_rect().size();
             let outer = i.viewport().outer_rect;
-            (size.x > 0.0 && size.y > 0.0).then(|| music_backend::settings::WindowPlace {
+            let now = (size.x > 0.0 && size.y > 0.0).then(|| music_backend::settings::WindowPlace {
                 width: size.x,
                 height: size.y,
                 x: outer.map(|r| r.min.x),
                 y: outer.map(|r| r.min.y),
-            })
-        }).or(self.place);
+                maximized: false,
+            });
+            (now, i.viewport().maximized.unwrap_or(false))
+        });
+        self.place = crate::place::kept(self.place, now, maximized);
         self.keep_theme(ui.ctx());
         self.apply_keys(ui.ctx());
         let tokens = self.theme.map(|(t, _)| t).expect("kept above");
@@ -1426,6 +1430,10 @@ impl eframe::App for MusicApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         backend::lock(&self.backend.settings).panel_tab = self.panel_tab;
+        // The tab shown, for next time (a tab asked for with --tab isn't kept).
+        if self.args.tab.is_none() {
+            backend::lock(&self.backend.settings).library_tab = self.tab.setting();
+        }
         if self.args.seconds.is_some() {
             println!("{}", self.stats.summary(std::time::Instant::now()));
         }
