@@ -999,7 +999,20 @@ impl MusicApp {
 
     /// The library: an open page, the Songs list, or a browse tab's groups; or what it says instead.
     fn library(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
-        if self.model.page_open() {
+        // No folder, no music in it, or the first scan: said over every tab and page (main.js
+        // #empty); and on the Songs list, a search that matches nothing.
+        let page = self.model.page_open();
+        if let Some(empty) = self.model.empty(self.tab, page) {
+            if crate::ui::empty::show(ui, &empty, t) {
+                match empty.action.as_deref() {
+                    Some("Clear search") => self.search(""),
+                    Some(_) => self.choose_folder(),
+                    None => {}
+                }
+            }
+            return;
+        }
+        if page {
             self.page(ui, t, current, offset);
             return;
         }
@@ -1007,38 +1020,25 @@ impl MusicApp {
             self.browse(ui, t);
             return;
         }
-        match self.model.empty() {
-            Some(empty) => {
-                if crate::ui::empty::show(ui, &empty, t) {
-                    match empty.action.as_deref() {
-                        Some("Clear search") => self.search(""),
-                        Some(_) => self.choose_folder(),
-                        None => {}
-                    }
-                }
+        // A page is what shows under the column heads (about 40 points; 42 under Konosuba's).
+        let heads = if crate::looks::konosuba::is_konosuba(t) { 42.0 } else { 40.0 };
+        self.page_rows = (((ui.available_height() - heads) / t.row_height) as usize).max(1);
+        let progress = self.progress();
+        let song_menu = self.song_menu();
+        let mut chosen = None;
+        let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
+            if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
+                chosen = Some((choice, row));
             }
-            None => {
-                // A page is what shows under the column heads (about 40 points; 42 under Konosuba's).
-                let heads = if crate::looks::konosuba::is_konosuba(t) { 42.0 } else { 40.0 };
-                self.page_rows = (((ui.available_height() - heads) / t.row_height) as usize).max(1);
-                let progress = self.progress();
-                let song_menu = self.song_menu();
-                let mut chosen = None;
-                let mut menu = |ui: &mut egui::Ui, row: usize, found: bool| {
-                    if let Some(choice) = crate::ui::menu::songs(ui, t, &song_menu, found) {
-                        chosen = Some((choice, row));
-                    }
-                };
-                let scroll_to = self.scroll_to.take();
-                let covers = &mut self.covers;
-                let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, scroll_to, offset, "songs", &mut menu, &mut |ctx, id| covers.get(ctx, id));
-                if let Some((ids, start)) = out.play {
-                    self.play_list(ids, start);
-                }
-                if let Some((choice, row)) = chosen {
-                    self.song_choice(ui.ctx(), choice, row);
-                }
-            }
+        };
+        let scroll_to = self.scroll_to.take();
+        let covers = &mut self.covers;
+        let out = crate::ui::songs::show(ui, self.model.songs(), t, current, progress, scroll_to, offset, "songs", &mut menu, &mut |ctx, id| covers.get(ctx, id));
+        if let Some((ids, start)) = out.play {
+            self.play_list(ids, start);
+        }
+        if let Some((choice, row)) = chosen {
+            self.song_choice(ui.ctx(), choice, row);
         }
     }
 

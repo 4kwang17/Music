@@ -862,8 +862,10 @@ impl Model {
         if self.filtered() { format!("{} of {total}", format_number(self.visible().len())) } else { total }
     }
 
-    /// What the Songs list says instead of rows, if anything (main.js renderEmpty).
-    pub fn empty(&self) -> Option<Empty> {
+    /// What the library says instead of its list on `tab` (`page`: a page is open), if anything
+    /// (main.js renderEmpty: #empty lies over every tab and page). No folder, a scan of a folder
+    /// with no songs yet, no music in it; and on the Songs list, a search that matches nothing.
+    pub fn empty(&self, tab: Tab, page: bool) -> Option<Empty> {
         const FORMATS: &str = "MP3, FLAC, WAV, OGG and M4A";
         let empty = |title: &str, text: String, action: Option<&str>| Some(Empty { title: title.into(), text, action: action.map(Into::into) });
         if !self.loaded {
@@ -875,7 +877,7 @@ impl Model {
         } else if self.shown().is_empty() {
             let folder = self.root_name.as_deref().unwrap_or_default();
             empty("No music in this folder", format!("Music Player looks for {FORMATS} files in {folder} and its subfolders."), Some("Choose another folder"))
-        } else if self.visible().is_empty() && self.filtered() {
+        } else if tab == Tab::Songs && !page && self.visible().is_empty() && self.filtered() {
             empty("No matches", format!("Nothing in your library matches “{}”.", self.query().trim()), Some("Clear search"))
         } else {
             None
@@ -1050,25 +1052,56 @@ mod tests {
     fn empty_states_for_no_folder_an_empty_folder_and_no_matches() {
         let formats = "MP3, FLAC, WAV, OGG and M4A";
         let mut none = Model::new();
-        assert_eq!(none.empty(), None, "nothing before the library arrives");
+        assert_eq!(none.empty(Tab::Songs, false), None, "nothing before the library arrives");
         none.set_library(LibraryDto { root: None, root_name: None, ..library(vec![]) });
         assert_eq!(
-            none.empty(),
+            none.empty(Tab::Songs, false),
             Some(Empty { title: "Choose your music folder".into(), text: format!("Music Player plays {formats} files from a folder on this computer."), action: Some("Choose folder".into()) })
         );
         let empty = model(vec![]);
         assert_eq!(
-            empty.empty(),
+            empty.empty(Tab::Songs, false),
             Some(Empty { title: "No music in this folder".into(), text: format!("Music Player looks for {formats} files in music and its subfolders."), action: Some("Choose another folder".into()) })
         );
         let mut scanning = Model::new();
         scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
-        assert_eq!(scanning.empty().unwrap().title, "Scanning your music");
+        assert_eq!(scanning.empty(Tab::Songs, false).unwrap().title, "Scanning your music");
         let mut m = three();
         m.set_query("zzz");
-        assert_eq!(m.empty(), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
+        assert_eq!(m.empty(Tab::Songs, false), Some(Empty { title: "No matches".into(), text: "Nothing in your library matches “zzz”.".into(), action: Some("Clear search".into()) }));
         m.set_query("rain");
-        assert_eq!(m.empty(), None);
+        assert_eq!(m.empty(Tab::Songs, false), None);
+    }
+
+    #[test]
+    fn the_librarys_empty_states_cover_every_tab_and_page() {
+        // main.js renderEmpty: #empty lies over the whole library, whichever tab or page shows.
+        let mut none = Model::new();
+        none.set_library(LibraryDto { root: None, root_name: None, ..library(vec![]) });
+        let empty = model(vec![]);
+        let mut scanning = Model::new();
+        scanning.set_library(LibraryDto { scanning: true, ..library(vec![]) });
+        for tab in Tab::ALL {
+            for page in [false, true] {
+                assert_eq!(none.empty(tab, page).unwrap().title, "Choose your music folder", "{tab:?} {page}");
+                assert_eq!(empty.empty(tab, page).unwrap().title, "No music in this folder", "{tab:?} {page}");
+                assert_eq!(scanning.empty(tab, page).unwrap().title, "Scanning your music", "{tab:?} {page}");
+            }
+        }
+        // A library with music: the tabs show their own lists (or say they're empty themselves).
+        let mut m = three();
+        for tab in Tab::ALL {
+            assert_eq!(m.empty(tab, false), None, "{tab:?}");
+        }
+        // No matches is the Songs list's own, not a page's or another tab's.
+        m.set_query("zzz");
+        assert_eq!(m.empty(Tab::Songs, true), None, "a page's search");
+        assert_eq!(m.empty(Tab::Albums, false), None);
+        assert_eq!(m.empty(Tab::Songs, false).unwrap().title, "No matches");
+        // A scan with songs already in: they show meanwhile.
+        let mut rescanning = three();
+        rescanning.set_scan(1, 3);
+        assert_eq!(rescanning.empty(Tab::Albums, false), None);
     }
 
     #[test]
