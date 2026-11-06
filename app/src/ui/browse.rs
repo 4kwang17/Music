@@ -29,27 +29,39 @@ pub trait Pictures {
 /// `corner`: the radius when it isn't round.
 pub fn paint_picture(ui: &mut egui::Ui, t: &Tokens, picture: &Picture, rect: egui::Rect, corner: f32, source: &mut dyn Pictures) {
     let radius = if picture.round { rect.width() / 2.0 } else { corner };
-    let image = |ui: &mut egui::Ui, texture: &egui::TextureHandle, rect: egui::Rect, radius: f32| {
-        egui::Image::new(texture).corner_radius(radius).paint_at(ui, rect);
+    // Future cuts a square picture's top left and bottom right corners (.card-picture, .page-cover).
+    let cut = if t.look == music_backend::settings::Look::Future && !picture.round { crate::looks::future::CUT } else { 0.0 };
+    let image = |ui: &mut egui::Ui, texture: &egui::TextureHandle, rect: egui::Rect, radius: f32, corners: (f32, f32)| {
+        if cut > 0.0 {
+            let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+            crate::looks::future::paint_cut_image(ui.painter(), texture.id(), rect, whole, corners.0, corners.1);
+        } else {
+            egui::Image::new(texture).corner_radius(radius).paint_at(ui, rect);
+        }
     };
     let ctx = ui.ctx().clone();
     if let Some(texture) = picture.photo.as_deref().and_then(|key| source.photo(&ctx, key)) {
-        image(ui, &texture, rect, radius);
+        image(ui, &texture, rect, radius, (cut, cut));
         return;
     }
-    ui.painter().rect_filled(rect, radius, t.raised);
+    if cut > 0.0 {
+        ui.painter().add(egui::Shape::convex_polygon(crate::looks::future::cut_rect(rect, cut, cut), t.raised, egui::Stroke::NONE));
+    } else {
+        ui.painter().rect_filled(rect, radius, t.raised);
+    }
     if picture.photo.is_none() && picture.covers.len() == 4 {
         let half = rect.width() / 2.0;
         for (i, &id) in picture.covers.iter().enumerate() {
             let tile = egui::Rect::from_min_size(rect.min + egui::vec2((i % 2) as f32 * half, (i / 2) as f32 * half), egui::vec2(half, half));
             if let Some(texture) = source.cover(&ctx, id) {
-                image(ui, &texture, tile, 0.0);
+                // The first tile is the picture's top left corner, the last its bottom right.
+                image(ui, &texture, tile, 0.0, (if i == 0 { cut } else { 0.0 }, if i == 3 { cut } else { 0.0 }));
             }
         }
         return;
     }
     match picture.covers.first().and_then(|&id| source.cover(&ctx, id)) {
-        Some(texture) if picture.photo.is_none() => image(ui, &texture, rect, radius),
+        Some(texture) if picture.photo.is_none() => image(ui, &texture, rect, radius, (cut, cut)),
         _ => {
             let note = egui::Rect::from_center_size(rect.center(), rect.size() * 0.3);
             icons::paint(ui.painter(), Icon::Note, note, t.muted);
@@ -72,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
     let mut out = Output::default();
     if playlists {
         ui.add_space(8.0);
-        out.new_playlist = ui.button("New playlist").clicked();
+        out.new_playlist = crate::looks::future::secondary(ui, t, "New playlist").clicked();
         ui.add_space(8.0);
     }
     if entries.is_empty() {
@@ -87,7 +99,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
         if response.secondary_clicked() {
             out.right_clicked = Some(i);
         }
-        response.context_menu(|ui| menu(ui, i));
+        crate::ui::menu::context(&response, t, |ui| menu(ui, i));
     };
     if list {
         egui::ScrollArea::vertical().id_salt("browse-list").auto_shrink([false, false]).show_rows(ui, 60.0, entries.len(), |ui, range| {
@@ -103,7 +115,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                 let width = rect.right() - text_at.x - 12.0;
                 let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(egui::pos2(text_at.x, rect.top()), egui::vec2(width, rect.height())));
                 painter.text(text_at - egui::vec2(0.0, 9.0), egui::Align2::LEFT_CENTER, &entry.title, egui::FontId::proportional(14.0), t.text);
-                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), t.muted);
+                painter.text(text_at + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, &entry.list_details, crate::looks::future::meta_font(t, 12.5), t.muted);
                 clicked(response, i);
             }
         });
@@ -138,7 +150,9 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     }
                     paint_picture(ui, t, &entry.picture, picture, t.radius, source);
                     ring(ui, t, picture, entry.picture.round, t.radius);
-                    if response.hovered() {
+                    // Future's cut corners clip a square picture's hover outline away (future.css).
+                    let clipped = t.look == music_backend::settings::Look::Future && !entry.picture.round;
+                    if response.hovered() && !clipped {
                         let radius = if entry.picture.round { side / 2.0 } else { t.radius };
                         ui.painter().rect_stroke(picture.expand(3.0), radius + 3.0, egui::Stroke::new(2.0, t.line), egui::StrokeKind::Middle);
                     }
@@ -146,7 +160,7 @@ pub fn show(ui: &mut egui::Ui, t: &Tokens, entries: &[Entry], list: bool, empty:
                     let x = if entry.picture.round { cell.center().x } else { cell.left() };
                     let painter = ui.painter().with_clip_rect(cell);
                     painter.text(egui::pos2(x, picture.bottom() + 8.0), align, &entry.title, egui::FontId::new(13.5, crate::fonts::card_title(t.look)), t.text);
-                    painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, egui::FontId::new(12.5, crate::looks::studio::numbers_font(t)), t.muted);
+                    painter.text(egui::pos2(x, picture.bottom() + 28.0), align, &entry.details, crate::looks::future::meta_font(t, 12.5), t.muted);
                     clicked(response, i);
                 }
             }

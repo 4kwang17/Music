@@ -70,12 +70,14 @@ pub fn glow(dark: bool, accent: Color32) -> Option<Glow> {
     dark.then(|| Glow { blur: 10.0, color: faded(accent, 0.55) })
 }
 
-/// future.css's breakpoint: the bridge from 981 points.
+/// future.css's breakpoint: the bridge from 981 points (the tabs' brackets from there on).
 pub const WIDE: f32 = 981.0;
-/// The bridge needs this much height too: the status bar, the control strip and the viewport
-/// (its cover, rings and names) take it all (the CSS has no such floor; below it the shared
-/// layout stays usable).
-pub const TALL: f32 = 520.0;
+/// The bridge also needs room for the data feed beside its fixed columns: a page's header (back,
+/// the picture, Play, Shuffle and ⋯, with the list's margins) takes 440 points; and height for
+/// the status bar, the control strip and the viewport (its cover, its rings 34 out round it and
+/// its names). The CSS has no such floors; below them the shared layout stays usable.
+pub const FEED: f32 = 440.0;
+pub const TALL: f32 = 570.0;
 /// The status bar's row, the control strip's, the viewport's column and the trajectory's.
 pub const TOP: f32 = 52.0;
 pub const STRIP: f32 = 76.0;
@@ -84,7 +86,7 @@ pub const QUEUE: f32 = 300.0;
 
 /// Whether the window is the bridge: Future, wide and tall enough.
 pub fn in_bridge_at(t: &Tokens, size: egui::Vec2) -> bool {
-    t.look == music_backend::settings::Look::Future && size.x >= WIDE && size.y >= TALL
+    t.look == music_backend::settings::Look::Future && size.x >= WIDE.max(FEED + NP + QUEUE) && size.y >= TALL
 }
 
 pub fn on_bridge(t: &Tokens, ctx: &egui::Context) -> bool {
@@ -264,6 +266,489 @@ pub fn fit_bar(room: f32, fixed: f32, folder: f32, search: f32) -> (f32, f32) {
     }
 }
 
+// ---- Painting ----
+
+fn is_future(t: &Tokens) -> bool {
+    t.look == music_backend::settings::Look::Future
+}
+
+/// A rectangle as two triangles in `mesh`.
+fn quad(mesh: &mut egui::Mesh, rect: Rect, color: Color32) {
+    let i = mesh.vertices.len() as u32;
+    for p in [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()] {
+        mesh.colored_vertex(p, color);
+    }
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// The faint grid behind everything (body's background): a 1-point line every 24 from the
+/// window's corner, across `rect`, as one mesh.
+pub fn paint_grid(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    for x in grid_lines(rect.left(), rect.right(), GRID) {
+        quad(&mut mesh, Rect::from_x_y_ranges(egui::Rangef::new(x, x + 1.0), rect.y_range()), color);
+    }
+    for y in grid_lines(rect.top(), rect.bottom(), GRID) {
+        quad(&mut mesh, Rect::from_x_y_ranges(rect.x_range(), egui::Rangef::new(y, y + 1.0)), color);
+    }
+    painter.add(mesh);
+}
+
+/// A cut box: `fill`, and `edge` along its straight sides (the cut corners clip its border away).
+pub fn cut_shapes(rect: Rect, fill: Color32, edge: egui::Stroke) -> Vec<egui::Shape> {
+    let mut shapes = vec![egui::Shape::convex_polygon(cut_rect(rect, CUT, CUT), fill, egui::Stroke::NONE)];
+    if edge.width > 0.0 {
+        shapes.extend(cut_edges(rect.shrink(edge.width / 2.0), CUT - edge.width).map(|line| egui::Shape::line_segment(line, edge)));
+    }
+    shapes
+}
+
+/// Take the pointer away from what `inside` leaves out of `response` (a cut corner, the square
+/// around a circle): nothing there hovers or clicks it.
+pub fn trim(response: &mut egui::Response, inside: impl Fn(Pos2) -> bool) {
+    use egui::response::Flags;
+    let pointer = response.interact_pointer_pos().or(response.hover_pos());
+    if pointer.is_some_and(|p| !inside(p)) {
+        response.flags.remove(Flags::CLICKED | Flags::HOVERED | Flags::CONTAINS_POINTER | Flags::IS_POINTER_BUTTON_DOWN_ON);
+    }
+}
+
+/// A button with its corners cut (.button-primary, .button-secondary) in Future, filled with
+/// `fill` (a touch brighter hovered); elsewhere `button` filled as it is. The cut corners don't
+/// answer the pointer.
+pub fn cut_button(ui: &mut egui::Ui, t: &Tokens, button: egui::Button, fill: Color32, enabled: bool) -> egui::Response {
+    if !is_future(t) {
+        return ui.add_enabled(enabled, button.fill(fill));
+    }
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let mut response = ui.add_enabled(enabled, button.fill(Color32::TRANSPARENT));
+    let rect = response.rect;
+    trim(&mut response, |p| inside_cut(rect, CUT, p));
+    let color = if !enabled {
+        fill.gamma_multiply(ui.visuals().disabled_alpha())
+    } else if response.hovered() {
+        // filter: brightness(1.06)
+        let up = |c: u8| (c as f32 * 1.06).round().min(255.0) as u8;
+        Color32::from_rgba_premultiplied(up(fill.r()), up(fill.g()), up(fill.b()), fill.a())
+    } else {
+        fill
+    };
+    ui.painter().set(slot, egui::Shape::convex_polygon(cut_rect(rect, CUT, CUT), color, egui::Stroke::NONE));
+    response
+}
+
+/// A plain button that's a .button-secondary in the web UI (New playlist, Find lyrics…): cut on
+/// the raised colour in Future, egui's own elsewhere.
+pub fn secondary(ui: &mut egui::Ui, t: &Tokens, label: &str) -> egui::Response {
+    if is_future(t) {
+        let button = egui::Button::new(egui::RichText::new(label).color(t.text)).min_size(vec2(0.0, 36.0));
+        cut_button(ui, t, button, t.raised, true)
+    } else {
+        ui.button(label)
+    }
+}
+
+/// A dialog with `frame`; in Future only its margins (the cut panel is drawn by [`cut_panel`])
+/// over Future's --backdrop.
+pub fn modal(modal: egui::Modal, t: &Tokens, frame: egui::Frame) -> egui::Modal {
+    if is_future(t) { modal.frame(egui::Frame::new().inner_margin(frame.inner_margin)).backdrop_color(colors(t).backdrop) } else { modal.frame(frame) }
+}
+
+/// What's drawn in a dialog or a menu by `content`, on a cut panel in Future (.dialog, .menu: the
+/// surface, its border along the straight sides), `margin` round it.
+pub fn cut_panel<R>(ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if !is_future(t) {
+        return content(ui);
+    }
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let inner = content(ui);
+    let rect = ui.min_rect() + margin;
+    ui.painter().set(slot, egui::Shape::Vec(cut_shapes(rect, t.surface, egui::Stroke::new(1.0, t.line))));
+    inner
+}
+
+/// A menu's style in Future: its own frame left out (the content draws a cut panel); submenus
+/// keep it.
+pub fn menu_style(style: &mut egui::Style) {
+    egui::containers::menu::menu_style(style);
+    style.visuals.window_fill = Color32::TRANSPARENT;
+    style.visuals.window_stroke = egui::Stroke::NONE;
+    style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
+}
+
+/// Draw `texture` (its `uv` part) in `rect` with the corners cut `tl` and `br`, as one mesh.
+pub fn paint_cut_image(painter: &egui::Painter, texture: egui::TextureId, rect: Rect, uv: Rect, tl: f32, br: f32) {
+    let points = cut_rect(rect, tl, br);
+    let mut mesh = egui::Mesh::with_texture(texture);
+    for p in &points {
+        let at = (*p - rect.min) / rect.size();
+        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: pos2(uv.left() + at.x * uv.width(), uv.top() + at.y * uv.height()), color: Color32::WHITE });
+    }
+    for i in 1..points.len() as u32 - 1 {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.add(mesh);
+}
+
+/// Words in the numbers font, letters `spacing` apart, cut with … at `width`.
+pub fn readout(painter: &egui::Painter, text: &str, size: f32, spacing: f32, width: f32) -> std::sync::Arc<egui::Galley> {
+    crate::looks::neon::line(painter, text, egui::FontId::new(size, crate::fonts::numbers()), spacing, false, width)
+}
+
+/// The font of counts and details (.card-meta, .group-meta, .page-meta): the numbers font at 12
+/// in Future; else `size` in the look's numbers font for them (Studio's) or the UI font.
+pub fn meta_font(t: &Tokens, size: f32) -> egui::FontId {
+    if is_future(t) { egui::FontId::new(12.0, crate::fonts::numbers()) } else { egui::FontId::new(size, crate::looks::studio::numbers_font(t)) }
+}
+
+/// What a telemetry line shows.
+pub struct Line<'a> {
+    /// Its place in the list, from 1.
+    pub n: usize,
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub time: &'a str,
+    pub playing: bool,
+    pub selected: bool,
+    pub hovered: bool,
+    pub found: bool,
+}
+
+/// A song as a telemetry line (future.css .row): › and its number, the playing one's still bars,
+/// the title, the artist, the album, a dotted run and the length in the numbers font. The playing
+/// line lit faintly with a bar of the accent at its left (its scanline left out: it has no still
+/// frame); a selected one in --select, a hovered one raised; a song not found muted, its title in
+/// italics.
+pub fn paint_line(painter: &egui::Painter, rect: Rect, t: &Tokens, c: &Colors, line: &Line) {
+    let background = if line.playing {
+        Some(c.current)
+    } else if line.selected {
+        Some(t.select)
+    } else if line.hovered {
+        Some(t.raised)
+    } else {
+        None
+    };
+    if let Some(color) = background {
+        painter.rect_filled(rect, 0.0, color);
+    }
+    if line.playing {
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, t.accent);
+    }
+    let cols = telemetry(rect.left(), rect.right());
+    let middle = rect.center().y;
+    let at = |range: egui::Rangef, galley: &egui::Galley| pos2(range.min, middle - galley.size().y / 2.0);
+    let no = readout(painter, &format!("› {}", line.n), 12.0, 0.0, cols.no.span());
+    painter.galley_with_override_text_color(at(cols.no, &no), no, t.muted);
+    if line.playing {
+        crate::looks::studio::paint_bars(painter, pos2(cols.mark.center(), middle), t.accent);
+    }
+    let (title_color, family) = match (line.found, line.playing) {
+        (false, _) => (t.muted, egui::FontFamily::Proportional),
+        // .row.current .title: the accent, 600.
+        (true, true) => (t.accent, crate::fonts::bold()),
+        (true, false) => (t.text, egui::FontFamily::Proportional),
+    };
+    let title = crate::looks::neon::line(painter, line.title, egui::FontId::new(14.0, family), 0.0, !line.found, cols.title.span());
+    painter.galley_with_override_text_color(at(cols.title, &title), title, title_color);
+    for (range, text) in [(cols.artist, line.artist), (cols.album, if line.found { line.album } else { "Not found" })] {
+        if !text.is_empty() {
+            let galley = crate::looks::neon::line(painter, text, egui::FontId::proportional(14.0), 0.0, false, range.span());
+            painter.galley_with_override_text_color(at(range, &galley), galley, t.muted);
+        }
+    }
+    let mut dots = egui::Mesh::default();
+    for x in run_dots(cols.run.min, cols.run.max) {
+        quad(&mut dots, Rect::from_center_size(pos2(x, middle), vec2(2.0, 2.0)), t.line);
+    }
+    painter.add(dots);
+    let time = readout(painter, line.time, 12.0, 0.0, cols.time.span());
+    painter.galley_with_override_text_color(pos2(cols.time.max - time.size().x, middle - time.size().y / 2.0), time, t.muted);
+}
+
+/// A tab's words: "[ LABEL ]" (or just the label without `brackets`), in the numbers font,
+/// 12.5 points, spaced 0.08em; the brackets in `marks`, the label in `color`.
+fn tab_job(label: &str, brackets: bool, marks: Color32, color: Color32) -> egui::text::LayoutJob {
+    let format = |color: Color32| egui::TextFormat { font_id: egui::FontId::new(12.5, crate::fonts::numbers()), color, extra_letter_spacing: 1.0, ..Default::default() };
+    let mut job = egui::text::LayoutJob::default();
+    if brackets {
+        job.append("[ ", 0.0, format(marks));
+    }
+    job.append(&label.to_uppercase(), 0.0, format(color));
+    if brackets {
+        job.append(" ]", 0.0, format(marks));
+    }
+    job
+}
+
+/// A tab's width: its words and 8 either side.
+pub fn tab_width(painter: &egui::Painter, label: &str, brackets: bool) -> f32 {
+    painter.layout_job(tab_job(label, brackets, Color32::PLACEHOLDER, Color32::PLACEHOLDER)).size().x + 16.0
+}
+
+/// A tab as a targeting bracket (future.css .tabs): capitals of the numbers font, "[ " and " ]"
+/// round it in the muted colour on wide windows (`brackets`); the chosen one in the accent with
+/// its brackets, glowing at night; the others muted, the text colour hovered. 32 tall.
+pub fn bracket_tab(ui: &mut egui::Ui, t: &Tokens, label: &str, selected: bool, brackets: bool) -> egui::Response {
+    let width = tab_width(ui.painter(), label, brackets);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
+    let color = if selected {
+        t.accent
+    } else if response.hovered() {
+        t.text
+    } else {
+        t.muted
+    };
+    let galley = ui.painter().layout_job(tab_job(label, brackets, if selected { t.accent } else { t.muted }, color));
+    let at = rect.center() - galley.size() / 2.0;
+    if let Some(g) = glow(t.dark, t.accent).filter(|_| selected) {
+        crate::looks::neon::paint_text_glow(ui.painter(), at, &galley, g);
+    }
+    ui.painter().galley(at, galley, color);
+    response
+}
+
+/// The search field (.search): cut on the raised colour, 12 in, an outline of the accent 3 in
+/// while typing in it. `width`: its whole width.
+pub fn search(ui: &mut egui::Ui, t: &Tokens, text: &mut String, hint: &str, width: f32) -> egui::Response {
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let margin = egui::Margin::symmetric(12, 6);
+    let field = egui::TextEdit::singleline(text).hint_text(hint).desired_width(width.max(24.0)).frame(egui::Frame::new().inner_margin(margin));
+    let response = ui.add(field);
+    let rect = response.rect;
+    let mut shapes = vec![egui::Shape::convex_polygon(cut_rect(rect, CUT, CUT), t.raised, egui::Stroke::NONE)];
+    if response.has_focus() {
+        // outline: 2px, offset -3px: its middle 2 in, clipped by the cut corners.
+        let stroke = egui::Stroke::new(2.0, t.accent);
+        shapes.extend(cut_edges(rect.shrink(2.0), CUT - 4.0).map(|line| egui::Shape::line_segment(line, stroke)));
+    }
+    ui.painter().set(slot, egui::Shape::Vec(shapes));
+    response
+}
+
+/// A label in the accent (▸ SYS, DATA FEED, TRAJECTORY): the numbers font, spaced, at `at` (its
+/// left middle); gives its width.
+pub fn paint_label(painter: &egui::Painter, at: Pos2, text: &str, size: f32, spacing: f32, color: Color32) -> f32 {
+    let galley = readout(painter, text, size, spacing, f32::INFINITY);
+    let width = galley.size().x;
+    painter.galley_with_override_text_color(pos2(at.x, at.y - galley.size().y / 2.0), galley, color);
+    width
+}
+
+/// A thick arc of a circle from `from` to `to` turns (clockwise from the top), between radii
+/// `inner` and `outer`, as one mesh.
+fn ring(mesh: &mut egui::Mesh, center: Pos2, inner: f32, outer: f32, from: f32, to: f32, color: Color32) {
+    if to <= from {
+        return;
+    }
+    // A step every 2° or so.
+    let steps = (((to - from) * 180.0).ceil() as usize).max(1);
+    let start = mesh.vertices.len() as u32;
+    for i in 0..=steps {
+        let turn = from + (to - from) * i as f32 / steps as f32;
+        mesh.colored_vertex(at_turn(center, inner, turn), color);
+        mesh.colored_vertex(at_turn(center, outer, turn), color);
+    }
+    for i in 0..steps as u32 {
+        let a = start + 2 * i;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 3, a + 2);
+    }
+}
+
+/// The viewport's rings round the cover at `center`: the progress ring (the accent as far as the
+/// song was last heard to be, the line colour after) and the scan ring's ticks at 55 %, still.
+pub fn paint_rings(painter: &egui::Painter, center: Pos2, t: &Tokens, progress: f32) {
+    let mut mesh = egui::Mesh::default();
+    let [played, rest] = progress_arcs(progress);
+    let (inner, outer) = PROGRESS_RING;
+    ring(&mut mesh, center, inner, outer, played.0, played.1, t.accent);
+    ring(&mut mesh, center, inner, outer, rest.0, rest.1, t.line);
+    let tick = t.accent.gamma_multiply(0.55);
+    let (inner, outer) = SCAN_RING;
+    for (from, to) in ticks() {
+        ring(&mut mesh, center, inner, outer, from, to, tick);
+    }
+    painter.add(mesh);
+}
+
+/// The viewport's light: the accent at 10 % in a circle at 50 % 42 %, fading out at 62 % of the
+/// way to the farthest corner, as one mesh (no gradient per frame).
+pub fn paint_light(painter: &egui::Painter, np: Rect, color: Color32) {
+    let (center, radius) = viewport_light(np);
+    let mut mesh = egui::Mesh::default();
+    const SEGMENTS: u32 = 64;
+    mesh.colored_vertex(center, color);
+    for i in 0..SEGMENTS {
+        mesh.colored_vertex(at_turn(center, radius, i as f32 / SEGMENTS as f32), Color32::TRANSPARENT);
+    }
+    for i in 0..SEGMENTS {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % SEGMENTS);
+    }
+    painter.with_clip_rect(np.intersect(painter.clip_rect())).add(mesh);
+}
+
+/// What the viewport shows: the playing song (none when nothing is loaded).
+pub struct Playing<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub loaded: bool,
+    pub cover: Option<&'a egui::TextureHandle>,
+    pub progress: f32,
+}
+
+/// The radial viewport in `np` (future.css .np, wide): its borders and light, the round cover
+/// with its glow at night, the rings, the title in capitals (STANDBY in the accent when nothing
+/// is loaded), the artist and the album. True when the cover (only its circle) was clicked.
+pub fn paint_viewport(ui: &mut egui::Ui, t: &Tokens, c: &Colors, np: Rect, song: &Playing) -> bool {
+    let painter = ui.painter().with_clip_rect(np.intersect(ui.clip_rect()));
+    paint_light(&painter, np, c.viewport);
+    let edge = egui::Stroke::new(1.0, t.line);
+    painter.vline(np.left() + 0.5, np.y_range(), edge);
+    painter.vline(np.right() - 0.5, np.y_range(), edge);
+    let width = np.width() - 50.0;
+    // The title: 600 22px record capitals spaced 0.08em, two lines at most; STANDBY when nothing
+    // is loaded (700 22px numbers, spaced 0.3em, the accent).
+    let title = if song.loaded {
+        let format = egui::TextFormat { font_id: egui::FontId::new(22.0, crate::fonts::record()), color: t.text, extra_letter_spacing: 1.76, line_height: Some(27.5), ..Default::default() };
+        let mut job = egui::text::LayoutJob::single_section(song.title.to_uppercase(), format);
+        job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
+        job.halign = egui::Align::Center;
+        painter.layout_job(job)
+    } else {
+        readout(&painter, "STANDBY", 22.0, 6.6, width)
+    };
+    let names = |text: &str| (!text.is_empty()).then(|| readout(&painter, text, 12.5, 0.0, width));
+    let (artist, album) = (names(song.artist), names(song.album));
+    let height = |g: &Option<std::sync::Arc<egui::Galley>>| g.as_ref().map_or(0.0, |g| g.size().y);
+    let v = viewport(np, [title.size().y, height(&artist), height(&album)]);
+    let disc = Rect::from_center_size(v.center, vec2(COVER, COVER));
+    if let Some(g) = glow(t.dark, t.accent) {
+        crate::looks::neon::paint_glow(&painter, disc, COVER / 2.0, g, true);
+    }
+    // .np-spin: the raised colour behind, a 1-point ring of the line colour.
+    painter.circle_filled(v.center, COVER / 2.0 + 1.0, t.line);
+    painter.circle_filled(v.center, COVER / 2.0, t.raised);
+    match song.cover {
+        Some(texture) => egui::Image::new(texture).corner_radius(COVER / 2.0).paint_at(ui, disc),
+        None => crate::ui::icons::paint(&painter, crate::ui::icons::Icon::Note, Rect::from_center_size(v.center, vec2(56.0, 56.0)), t.muted),
+    }
+    paint_rings(&painter, v.center, t, song.progress);
+    if song.loaded {
+        painter.galley(pos2(np.center().x - title.rect.center().x, v.title), title, t.text);
+    } else {
+        painter.galley_with_override_text_color(pos2(np.center().x - title.size().x / 2.0, v.title), title, t.accent);
+    }
+    if let Some(g) = artist {
+        painter.galley_with_override_text_color(pos2(np.center().x - g.size().x / 2.0, v.artist), g, t.text);
+    }
+    if let Some(g) = album {
+        painter.galley_with_override_text_color(pos2(np.center().x - g.size().x / 2.0, v.album), g, t.muted);
+    }
+    // The cover opens the full-window lyrics; only its circle answers.
+    let mut response = ui.interact(disc.intersect(np), ui.scope_id().with("future-cover"), egui::Sense::click());
+    trim(&mut response, |p| p.distance(v.center) <= COVER / 2.0);
+    let clicked = response.clicked();
+    if response.hovered() {
+        response.on_hover_text("Full-window lyrics (L)");
+    }
+    clicked
+}
+
+/// Play: round, 42 across, in the text colour with the surface's mark (.play-button); 4 % bigger
+/// hovered. Only the circle answers.
+pub fn play_button(ui: &mut egui::Ui, t: &Tokens, playing: bool) -> bool {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(42.0, 42.0), egui::Sense::click());
+    let center = rect.center();
+    trim(&mut response, |p| p.distance(center) <= 21.0);
+    let radius = if response.hovered() { 21.0 * 1.04 } else { 21.0 };
+    ui.painter().circle_filled(center, radius, t.text);
+    let icon = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
+    crate::ui::icons::paint(ui.painter(), icon, Rect::from_center_size(center, vec2(22.0, 22.0)), t.surface);
+    let clicked = response.clicked();
+    if response.hovered() {
+        response.on_hover_text(if playing { "Pause" } else { "Play" });
+    }
+    clicked
+}
+
+/// The playback line (.horizon): 3 points (5 hovered); played, --horizon (the accent at 40 % to
+/// the accent across the whole line) shows; after it the line colour; on the bridge a tick of the
+/// line colour every 24. The accent thumb with its ring on hover. `share`: how far (`None`:
+/// nothing to play, a plain line).
+pub fn paint_horizon(ui: &egui::Ui, response: &egui::Response, t: &Tokens, c: &Colors, share: Option<f32>, ticks: bool) {
+    let rect = response.rect;
+    let painter = ui.painter();
+    let Some(share) = share else {
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0)), 0.0, t.line);
+        return;
+    };
+    let hot = response.hovered() || response.dragged();
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), if hot { 5.0 } else { 3.0 }));
+    let x = crate::looks::neon::thumb_x(rect, 6.5, share);
+    let mut mesh = egui::Mesh::default();
+    // The gradient across the whole track, shown up to the thumb.
+    let at = |x: f32| crate::theme::mix(t.accent, ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0), c.horizon_from);
+    let mix_alpha = |x: f32| {
+        let k = ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+        let base = at(x);
+        let alpha = c.horizon_from.a() as f32 + (255.0 - c.horizon_from.a() as f32) * k;
+        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha.round() as u8)
+    };
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(track.left_top(), mix_alpha(track.left()));
+    mesh.colored_vertex(pos2(x, track.top()), mix_alpha(x));
+    mesh.colored_vertex(pos2(x, track.bottom()), mix_alpha(x));
+    mesh.colored_vertex(track.left_bottom(), mix_alpha(track.left()));
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+    quad(&mut mesh, track.with_min_x(x), t.line);
+    if ticks {
+        for k in 0.. {
+            let at = track.left() + GRID * k as f32;
+            if at >= track.right() {
+                break;
+            }
+            quad(&mut mesh, Rect::from_x_y_ranges(egui::Rangef::new(at, at + 1.0), track.y_range()), t.line);
+        }
+    }
+    painter.add(mesh);
+    if hot {
+        let at = pos2(x, track.center().y);
+        painter.circle_filled(at, 9.5, c.thumb_ring);
+        painter.circle_filled(at, 6.5, t.accent);
+    }
+}
+
+/// The sung lyric in the view (future.css .lv-lines .lyric.sung): `band` (the line's box) lit with
+/// the accent at 22 % fading out at 80 % of its width, a 3-point bar of the accent at its left,
+/// the words in `color`, glowing at night.
+pub fn paint_sung(painter: &egui::Painter, band: Rect, at: Pos2, galley: std::sync::Arc<egui::Galley>, t: &Tokens, color: Color32) {
+    let c = colors(t);
+    let mut mesh = egui::Mesh::default();
+    let fade = band.left() + 0.8 * band.width();
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(band.left_top(), c.band);
+    mesh.colored_vertex(pos2(fade, band.top()), Color32::TRANSPARENT);
+    mesh.colored_vertex(pos2(fade, band.bottom()), Color32::TRANSPARENT);
+    mesh.colored_vertex(band.left_bottom(), c.band);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+    quad(&mut mesh, Rect::from_min_size(band.min, vec2(3.0, band.height())), t.accent);
+    painter.add(mesh);
+    if let Some(g) = glow(t.dark, t.accent) {
+        crate::looks::neon::paint_text_glow(painter, at, &galley, g);
+    }
+    painter.galley_with_override_text_color(at, galley, color);
+}
+
+/// The lyrics view's lines on the bridge (.lv-lines .lyric: 600 24px numbers capitals at 45 %, 9
+/// above and below each; the sung one on its band).
+pub const BRIDGE_LYRICS: crate::ui::lyrics::Size = crate::ui::lyrics::Size { text: 24.0, gap: 18.0, rest: 0.45, after: 0.45, sung: None, pencil: false, face: crate::ui::lyrics::Face::Numbers, upper: true, tube: false, band: true };
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,11 +787,15 @@ mod tests {
     #[test]
     fn the_bridge_is_only_future_on_wide_tall_windows() {
         let future = crate::theme::tokens(Look::Future, true, Accent::Own);
-        assert!(in_bridge_at(&future, vec2(981.0, 960.0)));
+        assert!(in_bridge_at(&future, vec2(1573.0, 960.0)));
         assert!(!in_bridge_at(&future, vec2(980.0, 960.0)), "max-width: 980px keeps the shared layout");
         assert!(!in_bridge_at(&crate::theme::tokens(Look::Neon, true, Accent::Own), vec2(1573.0, 960.0)));
-        assert!(in_bridge_at(&future, vec2(1100.0, TALL)));
-        assert!(!in_bridge_at(&future, vec2(1100.0, TALL - 1.0)), "too short for the viewport");
+        // The data feed keeps room for a page's header beside the 420 and 300 columns.
+        assert!(in_bridge_at(&future, vec2(1160.0, 960.0)));
+        assert!(!in_bridge_at(&future, vec2(1159.0, 960.0)));
+        assert!(!in_bridge_at(&future, vec2(1000.0, 600.0)));
+        assert!(in_bridge_at(&future, vec2(1200.0, TALL)));
+        assert!(!in_bridge_at(&future, vec2(1200.0, TALL - 1.0)), "too short for the viewport and its rings");
     }
 
     #[test]
@@ -431,6 +920,15 @@ mod tests {
         assert_eq!(fit_bar(600.0, 500.0, 200.0, 360.0), (100.0, 0.0), "then the name is cut short");
         assert_eq!(fit_bar(400.0, 500.0, 200.0, 360.0), (48.0, 0.0));
         assert_eq!(fit_bar(600.0, 500.0, 30.0, 360.0), (30.0, 70.0), "a short name keeps its width");
+    }
+
+    #[test]
+    fn the_viewport_and_its_rings_fit_the_shortest_bridge() {
+        // The tallest stack: the title on two lines, the artist and the album.
+        let np = Rect::from_min_max(pos2(0.0, TOP), pos2(NP, TALL - STRIP));
+        let v = viewport(np, [55.0, 16.0, 16.0]);
+        assert!(v.center.y - SCAN_RING.1 >= np.top(), "the scan ring stays in its column");
+        assert!(v.album + 16.0 <= np.bottom());
     }
 
     #[test]

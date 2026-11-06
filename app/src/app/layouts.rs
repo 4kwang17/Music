@@ -18,6 +18,7 @@ impl MusicApp {
             (Look::Studio, _) if crate::looks::studio::on_desk_at(t, width) => self.desk(ui, t, current, offset),
             (Look::Vinyl, _) if crate::looks::vinyl::in_room_at(t, width) => self.room(ui, t, current, offset),
             (Look::Neon, _) if crate::looks::neon::in_club_at(t, ui.ctx().viewport_rect().size()) => self.club(ui, t, current, offset),
+            (Look::Future, _) if crate::looks::future::in_bridge_at(t, ui.ctx().viewport_rect().size()) => self.bridge(ui, t, current, offset),
             _ => self.standard(ui, t, fills, current, offset),
         }
     }
@@ -83,6 +84,19 @@ impl MusicApp {
             });
             return;
         }
+        if crate::looks::future::on_bridge(t, ui.ctx()) {
+            // The control strip: the surface at 85 % with a line of the accent along its top
+            // (future.css .player, wide), padded 6 20 4 12.
+            let strip = crate::looks::future::colors(t).strip;
+            let margin = egui::Margin { left: 12, right: 20, top: 6, bottom: 4 };
+            let bottom = egui::Panel::bottom("player").exact_size(crate::looks::future::STRIP).frame(egui::Frame::new().fill(strip).inner_margin(margin));
+            bottom.show(ui, |ui| {
+                let whole = ui.max_rect() + margin;
+                ui.painter().with_clip_rect(whole).hline(whole.x_range(), whole.top() + 0.5, egui::Stroke::new(1.0, t.accent));
+                self.player_bar(ui, t, current);
+            });
+            return;
+        }
         let bottom = egui::Panel::bottom("player").exact_size(80.0).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(16, 8)));
         bottom.show(ui, |ui| self.player_bar(ui, t, current));
     }
@@ -105,6 +119,53 @@ impl MusicApp {
             let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
             list_ui.set_clip_rect(list);
             self.library(&mut list_ui, t, current, offset);
+        });
+    }
+
+    /// Future on a wide window (future.css, min-width 981px): the status bar across the top, the
+    /// data feed (the library) on the left, the radial viewport in the middle, the trajectory (Up
+    /// next or the lyrics) on the right and the control strip along the bottom, on the grid.
+    fn bridge(&mut self, ui: &mut egui::Ui, t: &crate::theme::Tokens, current: Option<music_core::TrackId>, offset: Option<f32>) {
+        use crate::looks::future;
+        let c = future::colors(t);
+        self.console(ui, t, t.surface, current);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            let b = future::bridge(ui.max_rect());
+            // The status bar: ▸ SYS (700 12px numbers, spaced 0.14em) before the top bar's parts.
+            ui.painter().rect_filled(b.top, 0.0, c.status_bar);
+            ui.painter().hline(b.top.x_range(), b.top.bottom() - 0.5, egui::Stroke::new(1.0, t.line));
+            let sys_at = egui::pos2(b.top.left() + 10.0, b.top.center().y);
+            let sys = future::paint_label(ui.painter(), sys_at, "▸ SYS", 12.0, 1.68, t.accent);
+            let bar = egui::Rect::from_min_max(egui::pos2(sys_at.x + sys + 6.0, b.top.top()), egui::pos2(b.top.right() - 16.0, b.top.bottom() - 1.0));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            bar_ui.set_clip_rect(bar);
+            self.top_bar(&mut bar_ui, t, true);
+            // The data feed: its label (700 11px numbers, spaced 0.24em, padded 10 16 4), then the
+            // library with the shared layout's margins.
+            let label = future::readout(ui.painter(), "DATA FEED", 11.0, 2.64, f32::INFINITY).size().y;
+            let head = 10.0 + label + 4.0;
+            future::paint_label(ui.painter(), egui::pos2(b.library.left() + 16.0, b.library.top() + 10.0 + label / 2.0), "DATA FEED", 11.0, 2.64, t.accent);
+            let list = egui::Rect::from_min_max(egui::pos2(b.library.left() + 12.0, b.library.top() + head), b.library.max - egui::vec2(12.0, 4.0));
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            list_ui.set_clip_rect(list);
+            self.library(&mut list_ui, t, current, offset);
+            // The viewport.
+            let (title, artist, album) = self.panel_names(current);
+            let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
+            let song = future::Playing { title: &title, artist: &artist, album: &album, loaded: current.is_some(), cover: cover.as_ref(), progress: self.progress() };
+            if future::paint_viewport(ui, t, &c, b.np, &song) {
+                self.open_view();
+            }
+            // The trajectory: Up next (or the lyrics) under its label.
+            ui.painter().rect_filled(b.queue, 0.0, c.queue);
+            future::paint_label(ui.painter(), egui::pos2(b.queue.left() + 16.0, b.queue.top() + 10.0 + label / 2.0), "TRAJECTORY", 11.0, 2.64, t.accent);
+            let body = egui::Rect::from_min_max(egui::pos2(b.queue.left(), b.queue.top() + head), b.queue.max);
+            let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            body_ui.set_clip_rect(body);
+            body_ui.add_space(10.0);
+            let tabs = crate::ui::panel::tabs(&mut body_ui, t, self.panel_tab);
+            self.apply_panel_top(tabs);
+            self.panel_body(&mut body_ui, t);
         });
     }
 

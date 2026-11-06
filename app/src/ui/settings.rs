@@ -89,8 +89,8 @@ fn button_row(ui: &mut egui::Ui, t: &Tokens, label: &str, button: &str, enabled:
     ui.horizontal(|ui| {
         ui.label(label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let b = egui::Button::new(button).fill(t.raised).corner_radius(t.radius).min_size(egui::vec2(0.0, 32.0));
-            clicked = ui.add_enabled(enabled, b).clicked();
+            let b = egui::Button::new(button).corner_radius(t.radius).min_size(egui::vec2(0.0, 32.0));
+            clicked = crate::looks::future::cut_button(ui, t, b, t.raised, enabled).clicked();
         });
     });
     for text in helps {
@@ -249,7 +249,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
     let frame = egui::Frame::new().fill(t.surface).corner_radius(t.radius_dialog).inner_margin(24).stroke(egui::Stroke::new(1.0, t.line));
     let screen = ctx.content_rect();
     let width = (screen.width() - 32.0).min(640.0);
-    let shown = egui::Modal::new(egui::Id::unique("settings-dialog")).frame(frame).show(ctx, |ui| {
+    let shown = crate::looks::future::modal(egui::Modal::new(egui::Id::unique("settings-dialog")), t, frame).show(ctx, |ui| crate::looks::future::cut_panel(ui, t, egui::Margin::same(24), |ui| {
         ui.set_width(width - 48.0);
         ui.label(RichText::new("Settings").size(22.0).family(crate::fonts::record()).color(t.text));
         egui::ScrollArea::vertical().max_height((screen.height() - 32.0 - 48.0 - 90.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
@@ -344,11 +344,11 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let close = egui::Button::new(RichText::new("Close").color(t.on_accent)).fill(t.accent).corner_radius(t.radius).min_size(egui::vec2(0.0, 36.0));
-            if crate::looks::neon::glowing(ui, t, |ui| ui.add(close)).clicked() {
+            if crate::looks::neon::glowing(ui, t, |ui| crate::looks::future::cut_button(ui, t, close, t.accent, true)).clicked() {
                 changes.push(Change::Close);
             }
         });
-    });
+    }));
     if shown.should_close() && !changes.contains(&Change::Close) {
         changes.push(Change::Close);
     }

@@ -4,6 +4,8 @@
 
 use eframe::egui;
 
+use crate::theme::Tokens;
+
 /// The item chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
@@ -51,28 +53,54 @@ fn item(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
 }
 
 /// Add to playlist ▸: New playlist…, then each playlist.
-fn add_to(ui: &mut egui::Ui, playlists: &[String], enabled: bool) -> Option<Choice> {
+fn add_to(ui: &mut egui::Ui, t: &Tokens, playlists: &[String], enabled: bool) -> Option<Choice> {
     let mut chosen = None;
     ui.add_enabled_ui(enabled, |ui| {
         ui.menu_button("Add to playlist", |ui| {
-            if item(ui, "New playlist…", true) {
-                chosen = Some(Choice::NewPlaylist);
-            }
-            if !playlists.is_empty() {
-                ui.separator();
-            }
-            for name in playlists {
-                if item(ui, name, true) {
-                    chosen = Some(Choice::AddTo(name.clone()));
+            panel(ui, t, |ui| {
+                if item(ui, "New playlist…", true) {
+                    chosen = Some(Choice::NewPlaylist);
                 }
-            }
+                if !playlists.is_empty() {
+                    ui.separator();
+                }
+                for name in playlists {
+                    if item(ui, name, true) {
+                        chosen = Some(Choice::AddTo(name.clone()));
+                    }
+                }
+            });
         });
     });
     chosen
 }
 
+/// A menu's items on Future's cut panel (.menu); as they are elsewhere.
+fn panel(ui: &mut egui::Ui, t: &Tokens, content: impl FnOnce(&mut egui::Ui)) {
+    let margin = ui.style().spacing.menu_margin;
+    crate::looks::future::cut_panel(ui, t, margin, content);
+}
+
+/// `response`'s right-click menu: in Future on a cut panel, its own frame left out.
+pub fn context(response: &egui::Response, t: &Tokens, content: impl FnOnce(&mut egui::Ui)) {
+    if t.look != music_backend::settings::Look::Future {
+        response.context_menu(content);
+        return;
+    }
+    egui::Popup::context_menu(response).style(crate::looks::future::menu_style).show(|ui| panel(ui, t, content));
+}
+
+/// The menu a button (`response`) opens: in Future on a cut panel.
+pub fn popup(response: &egui::Response, t: &Tokens, content: impl FnOnce(&mut egui::Ui)) {
+    if t.look != music_backend::settings::Look::Future {
+        egui::Popup::menu(response).show(content);
+        return;
+    }
+    egui::Popup::menu(response).style(crate::looks::future::menu_style).show(|ui| panel(ui, t, content));
+}
+
 /// The song menu for a right-clicked row (`found`: it has a song that can play).
-pub fn songs(ui: &mut egui::Ui, menu: &SongMenu, found: bool) -> Option<Choice> {
+pub fn songs(ui: &mut egui::Ui, t: &Tokens, menu: &SongMenu, found: bool) -> Option<Choice> {
     let none = menu.selected == 0;
     let mut chosen = None;
     if item(ui, "Play", found) {
@@ -84,7 +112,7 @@ pub fn songs(ui: &mut egui::Ui, menu: &SongMenu, found: bool) -> Option<Choice> 
     if item(ui, "Add to queue", !none) {
         chosen = Some(Choice::AddToQueue);
     }
-    chosen = add_to(ui, &menu.playlists, !none).or(chosen);
+    chosen = add_to(ui, t, &menu.playlists, !none).or(chosen);
     let edit = if menu.selected == 1 { "Edit…".to_string() } else { format!("Edit {} songs…", music_backend::view::text::format_number(menu.selected)) };
     if item(ui, &edit, !none && !menu.scanning) {
         chosen = Some(Choice::Edit);
@@ -99,13 +127,13 @@ pub fn songs(ui: &mut egui::Ui, menu: &SongMenu, found: bool) -> Option<Choice> 
 }
 
 /// An album's, artist's, genre's or playlist's menu.
-pub fn group(ui: &mut egui::Ui, menu: &GroupMenu) -> Option<Choice> {
+pub fn group(ui: &mut egui::Ui, t: &Tokens, menu: &GroupMenu) -> Option<Choice> {
     let mut chosen = None;
     if !menu.page {
         if item(ui, "Play", !menu.empty) {
             chosen = Some(Choice::Play);
         }
-        chosen = add_to(ui, &menu.playlists, !menu.empty).or(chosen);
+        chosen = add_to(ui, t, &menu.playlists, !menu.empty).or(chosen);
         ui.separator();
     }
     if item(ui, "Change photo…", true) {
