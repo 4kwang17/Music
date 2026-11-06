@@ -22,7 +22,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, find: &mut FindGenres) -> GenresAns
             kit::muted(ui, t, &find.status, 12.5);
         });
         ui.add_space(6.0);
-        let height = (ctx.content_rect().height() * 0.6).min(520.0).min(kit::room(ctx, 120.0));
+        let height = (ctx.content_rect().height() * 0.6).min(520.0).min(kit::room(ctx, t, 120.0));
         egui::Frame::new().stroke(egui::Stroke::new(1.0, t.line)).corner_radius(t.radius).inner_margin(4).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical().id_salt("genre-rows").max_height(height).auto_shrink([false, true]).show(ui, |ui| {

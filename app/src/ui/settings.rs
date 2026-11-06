@@ -258,7 +258,8 @@ pub fn show(ctx: &egui::Context, t: &Tokens, prefs: &Prefs, dark: bool, own: (Co
         } else {
             ui.label(RichText::new("Settings").size(22.0).family(crate::fonts::record()).color(t.text));
         }
-        egui::ScrollArea::vertical().max_height((screen.height() - 32.0 - 48.0 - 90.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
+        let strip = if crate::looks::bluearchive::is_bluearchive(t) { crate::looks::bluearchive::TITLE_STRIP_EXTRA } else { 0.0 };
+        egui::ScrollArea::vertical().max_height((screen.height() - 32.0 - 48.0 - 90.0 - strip).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             // Room for the scroll bar on the right.
             ui.set_max_width(width - 48.0 - 16.0);
             heading(ui, t, "Appearance");

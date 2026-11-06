@@ -32,8 +32,10 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, t: &Tokens, width: f32, content: 
 }
 
 /// The most a dialog's scrolling part may take, leaving room for its title and buttons.
-pub fn room(ctx: &egui::Context, taken: f32) -> f32 {
-    (ctx.content_rect().height() - 32.0 - 42.0 - taken).max(120.0)
+pub fn room(ctx: &egui::Context, t: &Tokens, taken: f32) -> f32 {
+    // Blue Archive's title strip is taller than a plain title.
+    let strip = if crate::looks::bluearchive::is_bluearchive(t) { crate::looks::bluearchive::TITLE_STRIP_EXTRA } else { 0.0 };
+    (ctx.content_rect().height() - 32.0 - 42.0 - taken - strip).max(120.0)
 }
 
 pub fn title(ui: &mut egui::Ui, t: &Tokens, text: &str) {

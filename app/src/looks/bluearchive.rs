@@ -782,9 +782,11 @@ pub fn head_chip(ui: &mut egui::Ui, t: &Tokens, at: Pos2, label: &str, arrow: &s
 
 /// A dialog's title as a blue strip (.dialog-title: across the dialog's top, padded 13 24 13 40,
 /// the accent with the on-accent colour, a yellow slash 20 in) in place of its plain title;
+/// How much taller the title strip is than a plain dialog title (dialogs budget their room by it).
+pub const TITLE_STRIP_EXTRA: f32 = 18.0;
+
 /// `margin`: the dialog's padding (the strip reaches its edges).
 pub fn title_strip(ui: &mut egui::Ui, t: &Tokens, text: &str, margin: egui::Margin) {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::new(22.0, crate::fonts::record()), Color32::PLACEHOLDER);
     let top = ui.cursor().top() - margin.top as f32;
     let x = ui.max_rect().x_range();
     let strip = Rect::from_min_max(pos2(x.min - margin.left as f32, top), pos2(x.max + margin.right as f32, top + 13.0 + 22.0 * 1.2 + 13.0));
@@ -794,7 +796,6 @@ pub fn title_strip(ui: &mut egui::Ui, t: &Tokens, text: &str, margin: egui::Marg
     paint_slash(ui.painter(), strip, 20.0, 6.0);
     let room = strip.right() - 24.0 - (strip.left() + 40.0);
     let shown = crate::looks::neon::line(ui.painter(), text, egui::FontId::new(22.0, crate::fonts::record()), 0.0, false, room);
-    let _ = galley;
     ui.painter().galley_with_override_text_color(pos2(strip.left() + 40.0, strip.center().y - shown.size().y / 2.0), shown, t.on_accent);
     ui.add_space(18.0);
 }

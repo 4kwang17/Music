@@ -293,8 +293,15 @@ pub fn show<R: ListRow>(
                         response.clone().on_hover_text(words);
                     }
                 }
-                if go_button.is_some_and(|g| g.clicked()) {
-                    go = Some(r);
+                if let Some(g) = &go_button {
+                    if g.clicked() {
+                        go = Some(r);
+                    }
+                    // A right-click on ▶ is the row's (it bubbles up to .row in the web UI).
+                    if g.secondary_clicked() {
+                        right_click = Some(r);
+                    }
+                    crate::ui::menu::context(g, t, |ui| menu(ui, r, found));
                 }
             } else if let Some((rect, painter)) = strip_cell.as_ref().filter(|_| deck) {
                 let text = |key| song.sort_text(key).unwrap_or("");

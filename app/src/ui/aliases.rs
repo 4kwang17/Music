@@ -29,7 +29,7 @@ pub fn show(ctx: &egui::Context, t: &Tokens, editor: &mut AliasEditor) -> AliasA
             search.response.request_focus();
         }
         ui.add_space(10.0);
-        let height = (ctx.content_rect().height() * 0.6).min(620.0).min(kit::room(ctx, 170.0));
+        let height = (ctx.content_rect().height() * 0.6).min(620.0).min(kit::room(ctx, t, 170.0));
         let focus = editor.focus.take();
         egui::Frame::new().stroke(egui::Stroke::new(1.0, t.line)).corner_radius(t.radius).inner_margin(4).show(ui, |ui| {
             ui.set_width(ui.available_width());
