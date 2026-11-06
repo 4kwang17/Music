@@ -1,7 +1,6 @@
-//! Settings the window shows and changes, aliases, and Find genres.
+//! Settings the window shows and changes, and Find genres.
 
 use super::update_settings;
-use crate::aliases;
 use crate::backend::{self, AppState, Backend, lock};
 use crate::genres::{GenreFound, GenreQuery};
 use crate::settings::{self, Appearance, Language, View, Views};
@@ -88,17 +87,6 @@ impl Backend {
         settings::set_view(&mut views, &tab, view)?;
         update_settings(self, |settings| settings.views = views);
         Ok(settings_dto(self))
-    }
-
-    /// Other-language names for search and display.
-    pub fn get_aliases(&self) -> Vec<aliases::Alias> {
-        aliases::load(&self.paths.aliases_file)
-    }
-
-    /// Save every alias (the Edit aliases dialog's rows): checked, then saved and
-    /// used for lyrics lookups; what was saved comes back.
-    pub fn save_aliases(&self, rows: Vec<aliases::Alias>) -> Result<Vec<aliases::Alias>, String> {
-        backend::apply_aliases(self, rows)
     }
 
     /// Start a run of Find genres lookups; lookups of earlier runs stop asking.

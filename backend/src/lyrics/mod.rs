@@ -12,12 +12,11 @@ pub mod sidecar;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex};
 
 use music_core::Track;
 use music_core::lyrics::Lyrics;
 
-use crate::aliases::{Alias, AliasBook};
 use netease::Netease;
 use sidecar::{SidecarSweep, Sidecars};
 
@@ -32,13 +31,12 @@ pub const LRCLIB: &str = "https://lrclib.net";
 /// Where synced lyrics LRCLIB lacks are looked up.
 pub const NETEASE: &str = "https://music.163.com";
 
-/// The app's lyrics: the cache, the services' clients, the aliases lookups
-/// try, the NetEase switch and the background pass.
+/// The app's lyrics: the cache, the services' clients, the NetEase switch and
+/// the background pass.
 pub struct Lyricist {
     pub cache: Arc<Mutex<LyricsCache>>,
     pub client: Arc<Lrclib>,
     pub netease: Arc<Netease>,
-    pub aliases: Arc<RwLock<AliasBook>>,
     pub netease_on: Arc<AtomicBool>,
     /// The `.lrc` files beside the songs, and the sweep that writes them.
     pub sidecars: Arc<Sidecars>,
@@ -46,20 +44,14 @@ pub struct Lyricist {
     pub pass: LyricsPass,
 }
 
-/// Lookups on LRCLIB (and NetEase while its switch is on) with the aliases of the moment.
+/// Lookups on LRCLIB (and NetEase while its switch is on).
 pub struct Lookup {
     pub client: Arc<Lrclib>,
     pub netease: Arc<Netease>,
-    pub aliases: Arc<RwLock<AliasBook>>,
     pub netease_on: Arc<AtomicBool>,
 }
 
 impl Lookup {
-    /// The aliases now, so that no lock is held across requests.
-    pub fn book(&self) -> AliasBook {
-        self.aliases.read().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
     /// NetEase, when its switch is on.
     pub fn netease(&self) -> Option<&Netease> {
         self.netease_on.load(Ordering::Relaxed).then_some(self.netease.as_ref())
@@ -68,7 +60,7 @@ impl Lookup {
 
 impl Finder for Lookup {
     fn find(&self, t: &TrackInfo, tried: Tried) -> Result<(Lyrics, Option<Source>), LookupError> {
-        find(&self.client, self.netease(), t, &self.book(), tried)
+        find(&self.client, self.netease(), t, tried)
     }
 }
 
@@ -77,7 +69,6 @@ impl Lyricist {
         cache_file: &Path,
         base_url: &str,
         netease_url: &str,
-        aliases: Vec<Alias>,
         on_progress: Box<dyn Fn(Progress) + Send + Sync>,
         on_found: Arc<dyn Fn(&Path) + Send + Sync>,
         on_files: Box<dyn Fn(usize, usize) + Send>,
@@ -88,14 +79,8 @@ impl Lyricist {
         let cache = Arc::new(Mutex::new(loaded));
         let client = Arc::new(Lrclib::new(base_url, Arc::new(SystemClock)));
         let netease = Arc::new(Netease::new(netease_url, Arc::new(SystemClock)));
-        let aliases = Arc::new(RwLock::new(AliasBook::new(&aliases)));
         let netease_on = Arc::new(AtomicBool::new(true));
-        let finder = Lookup {
-            client: Arc::clone(&client),
-            netease: Arc::clone(&netease),
-            aliases: Arc::clone(&aliases),
-            netease_on: Arc::clone(&netease_on),
-        };
+        let finder = Lookup { client: Arc::clone(&client), netease: Arc::clone(&netease), netease_on: Arc::clone(&netease_on) };
         let pass = LyricsPass::start(
             Arc::clone(&cache),
             Arc::new(finder),
@@ -104,7 +89,7 @@ impl Lyricist {
             Box::new(move |path| on_found(path)),
         );
         let sweep = SidecarSweep::start(Arc::clone(&cache), Arc::clone(&sidecars), on_files);
-        Lyricist { cache, client, netease, aliases, netease_on, sidecars, sweep, pass }
+        Lyricist { cache, client, netease, netease_on, sidecars, sweep, pass }
     }
 }
 
@@ -148,7 +133,6 @@ pub(crate) mod testing {
     use std::path::PathBuf;
 
     use super::Clock;
-    use crate::aliases::{Alias, AliasBook};
 
     /// A clock whose `sleep` returns at once and moves the time on.
     #[derive(Default)]
@@ -213,11 +197,6 @@ pub(crate) mod testing {
 
     pub fn named_track(title: &str, artist: &str, duration_ms: u64) -> super::TrackInfo {
         super::TrackInfo { artist: Some(artist.into()), album: None, ..track(title, Some(duration_ms)) }
-    }
-
-    pub fn yorushika_book() -> AliasBook {
-        let row = |en: &str, kr: &str, jp: &str| Alias { en: Some(en.into()), kr: Some(kr.into()), jp: Some(jp.into()) };
-        AliasBook::new(&[row("Yorushika", "요루시카", "ヨルシカ"), row("Snow Country", "설국", "雪国")])
     }
 
     pub fn list(entries: &[String]) -> (u16, String) {
