@@ -108,8 +108,9 @@ pub struct MusicApp {
     alias_editor: Option<crate::aliasedit::AliasEditor>,
     /// The look whose fonts are installed.
     fonts_for: Option<music_backend::settings::Look>,
-    /// What the window's title bar was last told to be: light, dark or the system's.
-    title_bar: Option<egui::SystemTheme>,
+    /// What the window's title bar was last told to be (light, dark or the system's), and the
+    /// system's theme and the window's focus then.
+    title_bar: Option<(egui::SystemTheme, Option<egui::Theme>, bool)>,
     /// Maximize the window once its normal place is checked (it was left maximized).
     maximize: bool,
 }
@@ -222,9 +223,13 @@ impl MusicApp {
         let dark = crate::theme::is_dark(a.color_mode, ctx.system_theme());
         // The title bar the system draws is light or dark with the window (webview.rs), told
         // once per change.
+        // Told again when the system's theme changes or the window gets the focus back: Windows
+        // puts the system's theme back on the title bar on a settings change (winit doesn't keep
+        // the one asked for).
         let title_bar = crate::theme::title_bar(a.color_mode);
-        if self.title_bar != Some(title_bar) {
-            self.title_bar = Some(title_bar);
+        let key = (title_bar, ctx.system_theme(), ctx.input(|i| i.focused));
+        if self.title_bar != Some(key) {
+            self.title_bar = Some(key);
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title_bar));
         }
         let tokens = crate::theme::tokens_of(a, dark);

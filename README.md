@@ -19,10 +19,11 @@ engine.
 
 Run it with `cargo run --release -p music-app` (see [Building](#building)). It opens the project's
 `music` folder (next to `core/`, `tui/` and `app/`) the first time; to use a different folder, pick
-it with the folder button at the top left, or start it with the folder:
-`cargo run --release -p music-app -- <music folder>`. The app remembers your choice. The ⟳ button
+it with the folder button at the top left, and the app remembers it. To open another folder just
+once, start it with the folder: `cargo run --release -p music-app -- <music folder>`. The ⟳ button
 beside the folder button (**Rescan folder**) reads the folder again, for songs and playlists added or
-changed outside the app. Opening it a second time brings the open window to the front.
+changed outside the app. Opening the app a second time brings the open window to the front (on
+Wayland, the desktop may only flag it as wanting attention).
 
 | Key | Action |
 |---|---|
@@ -122,7 +123,7 @@ files to the app). Photos are scaled down to 1200 pixels at most.
 
 There are no installers: build it with Cargo and run it from the project folder.
 
-1. Install Rust from <https://rustup.rs> (1.90 or newer).
+1. Install Rust from <https://rustup.rs> (1.95 or newer).
 2. Platform tools:
    - **Windows:** the Microsoft C++ Build Tools (installed with Visual Studio or on their own).
    - **macOS:** the Xcode Command Line Tools: `xcode-select --install`.

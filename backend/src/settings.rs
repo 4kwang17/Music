@@ -32,7 +32,7 @@ pub struct Settings {
     /// The language names show in, through aliases (System follows Windows).
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
-    /// The window's size and place, as the egui app left it (its own; the Tauri app keeps its own).
+    /// The window's size and place, as the app left it.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
     /// The now-playing panel's tab: Up next or Lyrics (the web UI kept it in the window's storage).

@@ -1,6 +1,6 @@
-//! What the backend tells the window: one [`Event`] per event name the web UI
-//! listens for, with the same JSON. The UI side supplies [`Events`] (Tauri's
-//! forwards each to the webview; a native UI can read them directly).
+//! What the backend tells the window: one [`Event`] per kind of news (the names
+//! and JSON the old web UI listened for). The UI supplies [`Events`]; the egui
+//! app reads them on its own thread.
 
 use music_core::{PlayerState, TrackId};
 use serde::Serialize;
