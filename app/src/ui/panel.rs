@@ -44,7 +44,9 @@ pub fn top(ui: &mut egui::Ui, t: &Tokens, cover: Option<&egui::TextureHandle>, n
         }
         ui.add_space(12.0);
         let title = if names.title.is_empty() { "Nothing playing" } else { names.title };
-        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(22.0).family(crate::fonts::record())).truncate());
+        // Future spaces the title's letters 0.02em (future.css .np-title).
+        let spacing = if t.look == music_backend::settings::Look::Future { 0.44 } else { 0.0 };
+        ui.add(egui::Label::new(RichText::new(title).color(t.text).size(22.0).family(crate::fonts::record()).extra_letter_spacing(spacing)).truncate());
         if !names.artist.is_empty() {
             ui.add(egui::Label::new(RichText::new(names.artist).color(t.muted)).truncate());
         }

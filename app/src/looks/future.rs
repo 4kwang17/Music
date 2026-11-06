@@ -931,6 +931,93 @@ mod tests {
         assert!(v.album + 16.0 <= np.bottom());
     }
 
+    /// Run `frames` of input through `ctx`, drawing with `draw` each frame; gives the last output.
+    fn run(ctx: &egui::Context, frames: Vec<Vec<egui::Event>>, mut draw: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let mut last = None;
+        for events in frames {
+            let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| draw(ui));
+            output.textures_delta.clear();
+            last = Some(output);
+        }
+        last.expect("a frame")
+    }
+
+    fn click_at(at: Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        vec![vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]]
+    }
+
+    #[test]
+    fn a_cut_buttons_corners_dont_answer() {
+        let t = crate::theme::tokens(Look::Future, false, Accent::Own);
+        let press = |at: Option<Pos2>| {
+            let ctx = egui::Context::default();
+            let (mut rect, mut clicked) = (Rect::NOTHING, false);
+            let frames = at.map_or(vec![vec![]], click_at);
+            run(&ctx, frames, |ui| {
+                let response = cut_button(ui, &t, egui::Button::new("Play").min_size(vec2(100.0, 36.0)), t.accent, true);
+                rect = response.rect;
+                clicked |= response.clicked();
+            });
+            (rect, clicked)
+        };
+        let (rect, _) = press(None);
+        assert!(press(Some(rect.center())).1, "the middle clicks");
+        assert!(!press(Some(rect.min + vec2(2.0, 2.0))).1, "the cut top left corner doesn't");
+        assert!(!press(Some(rect.max - vec2(2.0, 2.0))).1, "nor the bottom right one");
+        assert!(press(Some(pos2(rect.right() - 2.0, rect.top() + 2.0))).1, "the square corners do");
+    }
+
+    #[test]
+    fn play_answers_only_inside_its_circle() {
+        let t = crate::theme::tokens(Look::Future, true, Accent::Own);
+        let press = |at: Option<Pos2>| {
+            let ctx = egui::Context::default();
+            let (mut rect, mut clicked) = (Rect::NOTHING, false);
+            run(&ctx, at.map_or(vec![vec![]], click_at), |ui| {
+                let before = ui.cursor().min;
+                clicked |= play_button(ui, &t, false);
+                rect = Rect::from_min_size(before, vec2(42.0, 42.0));
+            });
+            (rect, clicked)
+        };
+        let (rect, _) = press(None);
+        assert!(press(Some(rect.center())).1);
+        assert!(!press(Some(rect.min + vec2(3.0, 3.0))).1, "the square's corner is outside the circle");
+    }
+
+    #[test]
+    fn a_menu_stands_on_a_cut_panel() {
+        let t = crate::theme::tokens(Look::Future, true, Accent::Own);
+        let ctx = egui::Context::default();
+        crate::app::still_style(&ctx);
+        let at = pos2(50.0, 50.0);
+        let pointer = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        let frames = vec![vec![egui::Event::PointerMoved(at)], vec![pointer(true)], vec![pointer(false)], vec![], vec![]];
+        let output = run(&ctx, frames, |ui| {
+            let row = ui.allocate_rect(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)), egui::Sense::click());
+            crate::ui::menu::context(&row, &t, |ui| {
+                ui.label("Play next");
+            });
+        });
+        let mut panels = 0;
+        let mut frames_filled = 0;
+        fn walk(shape: &egui::Shape, t: &Tokens, panels: &mut usize, frames_filled: &mut usize) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, t, panels, frames_filled)),
+                egui::Shape::Path(path) if path.points.len() == 6 && path.fill == t.surface => *panels += 1,
+                egui::Shape::Rect(rect) if rect.fill.a() > 0 => *frames_filled += 1,
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &t, &mut panels, &mut frames_filled);
+        }
+        assert_eq!(panels, 1, "the menu's cut panel");
+        assert_eq!(frames_filled, 0, "egui's own square frame is left out");
+    }
+
     #[test]
     fn future_rows_are_the_shared_32() {
         assert_eq!(crate::theme::tokens(Look::Future, false, Accent::Own).row_height, 32.0);
