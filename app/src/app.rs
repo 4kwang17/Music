@@ -1205,8 +1205,8 @@ impl MusicApp {
         let (title, artist, album) = self.panel_names(current);
         let cover = current.and_then(|id| self.covers.get(ui.ctx(), id));
         let names = crate::ui::panel::Names { title: &title, artist: &artist, album: &album };
-        let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab);
-        self.apply_panel_top(top);
+        let top = crate::ui::panel::top(ui, t, cover.as_ref(), &names, self.panel_tab, current.is_some());
+        self.apply_panel_top(ui.ctx(), top);
         self.panel_body(ui, t);
     }
 
@@ -1218,9 +1218,12 @@ impl MusicApp {
         })
     }
 
-    fn apply_panel_top(&mut self, top: crate::ui::panel::Output) {
+    fn apply_panel_top(&mut self, ctx: &egui::Context, top: crate::ui::panel::Output) {
         if top.open_view {
             self.open_view();
+        }
+        if top.find_lyrics {
+            self.open_find_lyrics(ctx);
         }
         if let Some(tab) = top.tab {
             self.set_panel_tab(tab);
